@@ -271,6 +271,246 @@
   z-index: 2;
 }
 
+/* ── Bugün: özet, defter ve kasalar ── */
+.gunluk-day-tools {
+  margin-left: auto;
+}
+
+.gunluk-day-tools .form-select {
+  width: auto;
+  max-width: 100%;
+}
+
+.gunluk-day {
+  position: relative;
+  min-width: 0;
+}
+
+.gunluk-day-body,
+.gunluk-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-5);
+}
+
+/* Yenilenirken içerik yerinden oynamasın diye akışın dışında durur. */
+.gunluk-refreshing {
+  position: absolute;
+  top: -14px;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  text-align: center;
+  pointer-events: none;
+}
+
+.gunluk-stale {
+  opacity: 0.45;
+}
+
+.gunluk-sum {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 0;
+}
+
+.gunluk-sum > div {
+  padding: 18px 22px;
+}
+
+.gunluk-sum > div + div {
+  border-left: 1px solid var(--color-gray-200);
+}
+
+.gunluk-sum strong {
+  display: block;
+  font-size: clamp(20px, 3.4vw, 34px);
+  line-height: 1.2;
+}
+
+.gunluk-sum > .gunluk-where {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--color-gray-200);
+  border-left: 0;
+}
+
+.gunluk-split {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  margin: 10px 0 12px;
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.gunluk-where .gunluk-keys i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 7px;
+  border-radius: 3px;
+}
+
+.gunluk-method-CASH {
+  background: var(--color-primary-900);
+}
+
+.gunluk-method-CARD {
+  background: var(--color-primary-500);
+}
+
+.gunluk-method-TRANSFER {
+  background: var(--color-primary-300);
+}
+
+.gunluk-book {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 0;
+  overflow: hidden;
+}
+
+.gunluk-book > section + section {
+  border-left: 1px solid var(--color-gray-200);
+}
+
+.gunluk-column-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--color-gray-200);
+}
+
+.gunluk-column-head .gunluk-num {
+  margin-left: auto;
+  font-size: 18px;
+  font-weight: var(--font-bold);
+}
+
+.gunluk .gunluk-book .gunluk-empty,
+.gunluk .gunluk-column-note {
+  padding: var(--sp-5) 18px;
+}
+
+.gunluk-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 11px 18px;
+  border: 0;
+  border-bottom: 1px solid var(--color-gray-100);
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+
+button.gunluk-row:hover {
+  background: var(--color-gray-50);
+}
+
+/* Satırın odak halkası, taşmayı gizleyen kartta kesilmesin. */
+button.gunluk-row:focus-visible {
+  outline: 3px solid var(--color-primary-500);
+  outline-offset: -3px;
+  box-shadow: none;
+}
+
+.gunluk-row b {
+  font-weight: var(--font-semibold);
+}
+
+.gunluk-row span > b {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+/* Kartın içindeki satırlar kartın kenar boşluğuna hizalanır. */
+.gunluk-two .gunluk-row {
+  padding-inline: 0;
+}
+
+.gunluk-rows + .btn,
+.gunluk-rows + p,
+.gunluk-card p + .btn {
+  margin-top: var(--sp-3);
+}
+
+.gunluk-under {
+  display: block;
+}
+
+.gunluk-lines li > .gunluk-line-below {
+  flex: 1 0 100%;
+}
+
+.gunluk-moves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-4);
+}
+
+.gunluk-moves .gunluk-row-btn {
+  padding-inline: 0;
+}
+
+/* Seçenekleri açık duran tek seçim */
+.gunluk-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+.gunluk-choices label {
+  position: relative;
+  text-align: center;
+}
+
+.gunluk-choices input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.gunluk-choices span {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  min-height: 46px;
+  padding: var(--sp-1);
+  border: 1px solid var(--color-gray-300);
+  border-radius: 10px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.gunluk-choices input:checked + span {
+  border-color: var(--color-primary-600);
+  background: var(--color-primary-50);
+  box-shadow: inset 0 0 0 1px var(--color-primary-600);
+  color: var(--color-primary-700);
+}
+
+.gunluk-choices input:focus-visible + span {
+  box-shadow: var(--focus-ring);
+}
+
+.gunluk-choices input:disabled + span {
+  opacity: 0.6;
+}
+
+.gunluk [aria-invalid='true'] .gunluk-choices span {
+  border-color: var(--color-error);
+}
+
 /* ── Pencereler: gövdeye çizilir, .gunluk kurallarını sınıfından alır ── */
 .gunluk.gunluk-overlay {
   position: fixed;
@@ -325,7 +565,8 @@ body:has(.gunluk-overlay) {
   gap: 5px;
 }
 
-.gunluk-field label {
+.gunluk-field > label,
+.gunluk-label {
   font-size: 15px;
   font-weight: var(--font-semibold);
 }
@@ -347,8 +588,26 @@ body:has(.gunluk-overlay) {
 }
 
 @media (max-width: 760px) {
-  .gunluk-two {
+  .gunluk-two,
+  .gunluk-book {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gunluk-book > section + section {
+    border-top: 8px solid var(--surface-bg);
+    border-left: 0;
+  }
+
+  /* Ekleme düğmeleri telefonda yan yana, tam genişlikte durur. */
+  .gunluk-day-tools {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .gunluk-day-tools .form-select {
+    grid-column: 1 / -1;
+    width: 100%;
   }
 
   .gunluk-grants {
@@ -358,5 +617,34 @@ body:has(.gunluk-overlay) {
   .gunluk-grants th:first-child {
     width: 120px;
     max-width: 120px;
+  }
+}
+
+/* Üç büyük tutar yan yana sığmaz: alt alta, adı solda tutarı sağda. */
+@media (max-width: 480px) {
+  .gunluk-sum {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gunluk-sum > div:not(.gunluk-where) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 10px 16px;
+  }
+
+  .gunluk-sum > div + div {
+    border-top: 1px solid var(--color-gray-100);
+    border-left: 0;
+  }
+
+  .gunluk-sum > .gunluk-where {
+    padding: 14px 16px;
+  }
+
+  .gunluk-row {
+    grid-template-columns: 42px minmax(0, 1fr) auto;
+    padding-inline: 12px;
   }
 }

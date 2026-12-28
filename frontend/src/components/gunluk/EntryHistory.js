@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { formatIsoDateTr } from '../../utils/date';
 import { errorMessage, ledgerApi } from '../../utils/ledgerApi';
+import { METHODS } from '../../utils/ledgerMethods';
 import { formatTRY } from '../../utils/money';
 
 const ACTIONS = { UPDATE: 'düzeltti', CANCEL: 'iptal etti' };
-const METHODS = { CASH: 'Nakit', CARD: 'Kredi kartı', TRANSFER: 'Havale' };
 const FIELDS = [
   ['date', 'Tarih', formatIsoDateTr],
   ['amount', 'Tutar', formatTRY],

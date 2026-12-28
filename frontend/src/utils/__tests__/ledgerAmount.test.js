@@ -1,4 +1,4 @@
-import { amountText, parseAmount, settlementPreview } from '../ledgerAmount';
+import { amountText, cashDifference, parseAmount, settlementPreview } from '../ledgerAmount';
 
 // Yanlış okunan tutar hiçbir uyarı vermeden deftere geçer. Belirsiz yazım tahmin edilmez, reddedilir.
 describe('parseAmount', () => {
@@ -54,5 +54,15 @@ describe('settlementPreview', () => {
     expect(settlementPreview(100, null, 0)).toBeNull();
     expect(settlementPreview(100, 90, null)).toBeNull();
     expect(settlementPreview(0, 0, 0)).toBeNull();
+  });
+});
+
+describe('cashDifference', () => {
+  test.each([
+    [7960, 7000, -960],
+    [0.3, 0.1 + 0.2, 0],
+    [100, 100.1, 0.1],
+  ])('olması gereken %p, sayılan %p → %p', (expected, counted, difference) => {
+    expect(cashDifference(expected, counted)).toBe(difference);
   });
 });

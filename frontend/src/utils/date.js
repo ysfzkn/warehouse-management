@@ -17,3 +17,18 @@ export const todayIsoDate = () => {
  */
 export const formatIsoDateTr = (value) =>
   value ? new Date(value + 'T12:00:00').toLocaleDateString('tr-TR') : '';
+
+/** "2026-12-28", -1 → "2026-12-27". UTC'de hesaplanır ki yaz saati geçişi günü kaydırmasın. */
+export const shiftIsoDate = (value, days) => {
+  const date = new Date(`${value}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+};
+
+/** "2026-12-28" → "28 Aralık Pazartesi" */
+export const formatDayTr = (value) =>
+  new Date(`${value}T12:00:00`).toLocaleDateString('tr-TR', {
+    day: 'numeric',
+    month: 'long',
+    weekday: 'long',
+  });

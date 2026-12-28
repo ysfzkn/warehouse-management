@@ -30,3 +30,7 @@ export const settlementPreview = (gross, net, refund) => {
   if (!(grossKurus > 0) || !(commission >= 0)) return null;
   return { commission: commission / 100, rate: Math.round((commission / grossKurus) * 10000) / 100 };
 };
+
+/** Sayılan eksi olması gereken; kuruşla hesaplanır, eksikse negatiftir. */
+export const cashDifference = (expected, counted) =>
+  (Math.round(counted * 100) - Math.round(expected * 100)) / 100;
