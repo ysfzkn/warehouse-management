@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import '@testing-library/jest-dom';
 import { MemoryRouter } from 'react-router-dom';
 import GrantTable from '../GrantTable';
+import { AdminToastProvider } from '../../AdminToast';
 import { ledgerApi } from '../../../utils/ledgerApi';
 
 jest.mock('axios', () => ({ __esModule: true, default: {} }));
@@ -14,12 +15,16 @@ const BRANCHES = [
 const AYSE = { userId: 10, username: 'ayse', levels: { 1: 'RECORD' } };
 const MEHMET = { userId: 11, username: 'mehmet', levels: {} };
 
+/** Başka sayfaya geçer; bildirimler yönetim çerçevesinde kalır. */
+let leave;
 const show = async () => {
-  render(
-    <MemoryRouter>
-      <GrantTable branches={BRANCHES} />
-    </MemoryRouter>
+  const page = (table) => (
+    <AdminToastProvider>
+      <MemoryRouter>{table}</MemoryRouter>
+    </AdminToastProvider>
   );
+  const { rerender } = render(page(<GrantTable branches={BRANCHES} />));
+  leave = () => rerender(page(null));
   await waitFor(() => expect(screen.queryByText('Yükleniyor…')).not.toBeInTheDocument());
 };
 const cell = (name) => screen.getByLabelText(name);
@@ -149,6 +154,24 @@ describe('yanıt gelmediyse kaydedilip kaydedilmediği sunucudan öğrenilir', (
     expect(cell('ayse, Merkez')).toHaveValue('RECORD');
     expect(screen.getByRole('alert')).toHaveTextContent('Sunucuya ulaşılamadı');
   });
+});
+
+// Aksi hâlde yönetici, kalkmayan bir erişimi kalktı sanır.
+test('sayfadan çıkıldıktan sonra reddedilen kayıt kişi ve mağaza adıyla bildirilir', async () => {
+  await show();
+  const calls = holdAnswers();
+  choose('ayse, Merkez', '');
+  leave();
+  await act(async () => calls[0].reject(refused('Olmadı.')));
+  expect(screen.getByText('ayse, Merkez: yetki kaydedilemedi. Olmadı.')).toBeInTheDocument();
+});
+
+test('sayfadayken reddedilen kayıt ayrıca bildirim olarak çıkmaz', async () => {
+  await show();
+  const calls = holdAnswers();
+  choose('ayse, Merkez', '');
+  await act(async () => calls[0].reject(refused('Olmadı.')));
+  expect(screen.queryByText(/yetki kaydedilemedi/)).not.toBeInTheDocument();
 });
 
 test('liste alınamazsa sebep görünür ve yeniden denenir', async () => {

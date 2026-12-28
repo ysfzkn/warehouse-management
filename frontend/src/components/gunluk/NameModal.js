@@ -36,6 +36,7 @@ export default function NameModal({ kind, item, onSaved, onClose }) {
   const [name, setName] = useState(item?.name ?? '');
   const [tried, setTried] = useState(false);
   const [deactivating, setDeactivating] = useState(false);
+  const changed = !!item && name !== item.name;
 
   const store = async (body, message) => {
     if (!(await save(() => send(body)))) return;
@@ -48,7 +49,6 @@ export default function NameModal({ kind, item, onSaved, onClose }) {
     if (item) store({ id: item.id, name: name.trim() }, 'Değişiklik kaydedildi.');
     else store({ name: name.trim() }, `${label} eklendi.`);
   };
-  // Etkinlik, kutuda yarım kalmış adı değil kayıtlı adı taşır.
   const setActive = (active) =>
     store({ id: item.id, name: item.name, active }, active ? 'Yeniden etkinleştirildi.' : 'Pasife alındı.');
   const ask = (asking) => {
@@ -90,14 +90,16 @@ export default function NameModal({ kind, item, onSaved, onClose }) {
         showProblem={tried}
       />
       {item && (
-        <div>
+        <div className="gunluk-bar">
           <button
             type="button"
             className="btn btn-outline-secondary"
+            disabled={changed}
             onClick={() => (item.active ? ask(true) : setActive(true))}
           >
             {item.active ? 'Pasife al' : 'Yeniden etkinleştir'}
           </button>
+          {changed && <span className="gunluk-muted">Önce yazdığınız değişikliği kaydedin.</span>}
         </div>
       )}
     </LedgerModal>

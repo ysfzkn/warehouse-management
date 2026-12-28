@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
-import { useLedgerSave } from '../../hooks/useLedgerSave';
+import { freshlyLoaded, useLedgerSave } from '../../hooks/useLedgerSave';
 import { amountText, parseAmount } from '../../utils/ledgerAmount';
 import { ledgerApi } from '../../utils/ledgerApi';
 import { useAdminToast } from '../AdminToast';
@@ -23,6 +23,9 @@ export default function RegisterModal({ branch, register, onSaved, onClose }) {
   const [deactivating, setDeactivating] = useState(false);
   const change = (field) => (value) => setForm((old) => ({ ...old, [field]: value }));
 
+  const stored = current && formOf(current);
+  const changed = !!stored && Object.keys(stored).some((field) => stored[field] !== form[field]);
+
   const openingLocked = !!current && !current.openingEditable;
   const openingCash = !current && !form.cash.trim() ? 0 : parseAmount(form.cash);
   const problems = {
@@ -32,7 +35,7 @@ export default function RegisterModal({ branch, register, onSaved, onClose }) {
       form.openingDate && form.openingDate <= me.today ? '' : 'Bugünü ya da geçmiş bir günü seçin.',
   };
 
-  const loadFresh = async (message) => {
+  const loadFresh = async (advice) => {
     const fresh = await reload();
     const latest = fresh?.setup.branches
       .flatMap(({ registers }) => registers)
@@ -41,10 +44,10 @@ export default function RegisterModal({ branch, register, onSaved, onClose }) {
     setCurrent(latest);
     setForm(formOf(latest));
     setDeactivating(false);
-    setError(`${message} Güncel hâli yüklendi, kontrol edip yeniden kaydedin.`);
+    setError(freshlyLoaded(advice));
   };
-  const store = async (body, message) => {
-    if (!(await save(() => ledgerApi.saveRegister(body), { onStale: loadFresh }))) return;
+  const store = async (body, message, advice) => {
+    if (!(await save(() => ledgerApi.saveRegister(body), { onStale: () => loadFresh(advice) }))) return;
     toast.success(message);
     onSaved();
   };
@@ -52,14 +55,17 @@ export default function RegisterModal({ branch, register, onSaved, onClose }) {
     setTried(true);
     if (problems.name || problems.cash || problems.openingDate) return;
     const values = { name: form.name.trim(), openingCash, openingDate: form.openingDate };
-    if (current) store({ id: current.id, ...values, version: current.version }, 'Değişiklik kaydedildi.');
-    else store({ branchId: branch.id, ...values }, 'Kasa eklendi.');
+    if (current) {
+      const { id, version } = current;
+      store({ id, ...values, version }, 'Değişiklik kaydedildi.', ', kontrol edip yeniden kaydedin.');
+    } else store({ branchId: branch.id, ...values }, 'Kasa eklendi.');
   };
   const setActive = (active) => {
     const { id, name, openingCash: cash, openingDate, version } = current;
     store(
       { id, name, openingCash: cash, openingDate, active, version },
-      active ? 'Yeniden etkinleştirildi.' : 'Pasife alındı.'
+      active ? 'Yeniden etkinleştirildi.' : 'Pasife alındı.',
+      `. Hâlâ gerekiyorsa yeniden ${active ? 'etkinleştirin' : 'pasife alın'}.`
     );
   };
   const ask = (asking) => {
@@ -132,14 +138,16 @@ export default function RegisterModal({ branch, register, onSaved, onClose }) {
         </p>
       )}
       {current && (
-        <div>
+        <div className="gunluk-bar">
           <button
             type="button"
             className="btn btn-outline-secondary"
+            disabled={changed}
             onClick={() => (current.active ? ask(true) : setActive(true))}
           >
             {current.active ? 'Pasife al' : 'Yeniden etkinleştir'}
           </button>
+          {changed && <span className="gunluk-muted">Önce yazdığınız değişikliği kaydedin.</span>}
         </div>
       )}
     </LedgerModal>

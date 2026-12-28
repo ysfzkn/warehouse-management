@@ -36,14 +36,14 @@ test.each([
 });
 
 test.each([
-  ['LEDGER_004', [['Sebep.']]],
-  ['CONCURRENT_MODIFICATION', [['Sebep.']]],
-  ['LEDGER_003', []],
-])('%s gelince güncel hâlini yükleme çağrıları: %j', async (code, calls) => {
+  ['LEDGER_004', 1],
+  ['CONCURRENT_MODIFICATION', 1],
+  ['LEDGER_003', 0],
+])('%s gelince güncel hâlini yükleme sayısı: %s', async (code, times) => {
   const form = open();
   const onStale = jest.fn();
   await act(
     async () => void (await form.current.save(() => Promise.reject(failure(409, code)), { onStale }))
   );
-  expect(onStale.mock.calls).toEqual(calls);
+  expect(onStale).toHaveBeenCalledTimes(times);
 });

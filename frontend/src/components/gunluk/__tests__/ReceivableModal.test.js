@@ -71,7 +71,9 @@ const press = (name) => act(async () => void fireEvent.click(screen.getByRole('b
 const answered = (status, errorCode, message) =>
   Object.assign(new Error(message), { response: { status, data: { errorCode, message } } });
 const lost = () => new Error('Network Error');
-const stale = () => answered(409, 'LEDGER_004', 'Bu kayıt siz açtıktan sonra değişti.');
+// Sunucunun gerçek metni.
+const STALE = 'Bu kayıt siz açtıktan sonra değişti. Yenileyip tekrar deneyin.';
+const stale = () => answered(409, 'LEDGER_004', STALE);
 
 beforeEach(() => {
   onReload.mockResolvedValue({});
@@ -126,6 +128,20 @@ test('yeni alacakta pasif banka seçilemez, eski kaydın pasif bankası yerinde 
 test('yeni alacağın banka listesinde pasif banka yoktur', async () => {
   await show();
   expect([...field('Banka').options].map((o) => o.textContent)).toEqual(['Ziraat Bankası', 'İş Bankası']);
+});
+
+// Aksi hâlde listede başka banka görünür, istek ise pasif olanla gider.
+test('seçili banka pencere açıkken pasife alınırsa işaretlenerek listede kalır', async () => {
+  await show();
+  ledgerApi.setup.mockResolvedValue({
+    branches: [],
+    banks: BANKS.map((bank) => (bank.id === 5 ? { ...bank, active: false } : bank)),
+    categories: [],
+  });
+  await act(async () => void window.dispatchEvent(new Event('focus')));
+  expect(field('Banka')).toHaveDisplayValue('Ziraat Bankası (pasif)');
+  write('Banka', '6');
+  expect([...field('Banka').options].map((o) => o.textContent)).toEqual(['İş Bankası']);
 });
 
 describe('yanıtı kaybolan ekleme', () => {
@@ -259,7 +275,9 @@ describe('kayıtlı alacak', () => {
     ledgerApi.updateEntry.mockRejectedValueOnce(stale());
     ledgerApi.entries.mockResolvedValue({ content: [{ ...ENTRY, amount: 45000, version: 4 }] });
     await press('Kaydet');
-    expect(screen.getByRole('alert')).toHaveTextContent('Bu kayıt siz açtıktan sonra değişti.');
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Bu kayıt siz açtıktan sonra değişti. Güncel hâli yüklendi, kontrol edip yeniden kaydedin.'
+    );
     expect(field('Tutar (₺)')).toHaveValue('45.000,00');
     expect(onReload).toHaveBeenCalledTimes(1);
     expect(ledgerApi.updateEntry).toHaveBeenCalledTimes(1);
@@ -277,7 +295,7 @@ describe('kayıtlı alacak', () => {
     ledgerApi.entries.mockResolvedValue({ content: [] });
     await press('Kaydet');
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('Bu kayıt siz açtıktan sonra değişti.')).toBeInTheDocument();
+    expect(screen.getByText('Bu kayıt siz açtıktan sonra değişti ve artık listede yok.')).toBeInTheDocument();
   });
 
   test('güncel hâli alınamazsa pencere ve yazılanlar kalır', async () => {
@@ -288,7 +306,7 @@ describe('kayıtlı alacak', () => {
     await press('Kaydet');
     expect(onClose).not.toHaveBeenCalled();
     expect(field('Tutar (₺)')).toHaveValue('500');
-    expect(screen.getByRole('alert')).toHaveTextContent('Güncel hâli alınamadı');
+    expect(screen.getByRole('alert')).toHaveTextContent(STALE);
   });
 
   test('iptal sebep ister ve ne olacağını söyler', async () => {
@@ -324,7 +342,23 @@ describe('kayıtlı alacak', () => {
     ledgerApi.entries.mockResolvedValue({ content: [{ ...ENTRY, amount: 45000, version: 4 }] });
     await press('İptal et');
     expect(field('Tutar (₺)')).toHaveValue('45.000,00');
-    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Bu kayıt siz açtıktan sonra değişti. Güncel hâli yüklendi. Hâlâ gerekiyorsa yeniden iptal edin.'
+    );
+  });
+
+  test('güncel hâli kilitliyse yeniden kaydetmesi söylenmez', async () => {
+    await show({ entry: ENTRY });
+    ledgerApi.updateEntry.mockRejectedValueOnce(stale());
+    ledgerApi.entries.mockResolvedValue({
+      content: [{ ...ENTRY, editable: false, lockReason: 'Önce banka ödemesini geri alın.', version: 4 }],
+    });
+    await press('Kaydet');
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Bu kayıt siz açtıktan sonra değişti. Güncel hâli yüklendi.'
+    );
+    expect(screen.getByText('Önce banka ödemesini geri alın.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Kaydet' })).not.toBeInTheDocument();
   });
 
   test('kilitli kayıtta alanlar kapalıdır, sebep görünür, iptal edilemez', async () => {

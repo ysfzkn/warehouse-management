@@ -26,6 +26,13 @@ export default function GrantTable({ branches }) {
   // Hücre başına, kaydedilmekte olan seçim ({ level }) ya da son kaydın hatası ({ error }).
   const [cells, setCells] = useState({});
   const choices = useRef(new Map());
+  const onScreen = useRef(false);
+  useEffect(() => {
+    onScreen.current = true;
+    return () => {
+      onScreen.current = false;
+    };
+  }, []);
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -49,7 +56,8 @@ export default function GrantTable({ branches }) {
       )
     );
 
-  const saveUntilSettled = async (userId, branchId) => {
+  const saveUntilSettled = async ({ userId, username }, branch) => {
+    const branchId = branch.id;
     const key = cellKey(userId, branchId);
     const isLast = (choice) => choices.current.get(key) === choice;
     let choice;
@@ -73,20 +81,25 @@ export default function GrantTable({ branches }) {
         const settled = failure && { error: errorMessage(failure) };
         setCells((old) => ({ ...old, [key]: settled }));
         if (!failure) toast.success('Yetki güncellendi.');
+        else if (!onScreen.current) {
+          // Hücre artık görünmüyor; erişimin değişmediği yine de bilinmeli.
+          toast.error(`${username}, ${itemName(branch)}: yetki kaydedilemedi. ${settled.error}`);
+        }
       }
     } while (!isLast(choice));
     choices.current.delete(key);
   };
 
-  const choose = (userId, branchId, level) => {
-    const key = cellKey(userId, branchId);
+  const choose = (person, branch, level) => {
+    const key = cellKey(person.userId, branch.id);
     const saving = choices.current.has(key);
     choices.current.set(key, { level });
     setCells((old) => ({ ...old, [key]: { level } }));
-    if (!saving) saveUntilSettled(userId, branchId);
+    if (!saving) saveUntilSettled(person, branch);
   };
 
-  const cellOf = ({ userId, username, levels }, branch) => {
+  const cellOf = (person, branch) => {
+    const { userId, username, levels } = person;
     const key = cellKey(userId, branch.id);
     const { level, error } = cells[key] ?? {};
     const id = `yetki-${userId}-${branch.id}`;
@@ -99,7 +112,7 @@ export default function GrantTable({ branches }) {
           id={id}
           className="form-select"
           value={level ?? levels[branch.id] ?? ''}
-          onChange={(event) => choose(userId, branch.id, event.target.value)}
+          onChange={(event) => choose(person, branch, event.target.value)}
           aria-busy={level !== undefined}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? `${id}-hata` : undefined}

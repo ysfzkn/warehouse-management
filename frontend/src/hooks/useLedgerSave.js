@@ -2,9 +2,15 @@ import { useRef, useState } from 'react';
 import { errorMessage, isStale, isUnanswered } from '../utils/ledgerApi';
 
 /**
+ * Güncel hâli pencereye yüklendikten sonraki mesaj. Sunucunun metni "yenileyin" dediği için yerine
+ * geçer; advice, o pencerede şimdi yapılabilecek olandır.
+ */
+export const freshlyLoaded = (advice) => `Bu kayıt siz açtıktan sonra değişti. Güncel hâli yüklendi${advice}`;
+
+/**
  * Bir Günlük penceresinin gönderimi: aynı anda tek istek, sebebi pencerede gösterilen hata.
  * save, isteğin sonucuyla ya da hata olduysa null ile biter. Kayıt bu arada değişmişse
- * onStale(mesaj) çağrılır; güncel hâli yüklemek pencerenin işidir. unansweredMessage, yapılıp
+ * onStale() çağrılır; güncel hâli yüklemek ve freshlyLoaded ile bildirmek pencerenin işidir. unansweredMessage, yapılıp
  * yapılmadığı bilinmeyen gönderimde genel bağlantı hatasının yerine geçer.
  * mayBeSaved(): bir gönderimin yanıtı alınamadı, sunucuda yapılmış olabilir. close bu durumda
  * sayfa verisini de yeniler.
@@ -24,10 +30,9 @@ export function useLedgerSave({ onClose, onReload }) {
       return await request();
     } catch (err) {
       const lost = isUnanswered(err);
-      const message = (lost && unansweredMessage) || errorMessage(err);
-      setError(message);
+      setError((lost && unansweredMessage) || errorMessage(err));
       if (lost) unanswered.current = true;
-      if (isStale(err) && onStale) await onStale(message);
+      if (isStale(err) && onStale) await onStale();
       return null;
     } finally {
       running.current = false;

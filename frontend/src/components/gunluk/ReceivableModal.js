@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useLedgerSave } from '../../hooks/useLedgerSave';
+import { freshlyLoaded, useLedgerSave } from '../../hooks/useLedgerSave';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { useRequestId } from '../../hooks/useRequestId';
 import { formatIsoDateTr } from '../../utils/date';
@@ -53,7 +53,9 @@ export default function ReceivableModal({ entry, bankId, onSaved, onClose, onRel
     date: form.date && form.date <= me.today ? '' : 'Bugünü ya da geçmiş bir günü seçin.',
   };
   const locked = !!current && !current.editable;
-  const banks = setup.banks.filter(({ id, active }) => active || id === current?.bankId);
+  const banks = setup.banks.filter(
+    ({ id, active }) => active || id === current?.bankId || String(id) === form.bankId
+  );
 
   const show = (fresh) => {
     setCurrent(fresh);
@@ -67,23 +69,20 @@ export default function ReceivableModal({ entry, bankId, onSaved, onClose, onRel
   };
 
   /** Tek kaydı okuyan uç yok; devreden alacak az olduğu için hepsi okunup içinden bulunur. */
-  const loadFresh = async (message) => {
+  const loadFresh = async (advice) => {
     const [page] = await Promise.all([
       ledgerApi.entries({ type: TYPE, size: 200 }).catch(() => null),
       onReload(),
     ]);
-    if (!page) {
-      setError(`${message} Güncel hâli alınamadı. Pencereyi kapatıp kaydı yeniden açın.`);
-      return;
-    }
+    if (!page) return; // Sunucunun söylediği ve yazılanlar pencerede kalır.
     const fresh = page.content.find(({ id }) => id === current?.id);
     if (!fresh) {
-      toast.warning(message);
+      toast.warning('Bu kayıt siz açtıktan sonra değişti ve artık listede yok.');
       onClose();
       return;
     }
     show(fresh);
-    setError(`${message} Güncel hâli yüklendi, kontrol edip yeniden kaydedin.`);
+    setError(freshlyLoaded(fresh.editable ? advice : '.'));
   };
 
   const finish = (message) => {
@@ -113,7 +112,11 @@ export default function ReceivableModal({ entry, bankId, onSaved, onClose, onRel
     };
     if (current) {
       const { id, version } = current;
-      if (await save(() => ledgerApi.updateEntry(id, { ...body, version }), { onStale: loadFresh })) {
+      if (
+        await save(() => ledgerApi.updateEntry(id, { ...body, version }), {
+          onStale: () => loadFresh(', kontrol edip yeniden kaydedin.'),
+        })
+      ) {
         finish('Kayıt düzeltildi.');
       }
       return;
@@ -142,7 +145,9 @@ export default function ReceivableModal({ entry, bankId, onSaved, onClose, onRel
     if (!reason.trim()) return;
     const { id, version } = current;
     if (
-      await save(() => ledgerApi.cancelEntry(id, { reason: reason.trim(), version }), { onStale: loadFresh })
+      await save(() => ledgerApi.cancelEntry(id, { reason: reason.trim(), version }), {
+        onStale: () => loadFresh('. Hâlâ gerekiyorsa yeniden iptal edin.'),
+      })
     ) {
       finish('Kayıt iptal edildi.');
     }

@@ -66,6 +66,9 @@ const write = (label, value) => fireEvent.change(field(label), { target: { value
 const region = (name) => screen.getByRole('region', { name });
 const refused = (status, errorCode, message) =>
   Object.assign(new Error(message), { response: { status, data: { errorCode, message } } });
+// Sunucunun gerçek metni.
+const STALE = 'Kayıt siz bakarken değiştirildi. Sayfayı yenileyip tekrar deneyin.';
+const stale = () => refused(409, 'LEDGER_004', STALE);
 
 beforeEach(() => {
   ['me', 'setup', 'day', 'grants', 'saveBranch', 'saveRegister', 'saveBank', 'saveCategory'].forEach((name) =>
@@ -412,15 +415,15 @@ describe('kasa penceresi', () => {
     await show();
     await press('Düzenle: Ana Kasa');
     write('Kasa adı', 'Benim adım');
-    ledgerApi.saveRegister.mockRejectedValueOnce(
-      refused(409, 'LEDGER_004', 'Kayıt siz bakarken değiştirildi.')
-    );
+    ledgerApi.saveRegister.mockRejectedValueOnce(stale());
     ledgerApi.setup.mockResolvedValue({
       ...SETUP,
       branches: [{ ...MERKEZ, registers: [register(12, 1, 'Onun adı', { openingCash: 100, version: 3 })] }],
     });
     await press('Kaydet');
-    expect(screen.getByRole('alert')).toHaveTextContent('Kayıt siz bakarken değiştirildi.');
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Bu kayıt siz açtıktan sonra değişti. Güncel hâli yüklendi, kontrol edip yeniden kaydedin.'
+    );
     expect(field('Kasa adı')).toHaveValue('Onun adı');
     expect(field('Açılış nakdi (₺)')).toHaveValue('100,00');
     expect(ledgerApi.saveRegister).toHaveBeenCalledTimes(1);
@@ -428,5 +431,49 @@ describe('kasa penceresi', () => {
     await waitFor(() =>
       expect(ledgerApi.saveRegister).toHaveBeenLastCalledWith(expect.objectContaining({ version: 3 }))
     );
+  });
+
+  test('pasife alırken değişmişse güncel hâli gösterilir, yeniden pasife alması söylenir', async () => {
+    await show();
+    await press('Düzenle: Ana Kasa');
+    await press('Pasife al');
+    ledgerApi.saveRegister.mockRejectedValueOnce(stale());
+    await press('Pasife al');
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Bu kayıt siz açtıktan sonra değişti. Güncel hâli yüklendi. Hâlâ gerekiyorsa yeniden pasife alın.'
+    );
+    expect(field('Kasa adı')).toHaveValue('Ana Kasa');
+  });
+
+  test('güncel hâli alınamazsa sunucunun söylediği ve yazılanlar kalır', async () => {
+    await show();
+    await press('Düzenle: Ana Kasa');
+    write('Kasa adı', 'Benim adım');
+    ledgerApi.saveRegister.mockRejectedValueOnce(stale());
+    ledgerApi.setup.mockRejectedValue(new Error('Network Error'));
+    await press('Kaydet');
+    expect(screen.getByRole('alert').textContent).toBe(STALE);
+    expect(field('Kasa adı')).toHaveValue('Benim adım');
+  });
+});
+
+describe('kaydedilmemiş değişiklik varken', () => {
+  const HINT = 'Önce yazdığınız değişikliği kaydedin.';
+
+  test.each([
+    ['Düzenle: Eski Banka', 'Banka adı', 'Eski Banka', 'Yeniden etkinleştir'],
+    ['Düzenle: Ziraat Bankası', 'Banka adı', 'Ziraat Bankası', 'Pasife al'],
+    ['Düzenle: Ana Kasa', 'Açılış nakdi (₺)', '3.500,00', 'Pasife al'],
+    ['Düzenle: Eski Kasa', 'Açılış tarihi', '2026-12-01', 'Yeniden etkinleştir'],
+  ])('%s: etkinlik değiştirilemez, sebebi yazar', async (opener, label, stored, action) => {
+    await show();
+    await press(opener);
+    expect(button(action)).toBeEnabled();
+    write(label, label === 'Açılış tarihi' ? '2026-12-02' : '45');
+    expect(button(action)).toBeDisabled();
+    expect(screen.getByText(HINT)).toBeInTheDocument();
+    write(label, stored);
+    expect(button(action)).toBeEnabled();
+    expect(screen.queryByText(HINT)).not.toBeInTheDocument();
   });
 });
