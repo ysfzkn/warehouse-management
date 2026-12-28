@@ -153,6 +153,8 @@ describe('/me bir kez yanıt vermediyse', () => {
     ledgerApi.me.mockRejectedValueOnce(new Error('Ağ yok'));
     show();
     await waitFor(() => expect(state()).toBe('WMS [WMS] yetkisiz'));
+    // Yazı efektlerden önce görünür; kayıtlı seçim bırakıldıysa odak dinleyicisi de takılmıştır.
+    await waitFor(() => expect(localStorage.getItem('admin_workspace')).toBe('WMS'));
   };
   const focus = () => act(async () => void window.dispatchEvent(new Event('focus')));
 
@@ -186,7 +188,7 @@ test('yetki olmadığı anlaşılınca kayıtlı seçim de bırakılır, sonraki
   localStorage.setItem('admin_workspace', 'GUNLUK');
   show();
   await waitFor(() => expect(state()).toBe('WMS [WMS] yetkisiz'));
-  expect(localStorage.getItem('admin_workspace')).toBe('WMS');
+  await waitFor(() => expect(localStorage.getItem('admin_workspace')).toBe('WMS'));
 
   ledgerApi.me.mockReturnValue(deferred().promise);
   await fromOtherTab('auth_token');
