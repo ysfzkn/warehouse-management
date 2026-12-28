@@ -3,8 +3,8 @@ import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { useLedgerSave } from '../../hooks/useLedgerSave';
 import { ledgerApi } from '../../utils/ledgerApi';
 import { useAdminToast } from '../AdminToast';
+import DefinitionWindow from './DefinitionWindow';
 import LedgerField from './LedgerField';
-import LedgerModal from './LedgerModal';
 
 const KINDS = {
   branch: {
@@ -56,25 +56,15 @@ export default function NameModal({ kind, item, onSaved, onClose }) {
     setDeactivating(asking);
   };
 
-  if (deactivating) {
-    return (
-      <LedgerModal
-        title={`${item.name} pasife alınsın mı?`}
-        onClose={() => ask(false)}
-        onSubmit={() => setActive(false)}
-        submitLabel="Pasife al"
-        busy={busy}
-        error={error}
-      >
-        <p>
-          {inactiveNote} Eski kayıtlar görünmeye devam eder. İstediğinizde yeniden etkinleştirebilirsiniz.
-        </p>
-      </LedgerModal>
-    );
-  }
   return (
-    <LedgerModal
+    <DefinitionWindow
+      item={item}
       title={item ? editTitle : `${label} ekle`}
+      inactiveNote={inactiveNote}
+      changed={changed}
+      deactivating={deactivating}
+      onAskDeactivate={ask}
+      onSetActive={setActive}
       onClose={close}
       onSubmit={submit}
       busy={busy}
@@ -89,19 +79,6 @@ export default function NameModal({ kind, item, onSaved, onClose }) {
         problem={name.trim() ? '' : 'Bir ad yazın.'}
         showProblem={tried}
       />
-      {item && (
-        <div className="gunluk-bar">
-          <button
-            type="button"
-            className="btn btn-outline-secondary"
-            disabled={changed}
-            onClick={() => (item.active ? ask(true) : setActive(true))}
-          >
-            {item.active ? 'Pasife al' : 'Yeniden etkinleştir'}
-          </button>
-          {changed && <span className="gunluk-muted">Önce yazdığınız değişikliği kaydedin.</span>}
-        </div>
-      )}
-    </LedgerModal>
+    </DefinitionWindow>
   );
 }

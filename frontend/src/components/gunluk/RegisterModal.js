@@ -4,8 +4,8 @@ import { freshlyLoaded, useLedgerSave } from '../../hooks/useLedgerSave';
 import { amountText, parseAmount } from '../../utils/ledgerAmount';
 import { ledgerApi } from '../../utils/ledgerApi';
 import { useAdminToast } from '../AdminToast';
+import DefinitionWindow from './DefinitionWindow';
 import LedgerField from './LedgerField';
-import LedgerModal from './LedgerModal';
 
 const formOf = ({ name, openingCash, openingDate }) => ({ name, cash: amountText(openingCash), openingDate });
 
@@ -73,26 +73,15 @@ export default function RegisterModal({ branch, register, onSaved, onClose }) {
     setDeactivating(asking);
   };
 
-  if (deactivating) {
-    return (
-      <LedgerModal
-        title={`${current.name} pasife alınsın mı?`}
-        onClose={() => ask(false)}
-        onSubmit={() => setActive(false)}
-        submitLabel="Pasife al"
-        busy={busy}
-        error={error}
-      >
-        <p>
-          Bu kasaya yeni kayıt girilemez. Eski kayıtlar görünmeye devam eder. İstediğinizde yeniden
-          etkinleştirebilirsiniz.
-        </p>
-      </LedgerModal>
-    );
-  }
   return (
-    <LedgerModal
+    <DefinitionWindow
+      item={current}
       title={current ? 'Kasayı düzelt' : `${branch.name}, kasa ekle`}
+      inactiveNote="Bu kasaya yeni kayıt girilemez."
+      changed={changed}
+      deactivating={deactivating}
+      onAskDeactivate={ask}
+      onSetActive={setActive}
       onClose={close}
       onSubmit={submit}
       busy={busy}
@@ -137,19 +126,6 @@ export default function RegisterModal({ branch, register, onSaved, onClose }) {
           al” ile düzeltin.
         </p>
       )}
-      {current && (
-        <div className="gunluk-bar">
-          <button
-            type="button"
-            className="btn btn-outline-secondary"
-            disabled={changed}
-            onClick={() => (current.active ? ask(true) : setActive(true))}
-          >
-            {current.active ? 'Pasife al' : 'Yeniden etkinleştir'}
-          </button>
-          {changed && <span className="gunluk-muted">Önce yazdığınız değişikliği kaydedin.</span>}
-        </div>
-      )}
-    </LedgerModal>
+    </DefinitionWindow>
   );
 }
