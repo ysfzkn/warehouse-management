@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import axios from 'axios';
 import useSecurityCodePrompt from './useSecurityCodePrompt';
 import {
@@ -32,6 +32,25 @@ const remainingItems = (orderItems, lines) => {
     });
   });
   return [...byProduct.values()];
+};
+
+const quantityOf = (items, productId) =>
+  items
+    .filter((item) => String(item.productId) === String(productId))
+    .reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+
+/** Listedeki adedi siparişin kalanını tutmayan sipariş ürünleri. */
+const remainderMismatches = (orderItems, lines, transferItems) => {
+  const remaining = remainingItems(orderItems, lines);
+  const names = new Map([...orderItems, ...remaining].map((item) => [item.productId, item.productName]));
+  return [...names]
+    .map(([productId, productName]) => ({
+      productId,
+      productName,
+      listed: quantityOf(transferItems, productId),
+      remaining: quantityOf(remaining, productId),
+    }))
+    .filter((item) => item.listed !== item.remaining);
 };
 
 const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDelivery = false }) => {
@@ -97,7 +116,9 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
   const [itemPhotos, setItemPhotos] = useState({});
   const [photoUploads, setPhotoUploads] = useState({});
   const [pendingItemPhotos, setPendingItemPhotos] = useState({});
-  const [orderItemsSeeded, setOrderItemsSeeded] = useState(false);
+  // Sipariş satırlarının kaynağı: `fallback` siparişteki tam adet (kalan okunamadı), `corrected`
+  // sonradan okunan kalanla düzeltilmiş, `remaining` baştan kalan. `productIds` yalnızca fallback'te.
+  const [orderSeed, setOrderSeed] = useState({ source: null, productIds: [] });
   // Recipient's e-commerce account, when they have one. Optional by design.
   const [linkedCustomer, setLinkedCustomer] = useState(null);
   // Set when a driver is picked from the directory; the plate list is narrowed to their vehicles.
@@ -235,14 +256,15 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
 
   const fetchOrderAllowance = useCallback(async () => {
     if (!orderId) return;
-    setOrderAllowance((prev) => (prev.status === 'loading' ? prev : { status: 'loading', lines: [] }));
+    // Uyarı yanıt gelene dek durur: adetler o ana kadar siparişin kalanı değildir.
+    setOrderAllowance((prev) => (prev.status === 'error' ? { ...prev, retrying: true } : prev));
     try {
       const response = await axios.post('/api/stock-transfers/order-suggestions', { orderId });
       const suggestion = Array.isArray(response.data) ? response.data[0] : null;
       setOrderAllowance({ status: 'ready', lines: suggestion?.lines || [] });
     } catch (err) {
       console.error('Error fetching order allowance:', err);
-      setOrderAllowance({ status: 'error', lines: [] });
+      setOrderAllowance((prev) => ({ status: 'error', lines: prev.lines }));
     }
   }, [orderId]);
 
@@ -250,13 +272,14 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
     fetchOrderAllowance();
   }, [fetchOrderAllowance]);
 
+  const allowanceLines = orderAllowance.lines;
   const calculateAvailableQuantity = useCallback(
     (stockRecord) => {
       if (!stockRecord) return 0;
-      const claims = claimsInWarehouse(orderAllowance, stockRecord.warehouse?.name);
+      const claims = claimsInWarehouse({ lines: allowanceLines }, stockRecord.warehouse?.name);
       return Math.max(0, availableAfterClaim(stockRecord, [], claims));
     },
-    [orderAllowance]
+    [allowanceLines]
   );
 
   const syncItemsWithStocks = useCallback(
@@ -278,8 +301,13 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
     [calculateAvailableQuantity]
   );
 
+  // Geç gelen eski yanıt, siparişin payını bilmeden hesaplanmış adetle satırları düşürmesin.
+  const latestStockRequest = useRef(0);
+
   const fetchWarehouseStocks = useCallback(
     async (warehouseId) => {
+      const request = ++latestStockRequest.current;
+      const isStale = () => request !== latestStockRequest.current;
       if (!warehouseId) {
         setWarehouseStocks([]);
         setTransferItems([]);
@@ -288,15 +316,17 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
       try {
         setStockLoading(true);
         const response = await axios.get(`/api/stocks/warehouse/${warehouseId}`);
+        if (isStale()) return;
         const stocks = Array.isArray(response.data) ? response.data : [];
         setWarehouseStocks(stocks);
         syncItemsWithStocks(stocks);
       } catch (err) {
+        if (isStale()) return;
         console.error('Error fetching warehouse stocks:', err);
         setWarehouseStocks([]);
         setTransferItems([]);
       } finally {
-        setStockLoading(false);
+        if (!isStale()) setStockLoading(false);
       }
     },
     [syncItemsWithStocks]
@@ -351,15 +381,9 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
     if (order.customer?.id) setLinkedCustomer(order.customer);
   }, [order]);
 
-  // The order's lines are seeded once the source warehouse's stock list has loaded.
-  useEffect(() => {
-    if (!order?.items?.length || orderItemsSeeded) return;
-    if (!formData.sourceWarehouseId || !warehouseStocks.length) return;
-    if (orderAllowance.status === 'loading') return;
-    // Kalan okunamadıysa siparişteki adetle başlanır; fazlasını kullanıcı düzeltir, sunucu denetler.
-    const wanted =
-      orderAllowance.status === 'ready' ? remainingItems(order.items, orderAllowance.lines) : order.items;
-    const seeded = wanted
+  /** Sipariş kalemlerini bu deponun stok satırlarına çevirir; depoda olmayan ürün atlanır. */
+  const toTransferItems = (wanted, unconfirmed) =>
+    wanted
       .map((orderItem) => {
         const match =
           warehouseStocks.find((s) => String(s.id) === String(orderItem.stockId)) ||
@@ -373,17 +397,66 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
           sku: match.product?.sku || orderItem.productSku,
           quantity: Math.max(1, Math.min(Number(orderItem.quantity) || 1, available || 1)),
           availableQuantity: available,
+          // Kalan okunamadan gelen adet; kullanıcı değiştirince onun kararı sayılır.
+          unconfirmed,
         };
       })
       .filter(Boolean);
-    setOrderItemsSeeded(true);
-    if (seeded.length) setTransferItems(seeded);
+
+  const warnAboutSeed = (wanted, seeded) => {
     if (wanted.length === 0) {
       showToast('Bu siparişe ayrılmış mal kalmamış; gerekiyorsa ürünleri listeden elle ekleyin.', 'warning');
     } else if (seeded.length < wanted.length) {
       showToast('Siparişteki bazı ürünler bu depoda bulunamadı; listeden elle ekleyin.', 'warning');
     }
-  }, [order, orderItemsSeeded, orderAllowance, formData.sourceWarehouseId, warehouseStocks]); // eslint-disable-line react-hooks/exhaustive-deps
+  };
+
+  // The order's lines are seeded once the source warehouse's stock list has loaded.
+  useEffect(() => {
+    if (!order?.items?.length || orderSeed.source) return;
+    if (!formData.sourceWarehouseId || !warehouseStocks.length) return;
+    if (orderAllowance.status === 'loading') return;
+    // Kalan okunamadıysa siparişteki adetle başlanır; kalan okununca aşağıda düzeltilir.
+    const fallback = orderAllowance.status === 'error';
+    const wanted = fallback ? order.items : remainingItems(order.items, orderAllowance.lines);
+    const seeded = toTransferItems(wanted, fallback);
+    setOrderSeed({
+      source: fallback ? 'fallback' : 'remaining',
+      productIds: fallback ? seeded.map((item) => item.productId) : [],
+    });
+    if (seeded.length) setTransferItems(seeded);
+    warnAboutSeed(wanted, seeded);
+  }, [order, orderSeed, orderAllowance, formData.sourceWarehouseId, warehouseStocks]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Kalan sonradan okunabildi: tam adetle gelmiş satırlar kalanla değişir. Kullanıcının
+  // değiştirdiği, eklediği ya da çıkardığı ürüne dokunulmaz; farkı uyarıda yazar.
+  useEffect(() => {
+    if (orderSeed.source !== 'fallback' || orderAllowance.status !== 'ready') return;
+    const untouched = transferItems.filter((item) => item.unconfirmed);
+    const kept = transferItems.filter((item) => !item.unconfirmed);
+    const removedByUser = orderSeed.productIds.filter(
+      (productId) => !transferItems.some((item) => item.productId === productId)
+    );
+    const decided = new Set([...kept.map((item) => item.productId), ...removedByUser]);
+    const remaining = remainingItems(order.items, orderAllowance.lines);
+    const wanted = remaining.filter((item) => !decided.has(item.productId));
+    const corrected = toTransferItems(wanted, false);
+    untouched
+      .filter((item) => !corrected.some((line) => line.stockId === item.stockId))
+      .forEach((item) => handleRemoveItem(item.stockId)); // fotoğrafı da gider
+    setTransferItems([...corrected, ...kept]);
+    setOrderSeed({ source: 'corrected', productIds: [] });
+    if (remaining.length === 0 || corrected.length < wanted.length) {
+      warnAboutSeed(wanted, corrected);
+    } else if (corrected.length) {
+      showToast('Adetler siparişin kalanına göre güncellendi.');
+    }
+  }, [order, orderSeed, orderAllowance, transferItems]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const mismatches =
+    orderSeed.source === 'corrected'
+      ? remainderMismatches(order.items, orderAllowance.lines, transferItems)
+      : [];
 
   useEffect(() => {
     if (formData.sourceWarehouseId) {
@@ -659,7 +732,9 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
       const exists = prev.find((item) => item.stockId === String(stockId));
       if (exists) {
         return prev.map((item) =>
-          item.stockId === String(stockId) ? { ...item, quantity: item.quantity + quantity } : item
+          item.stockId === String(stockId)
+            ? { ...item, quantity: item.quantity + quantity, unconfirmed: false }
+            : item
         );
       }
       return [
@@ -837,7 +912,7 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
         }
         const available = item.availableQuantity ?? getAvailableForStock(item.stockId, productId);
         const safeValue = Math.min(Math.max(isNaN(numericValue) ? 0 : numericValue, 0), available);
-        return { ...item, quantity: safeValue };
+        return { ...item, quantity: safeValue, unconfirmed: false };
       })
     );
     if (validationErrors.transferItems) {
@@ -950,6 +1025,7 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
   const handleSubmit = async (e) => {
     e.preventDefault();
 
+    if (orderAllowance.retrying) return; // adetler birazdan değişebilir
     if (!validateStep(2)) return;
 
     // Warn before writing a second hand-over to a customer who already received something in
@@ -1290,7 +1366,7 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
                   </div>
                 )}
 
-                {order && orderAllowance.status === 'error' && (
+                {order && !submitSuccess && orderAllowance.status === 'error' && (
                   <div
                     className="alert alert-warning d-flex align-items-center justify-content-between gap-2"
                     role="alert"
@@ -1302,9 +1378,20 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
                       type="button"
                       className="btn btn-sm btn-outline-secondary flex-shrink-0"
                       onClick={fetchOrderAllowance}
+                      disabled={orderAllowance.retrying || loading || activityChecking}
                     >
-                      Yeniden dene
+                      {orderAllowance.retrying ? 'Yükleniyor...' : 'Yeniden dene'}
                     </button>
+                  </div>
+                )}
+
+                {!submitSuccess && mismatches.length > 0 && (
+                  <div className="alert alert-warning" role="alert">
+                    Siparişin kalanından farklı adet var:{' '}
+                    {mismatches
+                      .map((item) => `${item.productName} (listede ${item.listed}, kalan ${item.remaining})`)
+                      .join(', ')}
+                    . Bilerek değiştirmediyseniz adedi düzeltin.
                   </div>
                 )}
 
@@ -2186,6 +2273,7 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
                                                       type="button"
                                                       className="btn btn-link text-danger btn-sm"
                                                       onClick={() => handleRemoveItem(item.stockId)}
+                                                      aria-label={`${item.productName} ürününü çıkar`}
                                                     >
                                                       <i className="fas fa-trash-alt"></i>
                                                     </button>
@@ -2804,7 +2892,13 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
                       <button
                         type="submit"
                         className="btn btn-success btn-lg px-5"
-                        disabled={loading || activityChecking || loadingData || totalTransferQuantity === 0}
+                        disabled={
+                          loading ||
+                          activityChecking ||
+                          loadingData ||
+                          orderAllowance.retrying ||
+                          totalTransferQuantity === 0
+                        }
                       >
                         {activityChecking ? (
                           <>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import axios from 'axios';
 import StockTransferModal from '../StockTransferModal';
@@ -74,13 +74,103 @@ describe('StockTransferModal siparişe bağlı sevkiyat', () => {
     await waitFor(() => expect(quantity).toHaveAttribute('max', '9'));
   });
 
-  test('kalan pay okunamazsa bunu söyler ve yeniden dener', async () => {
-    axios.post.mockRejectedValueOnce(new Error('ağ')).mockResolvedValue({ data: [remaining] });
+  test('geç gelen eski stok yanıtı siparişin kalanını düşürmez', async () => {
+    shelf = { ...leftOnShelf, quantity: 3, availableQuantity: 1 };
+    let answerFirst;
+    const answers = [new Promise((resolve) => (answerFirst = resolve))];
+    axios.get.mockImplementation(async (url) => {
+      if (url === '/api/warehouses') return { data: [MERKEZ] };
+      if (url === '/api/stocks/warehouse/1') return answers.shift() || { data: [shelf] };
+      return { data: [] };
+    });
+    axios.post.mockResolvedValue({ data: [remaining] });
     render(<StockTransferModal order={order} onClose={() => {}} />);
 
-    expect(await screen.findByText(/Siparişin ayrılmış ürünleri yüklenemedi/)).toBeInTheDocument();
+    const quantity = await quantityField();
+    await waitFor(() => expect(quantity).toHaveAttribute('max', '3'));
+    await act(async () => answerFirst({ data: [shelf] }));
+    expect(quantity).toHaveValue(2);
+    expect(quantity).toHaveAttribute('max', '3');
+  });
+});
+
+/**
+ * Kalan okunamayınca satırlar siparişteki tam adetle geliyordu; "Yeniden dene" uyarıyı kaldırıp
+ * yanlış adedi bırakıyordu. Sipariş 3, çıkan 1 iken 3 adet daha yola çıkabiliyordu.
+ */
+describe('StockTransferModal kalan pay önce okunamadığında', () => {
+  const LOAD_ERROR = /Siparişin ayrılmış ürünleri yüklenemedi/;
+  const MISMATCH = /Siparişin kalanından farklı/;
+
+  const openWithFailedAllowance = async () => {
+    axios.post.mockRejectedValueOnce(new Error('ağ')).mockResolvedValue({ data: [remaining] });
+    render(<StockTransferModal order={order} onClose={() => {}} />);
+    expect(await screen.findByText(LOAD_ERROR)).toBeInTheDocument();
+  };
+  const retry = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Yeniden dene' }));
+    await waitFor(() => expect(screen.queryByText(LOAD_ERROR)).not.toBeInTheDocument());
+  };
+
+  test('yeniden deneme eksik gelen adedi siparişin kalanına çıkarır', async () => {
+    await openWithFailedAllowance();
+    expect(await quantityField()).toHaveValue(1);
+    await retry();
     const quantity = await quantityField();
     await waitFor(() => expect(quantity).toHaveAttribute('max', '2'));
+    expect(quantity).toHaveValue(2);
+    expect(screen.queryByText(MISMATCH)).not.toBeInTheDocument();
+  });
+
+  test('rafta serbest mal varken yeniden deneme fazla adedi siparişin kalanına indirir', async () => {
+    shelf = { ...leftOnShelf, quantity: 9, availableQuantity: 7 };
+    await openWithFailedAllowance();
+    expect(await quantityField()).toHaveValue(3);
+    await retry();
+    const quantity = await quantityField();
+    await waitFor(() => expect(quantity).toHaveAttribute('max', '9'));
+    expect(quantity).toHaveValue(2);
+    expect(screen.queryByText(MISMATCH)).not.toBeInTheDocument();
+  });
+
+  test('elle yazılan adet korunur, kalandan farklıysa uyarı düzeltilene dek durur', async () => {
+    shelf = { ...leftOnShelf, quantity: 9, availableQuantity: 7 };
+    await openWithFailedAllowance();
+    fireEvent.change(await quantityField(), { target: { value: '4' } });
+    await retry();
+    const quantity = await quantityField();
+    await waitFor(() => expect(quantity).toHaveAttribute('max', '9'));
+    expect(quantity).toHaveValue(4);
+    expect(screen.getByText(MISMATCH)).toHaveTextContent('Buzdolabı Y (listede 4, kalan 2)');
+
+    fireEvent.change(quantity, { target: { value: '2' } });
+    expect(screen.queryByText(MISMATCH)).not.toBeInTheDocument();
+  });
+
+  test('kullanıcının çıkardığı ürün geri eklenmez, eksik kaldığı yazar', async () => {
+    await openWithFailedAllowance();
+    const quantity = await quantityField();
+    fireEvent.click(screen.getByRole('button', { name: 'Buzdolabı Y ürününü çıkar' }));
+    await retry();
+    expect(await screen.findByText(MISMATCH)).toHaveTextContent('Buzdolabı Y (listede 0, kalan 2)');
+    expect(quantity).not.toBeInTheDocument();
+  });
+
+  test('siparişin tamamı çıkmışsa tam adetle gelen satır kaldırılır', async () => {
+    await openWithFailedAllowance();
+    const quantity = await quantityField();
+    axios.post.mockResolvedValue({ data: [{ ...remaining, lines: [] }] });
+    await retry();
+    await waitFor(() => expect(quantity).not.toBeInTheDocument());
+    expect(screen.getByText(/ayrılmış mal kalmamış/)).toBeInTheDocument();
+  });
+
+  test('yanıt gelene dek uyarı durur ve yeniden deneme kilitlenir', async () => {
+    await openWithFailedAllowance();
+    await quantityField();
+    axios.post.mockReturnValue(new Promise(() => {}));
+    fireEvent.click(screen.getByRole('button', { name: 'Yeniden dene' }));
+    expect(await screen.findByRole('button', { name: 'Yükleniyor...' })).toBeDisabled();
+    expect(screen.getByText(LOAD_ERROR)).toBeInTheDocument();
   });
 });
