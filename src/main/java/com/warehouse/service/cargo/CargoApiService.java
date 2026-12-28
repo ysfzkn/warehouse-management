@@ -16,6 +16,8 @@ import com.warehouse.service.SiteSettingService;
 import com.warehouse.service.notification.NotificationDispatchService;
 import com.warehouse.util.OrderStatusHistoryFactory;
 import com.warehouse.util.OrderStatusMachine;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -61,6 +63,7 @@ public class CargoApiService {
     private final CargoSenderProfile senderProfile;
     private final KargonomiGeoLookupService geoLookup;
     private final com.warehouse.repository.WarehouseRepository warehouseRepository;
+    private final EntityManager entityManager;
 
     public CargoApiService(List<CargoApiProvider> providers,
                             SiteSettingService settingService,
@@ -76,7 +79,8 @@ public class CargoApiService {
                             CargoPackagePlanner packagePlanner,
                             KargonomiGeoLookupService geoLookup,
                             com.warehouse.repository.WarehouseRepository warehouseRepository,
-                            CargoSenderProfile senderProfile) {
+                            CargoSenderProfile senderProfile,
+                            EntityManager entityManager) {
         this.providers = providers;
         this.settingService = settingService;
         this.orderRepository = orderRepository;
@@ -92,6 +96,7 @@ public class CargoApiService {
         this.senderProfile = senderProfile;
         this.geoLookup = geoLookup;
         this.warehouseRepository = warehouseRepository;
+        this.entityManager = entityManager;
     }
 
     /**
@@ -471,6 +476,22 @@ public class CargoApiService {
         Order order = orderRepository.findById(orderId).orElse(null);
         if (order == null) return false;
 
+        // Raw carrier status — the comparison point that keeps repeated deliveries of the same
+        // event from raising the same alert again and again.
+        String raw = status.getStatusText() != null && !status.getStatusText().isBlank()
+                ? status.getStatusText()
+                : String.valueOf(status.getStatus());
+
+        // Append to the cargo history before acting on it, so the trail survives even if the
+        // status handling below runs into trouble. The ledger writes a row referencing this order
+        // from its own transaction and would wait forever on a lock held by this one, so the lock
+        // comes after it.
+        eventLedger.record(order, status, source, isNewCarrierStatus(order, raw));
+
+        // The order may have been cancelled, delivered or returned since it was read. A save writes
+        // every column, so nothing is changed on it before it has been locked and read again.
+        entityManager.refresh(order, LockModeType.PESSIMISTIC_WRITE);
+
         boolean changed = false;
         order.setCargoLastTrackedAt(LocalDateTime.now());
 
@@ -481,13 +502,7 @@ public class CargoApiService {
             changed = true;
         }
 
-        // Raw carrier status — the comparison point that keeps repeated deliveries of the same
-        // event from raising the same alert again and again.
-        String raw = status.getStatusText() != null && !status.getStatusText().isBlank()
-                ? status.getStatusText()
-                : String.valueOf(status.getStatus());
-        boolean carrierStatusChanged = !raw.equalsIgnoreCase(
-                order.getCargoStatus() != null ? order.getCargoStatus() : "");
+        boolean carrierStatusChanged = isNewCarrierStatus(order, raw);
         if (carrierStatusChanged) {
             order.setCargoStatus(raw.length() > 60 ? raw.substring(0, 60) : raw);
             order.setCargoStatusUpdatedAt(LocalDateTime.now());
@@ -495,10 +510,6 @@ public class CargoApiService {
         }
 
         orderRepository.save(order);
-
-        // Append to the cargo history before acting on it, so the trail survives even if the
-        // status handling below runs into trouble.
-        eventLedger.record(order, status, source, carrierStatusChanged);
 
         switch (status.getStatus()) {
             case DELIVERED -> changed |= markDelivered(order, status, source);
@@ -511,10 +522,17 @@ public class CargoApiService {
         return changed;
     }
 
+    private static boolean isNewCarrierStatus(Order order, String raw) {
+        return !raw.equalsIgnoreCase(order.getCargoStatus() != null ? order.getCargoStatus() : "");
+    }
+
     /**
      * Carrier says delivered → move the order to DELIVERED with all the side effects the admin
-     * path performs. Never forces an invalid transition; an order that is cancelled or still
-     * being prepared raises an alert for a human instead.
+     * path performs. Only a shipped order moves by itself. One that is cancelled or still being
+     * prepared raises an alert for a human instead, and so does an open return request: moving
+     * that to DELIVERED means rejecting the return, which is the admin's decision.
+     *
+     * @param order locked and freshly read
      */
     private boolean markDelivered(Order order, CargoTrackingStatus status, String source) {
         if (order.getActualDeliveryDate() == null) {
@@ -529,7 +547,7 @@ public class CargoApiService {
             return false;
         }
 
-        if (!OrderStatusMachine.isValidTransition(previous, OrderStatus.DELIVERED)) {
+        if (previous != OrderStatus.SHIPPED) {
             orderRepository.save(order);
             logger.warn("Kargo teslim bildirdi ama sipariş {} durumu {} — otomatik geçiş yapılmadı",
                     order.getOrderNumber(), previous);
@@ -542,9 +560,7 @@ public class CargoApiService {
         }
 
         // Reserved stock → actual sale, and door payments settled. Shared with the admin path.
-        // Runs before the status change, and takes the order lock only here: the event ledger
-        // above writes a row referencing this order from its own transaction and would wait
-        // forever on a lock held by this one.
+        // Runs before the status change.
         orderDeliveryService.applyDeliveredEffects(order, "system", source);
 
         order.setStatus(OrderStatus.DELIVERED);

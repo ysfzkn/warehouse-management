@@ -42,6 +42,7 @@ class PaymentServiceImplTest {
     @Mock private com.warehouse.service.notification.NotificationDispatchService notificationDispatchService;
     @Mock private org.springframework.context.ApplicationEventPublisher eventPublisher;
     @Mock private com.warehouse.service.SiteSettingService siteSettingService;
+    @Mock private jakarta.persistence.EntityManager entityManager;
 
     private PaymentServiceImpl paymentService;
 
@@ -49,7 +50,7 @@ class PaymentServiceImplTest {
     void setUp() {
         paymentService = new PaymentServiceImpl(paymentRepo, orderRepo, statusHistoryRepo,
             orderItemRepo, gatewayFactory, paymentProperties, gatewayConfigRepo, cartService, orderAllocations,
-            invoiceService, notificationDispatchService, eventPublisher, siteSettingService);
+            invoiceService, notificationDispatchService, eventPublisher, siteSettingService, entityManager);
 
         // Payment methods are enabled by default; individual tests can override.
         lenient().when(siteSettingService.getBoolSetting(anyString(), anyBoolean())).thenReturn(true);

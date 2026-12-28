@@ -8,9 +8,12 @@ import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.config.PaymentProperties;
 import com.warehouse.repository.*;
 import com.warehouse.util.OrderStatusHistoryFactory;
+import com.warehouse.util.OrderStatusMachine;
 import com.warehouse.service.PaymentService;
 import com.warehouse.service.payment.PaymentGateway;
 import com.warehouse.service.payment.PaymentGatewayFactory;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -40,6 +43,7 @@ public class PaymentServiceImpl implements PaymentService {
     private final com.warehouse.service.notification.NotificationDispatchService notificationDispatchService;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final com.warehouse.service.SiteSettingService siteSettingService;
+    private final EntityManager entityManager;
 
     public PaymentServiceImpl(PaymentTransactionRepository paymentRepo,
                                OrderRepository orderRepo,
@@ -53,7 +57,8 @@ public class PaymentServiceImpl implements PaymentService {
                                com.warehouse.service.InvoiceService invoiceService,
                                com.warehouse.service.notification.NotificationDispatchService notificationDispatchService,
                                org.springframework.context.ApplicationEventPublisher eventPublisher,
-                               com.warehouse.service.SiteSettingService siteSettingService) {
+                               com.warehouse.service.SiteSettingService siteSettingService,
+                               EntityManager entityManager) {
         this.paymentRepo = paymentRepo;
         this.orderRepo = orderRepo;
         this.orderAllocations = orderAllocations;
@@ -67,6 +72,7 @@ public class PaymentServiceImpl implements PaymentService {
         this.notificationDispatchService = notificationDispatchService;
         this.eventPublisher = eventPublisher;
         this.siteSettingService = siteSettingService;
+        this.entityManager = entityManager;
     }
 
     @Override
@@ -200,12 +206,9 @@ public class PaymentServiceImpl implements PaymentService {
             tx.setErrorCode(result.getErrorCode());
             tx.setErrorMessage(result.getErrorMessage());
 
-            orderAllocations.releaseRemaining(order, RELEASE_PAYMENT_FAILED);
-            OrderStatus oldStatus = order.getStatus();
-            order.setStatus(OrderStatus.CANCELLED);
-            orderRepo.save(order);
-            logStatusChange(order, oldStatus != null ? oldStatus.name() : "PENDING_PAYMENT",
-                    OrderStatus.CANCELLED.name(), "system",
+            // Another attempt may have paid the order while this gateway was answering.
+            entityManager.refresh(order, LockModeType.PESSIMISTIC_WRITE);
+            cancelIfAwaitingPayment(order,
                     "Ödeme başlatılamadı: " + (result.getErrorMessage() != null ? result.getErrorMessage() : "bilinmeyen hata"));
             logger.warn("Payment init failed: orderId={}, txId={}, provider={}, error={}",
                     orderId, tx.getId(), provider, result.getErrorMessage());
@@ -253,28 +256,8 @@ public class PaymentServiceImpl implements PaymentService {
         //   - A PAID order should not be set to PAID again (bloats the audit log)
         //   - OrderPaidEvent should not be published again (duplicate invoice/email/stock movement)
         //   - The customer should not receive another confirmation email
-        if (tx.getStatus() == PaymentStatus.SUCCESS) {
-            logger.info("Idempotent callback hit (already SUCCESS): txId={}, token={}", tx.getId(), token);
-            return PaymentCallbackResult.builder()
-                    .success(true)
-                    .token(token)
-                    .paymentId(tx.getProviderPaymentId())
-                    .paidPrice(tx.getPaidAmount())
-                    .threeDSecure(tx.isThreeDSecure())
-                    .cardLastFour(tx.getCardLastFour())
-                    .cardType(tx.getCardType())
-                    .build();
-        }
-        if (tx.getStatus() == PaymentStatus.FAILED || tx.getStatus() == PaymentStatus.REFUNDED) {
-            logger.info("Idempotent callback hit (terminal {}): txId={}, token={}",
-                    tx.getStatus(), tx.getId(), token);
-            return PaymentCallbackResult.builder()
-                    .success(false)
-                    .token(token)
-                    .errorCode(tx.getErrorCode())
-                    .errorMessage(tx.getErrorMessage())
-                    .build();
-        }
+        Optional<PaymentCallbackResult> alreadySettled = settledResult(tx);
+        if (alreadySettled.isPresent()) return alreadySettled.get();
 
         PaymentGateway gateway = gatewayFactory.getGateway(tx.getPaymentProvider());
         PaymentCallbackResult result = gateway.handleCallback(params);
@@ -283,6 +266,17 @@ public class PaymentServiceImpl implements PaymentService {
         // cancelled the order while we were waiting.
         Order order = orderRepo.findByIdForUpdate(tx.getOrder().getId())
             .orElseThrow(() -> new WarehouseManagementException(ErrorCode.ORDER_NOT_FOUND));
+
+        // The same payment may have been answered, or timed out, while the gateway was replying.
+        entityManager.refresh(tx);
+        alreadySettled = settledResult(tx);
+        if (alreadySettled.isPresent()) {
+            if (result.isSuccess() && !alreadySettled.get().isSuccess()) {
+                logger.error("Gateway reports success for a payment already closed as {}: txId={}, orderId={}, paid={} - refund decision needed",
+                        tx.getStatus(), tx.getId(), order.getId(), result.getPaidPrice());
+            }
+            return alreadySettled.get();
+        }
 
         // Dynamic provider name — for logs + events (was previously hardcoded "iyzico")
         final String providerName = tx.getPaymentProvider() != null
@@ -306,8 +300,8 @@ public class PaymentServiceImpl implements PaymentService {
 
             // Handle late callback (after timeout cleanup). Checked after the amount: a rejected
             // payment must not leave goods reserved for a cancelled order.
-            if (tx.getStatus() == PaymentStatus.TIMEOUT || order.getStatus() == OrderStatus.CANCELLED) {
-                logger.warn("Late callback received for timed-out payment txId={}, attempting re-reservation", tx.getId());
+            if (order.getStatus() == OrderStatus.CANCELLED) {
+                logger.warn("Late callback received for a cancelled order, txId={}, attempting re-reservation", tx.getId());
                 boolean canReReserve = orderAllocations.reserveAgain(order);
                 if (!canReReserve) {
                     logger.error("Cannot re-reserve stock for late callback txId={}, initiating refund", tx.getId());
@@ -319,7 +313,6 @@ public class PaymentServiceImpl implements PaymentService {
                 }
             }
 
-            tx.setStatus(PaymentStatus.SUCCESS);
             tx.setPaidAt(LocalDateTime.now());
             tx.setPaidAmount(result.getPaidPrice());
             tx.setProviderPaymentId(result.getPaymentId());
@@ -330,47 +323,18 @@ public class PaymentServiceImpl implements PaymentService {
             tx.setCardFamily(result.getCardFamily());
             tx.setThreeDSecure(result.isThreeDSecure());
 
-            order.setStatus(OrderStatus.PAID);
-            orderRepo.save(order);
-            logStatusChange(order, OrderStatus.PENDING_PAYMENT.name(), OrderStatus.PAID.name(),
-                    "system", providerName + " ödeme başarılı");
-
-            logger.info("Payment successful: txId={}, orderId={}, provider={}",
-                    tx.getId(), order.getId(), providerName);
-
-            // Publish the OrderPaid event — for automatic invoice issuance (async, AFTER_COMMIT)
-            // and to trigger the other subscribers (notification, shipment, etc.).
-            // The synchronous invoice call was blocking the transaction; with an event-driven
-            // architecture, the checkout response time drops + behaves fail-soft.
-            eventPublisher.publishEvent(new com.warehouse.event.OrderPaidEvent(
-                    this, order.getId(), order.getOrderNumber(), providerName));
-
-            // Send order confirmation notification (email + SMS) — sync (critical notification)
-            try {
-                notificationDispatchService.notifyOrderConfirmed(order.getCustomer(), order.getOrderNumber());
-            } catch (Exception e) {
-                logger.warn("Sipariş onay bildirimi gönderilemedi (sipariş {}): {}", order.getOrderNumber(), e.getMessage());
-            }
-
-            // Clear cart after successful payment
-            try {
-                if (order.getCustomer() != null) {
-                    cartService.clearCart(order.getCustomer().getId(), null);
-                }
-            } catch (Exception e) {
-                logger.warn("Cart clear failed after payment success: {}", e.getMessage());
+            if (order.getStatus() == OrderStatus.PENDING_PAYMENT || order.getStatus() == OrderStatus.CANCELLED) {
+                tx.setStatus(PaymentStatus.SUCCESS);
+                markOrderPaid(order, tx, providerName);
+            } else {
+                keepForRefundDecision(order, tx);
             }
         } else {
             tx.setStatus(PaymentStatus.FAILED);
             tx.setErrorCode(result.getErrorCode());
             tx.setErrorMessage(result.getErrorMessage());
 
-            // Release reserved stock
-            orderAllocations.releaseRemaining(order, RELEASE_PAYMENT_FAILED);
-
-            order.setStatus(OrderStatus.CANCELLED);
-            orderRepo.save(order);
-            logStatusChange(order, OrderStatus.PENDING_PAYMENT.name(), OrderStatus.CANCELLED.name(), "system", "Ödeme başarısız: " + result.getErrorMessage());
+            cancelIfAwaitingPayment(order, "Ödeme başarısız: " + result.getErrorMessage());
 
             logger.warn("Payment failed: txId={}, error={}", tx.getId(), result.getErrorMessage());
         }
@@ -381,6 +345,93 @@ public class PaymentServiceImpl implements PaymentService {
         paymentRepo.save(tx);
 
         return result;
+    }
+
+    /** The answer for a payment that is already closed; empty while it can still be paid. */
+    private Optional<PaymentCallbackResult> settledResult(PaymentTransaction tx) {
+        return switch (tx.getStatus()) {
+            case SUCCESS, REFUND_PENDING, PARTIAL_REFUNDED -> {
+                logger.info("Idempotent callback hit (already {}): txId={}", tx.getStatus(), tx.getId());
+                yield Optional.of(PaymentCallbackResult.builder()
+                        .success(true)
+                        .token(tx.getToken())
+                        .paymentId(tx.getProviderPaymentId())
+                        .paidPrice(tx.getPaidAmount())
+                        .threeDSecure(tx.isThreeDSecure())
+                        .cardLastFour(tx.getCardLastFour())
+                        .cardType(tx.getCardType())
+                        .build());
+            }
+            case FAILED, REFUNDED -> {
+                logger.info("Idempotent callback hit (terminal {}): txId={}", tx.getStatus(), tx.getId());
+                yield Optional.of(PaymentCallbackResult.builder()
+                        .success(false)
+                        .token(tx.getToken())
+                        .errorCode(tx.getErrorCode())
+                        .errorMessage(tx.getErrorMessage())
+                        .build());
+            }
+            case INITIATED, PROCESSING, TIMEOUT -> Optional.empty();
+        };
+    }
+
+    private void markOrderPaid(Order order, PaymentTransaction tx, String providerName) {
+        OrderStatus oldStatus = order.getStatus();
+        order.setStatus(OrderStatus.PAID);
+        orderRepo.save(order);
+        logStatusChange(order, oldStatus.name(), OrderStatus.PAID.name(),
+                "system", providerName + " ödeme başarılı");
+
+        logger.info("Payment successful: txId={}, orderId={}, provider={}",
+                tx.getId(), order.getId(), providerName);
+
+        // Publish the OrderPaid event — for automatic invoice issuance (async, AFTER_COMMIT)
+        // and to trigger the other subscribers (notification, shipment, etc.).
+        // The synchronous invoice call was blocking the transaction; with an event-driven
+        // architecture, the checkout response time drops + behaves fail-soft.
+        eventPublisher.publishEvent(new com.warehouse.event.OrderPaidEvent(
+                this, order.getId(), order.getOrderNumber(), providerName));
+
+        // Send order confirmation notification (email + SMS) — sync (critical notification)
+        try {
+            notificationDispatchService.notifyOrderConfirmed(order.getCustomer(), order.getOrderNumber());
+        } catch (Exception e) {
+            logger.warn("Sipariş onay bildirimi gönderilemedi (sipariş {}): {}", order.getOrderNumber(), e.getMessage());
+        }
+
+        // Clear cart after successful payment
+        try {
+            if (order.getCustomer() != null) {
+                cartService.clearCart(order.getCustomer().getId(), null);
+            }
+        } catch (Exception e) {
+            logger.warn("Cart clear failed after payment success: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * The provider took money for an order that was not waiting for it, usually a second attempt
+     * for an order already paid. The order keeps its status. The payment is not SUCCESS: a refund
+     * of the order looks up its single successful payment.
+     */
+    private void keepForRefundDecision(Order order, PaymentTransaction tx) {
+        tx.setStatus(PaymentStatus.REFUND_PENDING);
+        tx.setErrorMessage("Sipariş ödeme beklemiyordu (" + OrderStatusMachine.getLabel(order.getStatus())
+                + "); tahsil edilen tutar için iade kararı gerekiyor");
+        logger.error("Payment received for an order in status {}: orderId={}, txId={}, paid={} - refund decision needed",
+                order.getStatus(), order.getId(), tx.getId(), tx.getPaidAmount());
+    }
+
+    /** Frees the stock and cancels, unless the order moved on. The order must be locked and fresh. */
+    private void cancelIfAwaitingPayment(Order order, String note) {
+        if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
+            logger.warn("Payment failed but order {} is {}, left as is", order.getId(), order.getStatus());
+            return;
+        }
+        orderAllocations.releaseRemaining(order, RELEASE_PAYMENT_FAILED);
+        order.setStatus(OrderStatus.CANCELLED);
+        orderRepo.save(order);
+        logStatusChange(order, OrderStatus.PENDING_PAYMENT.name(), OrderStatus.CANCELLED.name(), "system", note);
     }
 
     /** Allowed amount tolerance for bank transfer confirmation (to account for bank swift fee differences). */

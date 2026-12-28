@@ -3,6 +3,8 @@ package com.warehouse.service;
 import com.warehouse.controller.AdminOrderController;
 import com.warehouse.dto.admin.OrderStatusUpdateRequest;
 import com.warehouse.dto.payment.PaymentCallbackResult;
+import com.warehouse.dto.payment.PaymentCaller;
+import com.warehouse.dto.payment.PaymentInitResult;
 import com.warehouse.dto.store.PlaceOrderRequest;
 import com.warehouse.entity.BundleItem;
 import com.warehouse.entity.Cart;
@@ -23,6 +25,7 @@ import com.warehouse.enums.CustomerStatus;
 import com.warehouse.enums.OrderStatus;
 import com.warehouse.enums.PaymentProvider;
 import com.warehouse.enums.PaymentStatus;
+import com.warehouse.enums.ReturnReason;
 import com.warehouse.enums.StockEventType;
 import com.warehouse.job.BankTransferExpiryJob;
 import com.warehouse.job.PaymentTimeoutJob;
@@ -39,6 +42,7 @@ import com.warehouse.repository.ProductRepository;
 import com.warehouse.repository.StockRepository;
 import com.warehouse.repository.WarehouseRepository;
 import com.warehouse.service.cargo.CargoApiService;
+import com.warehouse.service.cargo.CargoEventLedger;
 import com.warehouse.service.cargo.CargoTrackingStatus;
 import com.warehouse.service.notification.NotificationDispatchService;
 import com.warehouse.service.payment.PaymentGateway;
@@ -48,17 +52,22 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.util.AopTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -73,7 +82,15 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -98,6 +115,8 @@ class OrderAllocationLifecycleTest {
     @Autowired private PaymentTimeoutJob paymentTimeoutJob;
     @Autowired private BankTransferExpiryJob bankTransferExpiryJob;
     @Autowired private CheckoutService checkoutService;
+    @Autowired private ReturnRequestService returnService;
+    @Autowired private PlatformTransactionManager transactionManager;
     @Autowired private OrderStockAllocationRepository allocationRepository;
     @Autowired private StockRepository stockRepository;
     @Autowired private WarehouseRepository warehouseRepository;
@@ -114,6 +133,9 @@ class OrderAllocationLifecycleTest {
 
     @MockBean private PaymentGatewayFactory gatewayFactory;
     @MockBean private NotificationDispatchService notificationDispatchService;
+    @MockBean private NotificationService notificationService;
+    @MockBean private EmailService emailService;
+    @SpyBean private CargoEventLedger cargoEventLedger;
 
     private Category category;
     private Warehouse warehouseA;
@@ -143,6 +165,9 @@ class OrderAllocationLifecycleTest {
                 "DELETE FROM cargo_shipment_events WHERE order_id IN " + orders,
                 "DELETE FROM payment_transactions WHERE order_id IN " + orders,
                 "DELETE FROM order_status_history WHERE order_id IN " + orders,
+                "DELETE FROM return_request_items WHERE return_request_id IN "
+                        + "(SELECT id FROM return_requests WHERE order_id IN " + orders + ")",
+                "DELETE FROM return_requests WHERE order_id IN " + orders,
                 "DELETE FROM order_items WHERE order_id IN " + orders,
                 "DELETE FROM orders WHERE customer_id = " + customer.getId(),
                 "DELETE FROM cart_items WHERE cart_id IN " + carts,
@@ -332,6 +357,115 @@ class OrderAllocationLifecycleTest {
         changeStatus(order, OrderStatus.DELIVERED);
 
         assertStock(inA, 6, 0);
+    }
+
+    @Test
+    @DisplayName("Teslim bildirimi işlenirken açılan iade talebi ezilmez, admin uyarılır")
+    void carrierDeliveryDoesNotOverwriteAReturnRequestedMeanwhile() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10);
+        Order order = placeSiteOrder(line(fridge, 3));
+        moveTo(order, OrderStatus.SHIPPED);
+        whileTheCarrierNoticeIsRecorded(() -> changeStatus(order, OrderStatus.RETURN_REQUESTED));
+
+        carrierDelivers(order);
+
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.RETURN_REQUESTED);
+        assertThat(timesDelivered(order)).isZero();
+        assertStock(inA, 10, 3);
+        assertThat(orderRepository.findById(order.getId()).orElseThrow().getCargoStatus())
+                .as("kargo bilgisi yine de kaydedilir").isEqualTo("webservice_shipment_delivered");
+        verify(notificationService).create(contains("sipariş durumu uymuyor"), anyString(),
+                eq("ORDER"), eq(order.getId()));
+        verify(notificationDispatchService, never())
+                .notifyOrderStatusChange(any(), any(), eq("DELIVERED"), any(), any());
+    }
+
+    @Test
+    @DisplayName("Teslim bildirimi işlenirken panelden teslim edilen sipariş ikinci kez teslim edilmez")
+    void carrierDeliveryDoesNotRepeatADeliveryMadeMeanwhile() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10);
+        Order order = placeSiteOrder(line(fridge, 3));
+        moveTo(order, OrderStatus.SHIPPED);
+        whileTheCarrierNoticeIsRecorded(() -> changeStatus(order, OrderStatus.DELIVERED));
+
+        carrierDelivers(order);
+
+        assertThat(timesDelivered(order)).isEqualTo(1);
+        verify(notificationDispatchService, times(1))
+                .notifyOrderStatusChange(any(), any(), eq("DELIVERED"), any(), any());
+        assertStock(inA, 7, 0);
+    }
+
+    @Test
+    @DisplayName("Yolda bildirimi, o sırada değişen sipariş durumunu geri almaz")
+    void aMovementNoticeDoesNotRevertAStatusChangedMeanwhile() {
+        Order order = placeShippedOrder();
+        whileTheCarrierNoticeIsRecorded(() -> changeStatus(order, OrderStatus.DELIVERED));
+
+        carrierReports(order, CargoTrackingStatus.CargoStatus.IN_TRANSIT, null);
+
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.DELIVERED);
+    }
+
+    @Test
+    @DisplayName("İlk gelen takip numarası hem siparişe hem kargo geçmişine yazılır")
+    void theFirstTrackingNumberReachesTheOrderAndTheCargoHistory() {
+        Order order = placeShippedOrder();
+
+        carrierReports(order, CargoTrackingStatus.CargoStatus.IN_TRANSIT, "TK-123");
+
+        assertThat(orderRepository.findById(order.getId()).orElseThrow().getCargoTrackingNo()).isEqualTo("TK-123");
+        assertThat(jdbc.queryForList("SELECT tracking_no FROM cargo_shipment_events WHERE order_id = ?",
+                String.class, order.getId())).containsExactly("TK-123");
+    }
+
+    // ─── İade ────────────────────────────────────────────────────────────────
+
+    @ParameterizedTest(name = "önce teslim edildi: {0}")
+    @ValueSource(booleans = {false, true})
+    @DisplayName("İadesi reddedilen siparişin malı bir kez çıkar, kapıda ödemesi bir kez tahsil edilir")
+    void rejectingAReturnDeliversTheOrderExactlyOnce(boolean deliveredBefore) {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 3);
+        Stock inB = stock(fridge, warehouseB, 4);
+        Order order = placeSiteOrder(line(fridge, 5));
+        PaymentTransaction payment = payAtTheDoor(order);
+        moveTo(order, OrderStatus.SHIPPED);
+        if (deliveredBefore) changeStatus(order, OrderStatus.DELIVERED);
+        Long returnId = requestReturn(order, 5);
+
+        returnService.reject(returnId, "Kullanılmış");
+
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.DELIVERED);
+        assertThat(reload(inA).getQuantity() + reload(inB).getQuantity()).isEqualTo(2);
+        assertThat(reload(inA).getReservedQuantity() + reload(inB).getReservedQuantity()).isZero();
+        assertThat(shares(order)).extracting(OrderStockAllocation::remaining).containsOnly(0);
+        assertThat(reload(payment).getStatus()).isEqualTo(PaymentStatus.SUCCESS);
+        assertThat(historyCount(order, "PAYMENT_SUCCESS")).isEqualTo(1);
+    }
+
+    @ParameterizedTest(name = "önce teslim edildi: {0}, iade edilen: {1}")
+    @CsvSource({"false,3,10", "true,3,10", "false,1,8", "true,1,8"})
+    @DisplayName("İade malı teslim alınınca yalnızca müşteride kalan adet stoktan düşmüş olur")
+    void receivingAReturnLeavesOnlyTheKeptUnitsDeducted(boolean deliveredBefore, int returned, int expectedQuantity) {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10);
+        Order order = placeSiteOrder(line(fridge, 3));
+        PaymentTransaction payment = payAtTheDoor(order);
+        moveTo(order, OrderStatus.SHIPPED);
+        if (deliveredBefore) changeStatus(order, OrderStatus.DELIVERED);
+        Long returnId = requestReturn(order, returned);
+        returnService.approve(returnId, null);
+
+        returnService.markReceived(returnId, null);
+
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.RETURNED);
+        assertStock(inA, expectedQuantity, 0);
+        assertThat(shares(order)).extracting(OrderStockAllocation::remaining).containsOnly(0);
+        assertThat(reload(payment).getStatus()).as("teslim edilmeyen siparişin kapıda ödemesi tahsil edilmiş sayılmaz")
+                .isEqualTo(deliveredBefore ? PaymentStatus.SUCCESS : PaymentStatus.INITIATED);
     }
 
     // ─── Rezervenin serbest kalması ──────────────────────────────────────────
@@ -528,6 +662,97 @@ class OrderAllocationLifecycleTest {
         assertThat(statusOf(order)).isEqualTo(OrderStatus.CANCELLED);
     }
 
+    // ─── Aynı siparişe ikinci ödeme cevabı ───────────────────────────────────
+
+    @Test
+    @DisplayName("Başarısız ilk deneme, ikinci denemeyle ödenmiş siparişi iptal etmez")
+    void aFailedAttemptDoesNotCancelAnOrderPaidByAnother() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10);
+        Order order = placeSiteOrder(line(fridge, 3));
+        PaymentTransaction first = payment(order, PaymentProvider.IYZICO, PaymentStatus.PROCESSING);
+        PaymentTransaction second = payment(order, PaymentProvider.IYZICO, PaymentStatus.PROCESSING);
+        gatewayAnswers(second, true, order.getGrandTotal());
+
+        gatewayAnswers(first, false, null);
+
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.PAID);
+        assertStock(inA, 10, 3);
+        assertThat(reload(first).getStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(reload(second).getStatus()).isEqualTo(PaymentStatus.SUCCESS);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, names = {"PAID", "PREPARING", "SHIPPED"})
+    @DisplayName("Ödenmiş siparişe gelen ikinci tahsilat durumu geri almaz, iade kararı için kayda geçer")
+    void aSecondSuccessfulPaymentIsKeptForARefundDecision(OrderStatus reached) {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10);
+        Order order = placeSiteOrder(line(fridge, 3));
+        PaymentTransaction first = payment(order, PaymentProvider.IYZICO, PaymentStatus.PROCESSING);
+        PaymentTransaction second = payment(order, PaymentProvider.IYZICO, PaymentStatus.PROCESSING);
+        gatewayAnswers(first, true, order.getGrandTotal());
+        moveTo(order, reached);
+
+        gatewayAnswers(second, true, order.getGrandTotal());
+        gatewayAnswers(second, true, order.getGrandTotal());
+
+        assertThat(statusOf(order)).isEqualTo(reached);
+        assertStock(inA, 10, 3);
+        verify(notificationDispatchService, times(1)).notifyOrderConfirmed(any(), eq(order.getOrderNumber()));
+        PaymentTransaction extra = reload(second);
+        assertThat(extra.getStatus()).isEqualTo(PaymentStatus.REFUND_PENDING);
+        assertThat(extra.getPaidAmount()).isEqualByComparingTo(order.getGrandTotal());
+        assertThat(extra.getPaidAt()).isNotNull();
+        assertThat(paymentRepository.findByOrderIdAndStatus(order.getId(), PaymentStatus.SUCCESS))
+                .as("siparişin iadesi asıl ödemeyi bulmaya devam eder")
+                .get().extracting(PaymentTransaction::getId).isEqualTo(first.getId());
+    }
+
+    @Test
+    @DisplayName("Aynı ödemenin iki eşzamanlı başarı cevabı siparişi bir kez öder")
+    void simultaneousAnswersForOnePaymentPayTheOrderOnce() {
+        Order order = placeShippedOrder();
+        moveTo(order, OrderStatus.PENDING_PAYMENT);
+        PaymentTransaction payment = payment(order, PaymentProvider.IYZICO, PaymentStatus.PROCESSING);
+        PaymentCallbackResult paid = gatewayResult(payment, true, order.getGrandTotal());
+        Map<String, String> params = Map.of("token", payment.getToken());
+        PaymentGateway gateway = mock(PaymentGateway.class);
+        when(gatewayFactory.getGateway(any())).thenReturn(gateway);
+        when(gateway.handleCallback(any()))
+                .thenAnswer(call -> {
+                    inAnotherTransaction(() -> paymentService.handlePaymentCallback(params));
+                    return paid;
+                })
+                .thenReturn(paid);
+
+        paymentService.handlePaymentCallback(params);
+
+        verify(notificationDispatchService, times(1)).notifyOrderConfirmed(any(), eq(order.getOrderNumber()));
+        assertThat(historyCount(order, "PAID")).isEqualTo(1);
+        assertThat(reload(payment).getStatus()).isEqualTo(PaymentStatus.SUCCESS);
+    }
+
+    @Test
+    @DisplayName("Başlatılamayan ödeme, o sırada ödenmiş siparişi iptal etmez")
+    void aFailedPaymentStartDoesNotCancelAnOrderPaidMeanwhile() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10);
+        Order order = placeSiteOrder(line(fridge, 3));
+        PaymentGateway gateway = mock(PaymentGateway.class);
+        when(gatewayFactory.getGateway(any())).thenReturn(gateway);
+        when(gateway.initializePayment(any())).thenAnswer(call -> {
+            inAnotherTransaction(() -> moveTo(order, OrderStatus.PAID));
+            return PaymentInitResult.builder().success(false).errorMessage("Banka yanıt vermedi").build();
+        });
+
+        paymentService.initializePayment(order.getId(), "BANK_TRANSFER", 1, "127.0.0.1",
+                "basla-" + System.nanoTime(), PaymentCaller.of(customer.getId(), null));
+
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.PAID);
+        assertStock(inA, 10, 3);
+    }
+
     // ─── Yollar ──────────────────────────────────────────────────────────────
 
     enum ClosingPath { PANEL, PAYMENT_TIMEOUT, PAYMENT_FAILED, TRANSFER_EXPIRY, TRANSFER_REJECTED }
@@ -572,6 +797,45 @@ class OrderAllocationLifecycleTest {
         adminOrders.updateStatus(order.getId(), request);
     }
 
+    private Order placeShippedOrder() {
+        Product fridge = product("Buzdolabı");
+        stock(fridge, warehouseA, 10);
+        Order order = placeSiteOrder(line(fridge, 3));
+        moveTo(order, OrderStatus.SHIPPED);
+        return order;
+    }
+
+    private Long requestReturn(Order order, int quantity) {
+        Long itemId = orderItemRepository.findByOrderId(order.getId()).get(0).getId();
+        return returnService.createReturn(customer.getId(), order.getOrderNumber(), ReturnReason.CHANGED_MIND, null,
+                List.of(new ReturnRequestService.ReturnItemRequest(itemId, quantity, null))).getId();
+    }
+
+    private PaymentTransaction payAtTheDoor(Order order) {
+        jdbc.update("UPDATE orders SET payment_method = 'DOOR_CASH' WHERE id = ?", order.getId());
+        return payment(order, PaymentProvider.DOOR_PAYMENT, PaymentStatus.INITIATED);
+    }
+
+    /** Siparişin okunması ile kilitlenmesi arasındaki tek aralık: kargo geçmişinin yazıldığı an. */
+    private void whileTheCarrierNoticeIsRecorded(Runnable change) {
+        doAnswer(call -> {
+            inAnotherTransaction(change);
+            return call.callRealMethod();
+        }).when(cargoEventLedger).record(any(), any(), any(), anyBoolean());
+    }
+
+    private void inAnotherTransaction(Runnable work) {
+        TransactionTemplate separate = new TransactionTemplate(transactionManager);
+        separate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        separate.executeWithoutResult(status -> work.run());
+    }
+
+    private void carrierReports(Order order, CargoTrackingStatus.CargoStatus status, String trackingNumber) {
+        cargoApiService.applyTrackingUpdate(order.getId(), CargoTrackingStatus.builder()
+                .status(status).statusText("webservice_shipment_started").trackingNumber(trackingNumber).build(),
+                CargoApiService.SOURCE_WEBHOOK);
+    }
+
     private void carrierDelivers(Order order) {
         cargoApiService.applyTrackingUpdate(order.getId(), CargoTrackingStatus.builder()
                 .status(CargoTrackingStatus.CargoStatus.DELIVERED).statusText("webservice_shipment_delivered")
@@ -581,9 +845,14 @@ class OrderAllocationLifecycleTest {
     private void gatewayAnswers(PaymentTransaction payment, boolean success, BigDecimal paidAmount) {
         PaymentGateway gateway = mock(PaymentGateway.class);
         when(gatewayFactory.getGateway(any())).thenReturn(gateway);
-        when(gateway.handleCallback(any())).thenReturn(PaymentCallbackResult.builder()
-                .success(success).token(payment.getToken()).paidPrice(paidAmount).installmentCount(1).build());
+        when(gateway.handleCallback(any())).thenReturn(gatewayResult(payment, success, paidAmount));
         paymentService.handlePaymentCallback(Map.of("token", payment.getToken()));
+    }
+
+    private static PaymentCallbackResult gatewayResult(PaymentTransaction payment, boolean success,
+                                                       BigDecimal paidAmount) {
+        return PaymentCallbackResult.builder()
+                .success(success).token(payment.getToken()).paidPrice(paidAmount).installmentCount(1).build();
     }
 
     private PaymentTransaction expiredPayment(Order order) {
@@ -617,6 +886,19 @@ class OrderAllocationLifecycleTest {
 
     private Stock reload(Stock stock) {
         return stockRepository.findById(stock.getId()).orElseThrow();
+    }
+
+    private PaymentTransaction reload(PaymentTransaction payment) {
+        return paymentRepository.findById(payment.getId()).orElseThrow();
+    }
+
+    private int timesDelivered(Order order) {
+        return historyCount(order, "DELIVERED");
+    }
+
+    private int historyCount(Order order, String newStatus) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM order_status_history WHERE order_id = ? AND new_status = ?",
+                Integer.class, order.getId(), newStatus);
     }
 
     private OrderStatus statusOf(Order order) {

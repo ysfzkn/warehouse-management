@@ -11,10 +11,14 @@ import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.repository.*;
 import com.warehouse.service.EmailService;
 import com.warehouse.service.NotificationService;
+import com.warehouse.service.OrderAllocationService;
+import com.warehouse.service.OrderDeliveryService;
 import com.warehouse.service.PaymentService;
 import com.warehouse.service.ReturnRequestService;
 import com.warehouse.util.CurrentUser;
 import com.warehouse.util.OrderStatusHistoryFactory;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
@@ -51,6 +55,9 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
     private final com.warehouse.repository.ReturnRequestPhotoRepository photoRepo;
     private final com.warehouse.service.PhotoStorageService photoStorageService;
     private final com.warehouse.service.cargo.CargoApiService cargoApiService;
+    private final OrderDeliveryService orderDeliveryService;
+    private final OrderAllocationService orderAllocations;
+    private final EntityManager entityManager;
 
     private static final int MAX_PHOTOS = 6;
 
@@ -62,7 +69,10 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
                                     NotificationService notificationService,
                                     com.warehouse.repository.ReturnRequestPhotoRepository photoRepo,
                                     com.warehouse.service.PhotoStorageService photoStorageService,
-                                    com.warehouse.service.cargo.CargoApiService cargoApiService) {
+                                    com.warehouse.service.cargo.CargoApiService cargoApiService,
+                                    OrderDeliveryService orderDeliveryService,
+                                    OrderAllocationService orderAllocations,
+                                    EntityManager entityManager) {
         this.returnRepo = returnRepo;
         this.orderRepo = orderRepo;
         this.orderItemRepo = orderItemRepo;
@@ -76,6 +86,9 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
         this.photoRepo = photoRepo;
         this.photoStorageService = photoStorageService;
         this.cargoApiService = cargoApiService;
+        this.orderDeliveryService = orderDeliveryService;
+        this.orderAllocations = orderAllocations;
+        this.entityManager = entityManager;
     }
 
     // ─────────────────────────── create ───────────────────────────
@@ -270,8 +283,12 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
         ReturnRequest saved = returnRepo.save(rr);
 
         // Roll the order back out of the return state (the customer keeps the product).
-        Order order = rr.getOrder();
+        Order order = lockOrder(rr);
         if (order != null && order.getStatus() == OrderStatus.RETURN_REQUESTED) {
+            // A return can be requested while the parcel is still on its way. The goods then leave
+            // the books here; an order delivered earlier has nothing left to deduct or collect.
+            orderDeliveryService.applyDeliveredEffects(order, CurrentUser.usernameOrSystem(), "ADMIN");
+
             order.setStatus(OrderStatus.DELIVERED);
             orderRepo.save(order);
             statusHistoryRepo.save(OrderStatusHistoryFactory.create(
@@ -294,9 +311,12 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
         appendAdminNote(rr, adminNote);
         ReturnRequest saved = returnRepo.save(rr);
 
+        Order order = lockOrder(rr);
+        // Goods that come back without ever being delivered are still reserved: they go out here
+        // and come back in below, so the reservation closes. No door payment was collected.
+        if (order != null) orderAllocations.deliverRemaining(order);
         restock(rr);
 
-        Order order = rr.getOrder();
         if (order != null) {
             OrderStatus old = order.getStatus();
             order.setStatus(OrderStatus.RETURNED);
@@ -407,6 +427,13 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
                     .divide(BigDecimal.valueOf(oi.getQuantity()), 2, java.math.RoundingMode.HALF_UP);
         }
         return BigDecimal.ZERO;
+    }
+
+    /** The return's order, locked and freshly read; a delivery notice may have changed it meanwhile. */
+    private Order lockOrder(ReturnRequest rr) {
+        Order order = rr.getOrder();
+        if (order != null) entityManager.refresh(order, LockModeType.PESSIMISTIC_WRITE);
+        return order;
     }
 
     /** Add returned quantities back into stock and log a traceable StockEvent. */
