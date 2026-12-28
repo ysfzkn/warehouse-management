@@ -166,6 +166,7 @@ const Navbar = () => {
   // reflect the cached per-domain unread counts immediately.
   useEffect(() => {
     workspaceRef.current = workspace;
+    if (workspace === 'GUNLUK') setShowNotif(false); // no feed there; browser Back can leave it open
     if (role === 'ADMIN') {
       setUnreadCount(countsRef.current[workspace] || 0);
       setDomainUnread(countsRef.current);

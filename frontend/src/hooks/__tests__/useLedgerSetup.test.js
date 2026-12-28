@@ -2,8 +2,10 @@ import React from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { LedgerSetupProvider, useLedgerSetup } from '../useLedgerSetup';
+import { useWorkspace } from '../../components/WorkspaceContext';
 import { ledgerApi } from '../../utils/ledgerApi';
 
+jest.mock('../../components/WorkspaceContext', () => ({ useWorkspace: jest.fn() }));
 jest.mock('../../utils/ledgerApi', () => ({
   ledgerApi: { me: jest.fn(), setup: jest.fn() },
   errorMessage: (err) => err.message,
@@ -28,7 +30,11 @@ const state = () => screen.getByTestId('state').textContent;
 const onDay = (today) => ({ admin: false, hasAccess: true, levels: {}, today });
 const focus = () => act(async () => void window.dispatchEvent(new Event('focus')));
 
+const reportLedgerAccess = jest.fn();
+
 beforeEach(() => {
+  localStorage.clear();
+  useWorkspace.mockReturnValue({ reportLedgerAccess });
   ledgerApi.me.mockResolvedValue(onDay('2026-12-28'));
   ledgerApi.setup.mockResolvedValue({ branches: [], banks: [], categories: [] });
 });
@@ -84,4 +90,81 @@ test('geç gelen eski yanıt yenisinin üstüne yazmaz', async () => {
   await act(async () => void (await ledger.reload()));
   await act(async () => old(onDay('2026-12-27')));
   expect(state()).toBe('2026-12-28');
+});
+
+test('üst menü, alınan yanıttan kişinin Günlük yetkisini öğrenir', async () => {
+  ledgerApi.me.mockRejectedValueOnce(new Error('Ağ yok'));
+  show();
+  await waitFor(() => expect(state()).toBe('Ağ yok'));
+  expect(reportLedgerAccess).not.toHaveBeenCalled();
+  await act(async () => void (await ledger.reload()));
+  expect(reportLedgerAccess).toHaveBeenCalledWith(true);
+});
+
+describe('oturumdaki kişi değişince', () => {
+  const signIn = (user, token = `${user} jetonu`) => {
+    localStorage.setItem('auth_token', token);
+    localStorage.setItem('auth_user', user);
+  };
+  const fromOtherTab = (key) =>
+    act(async () => void window.dispatchEvent(new StorageEvent('storage', { key })));
+  const openAsAyse = async () => {
+    signIn('ayse');
+    show();
+    await waitFor(() => expect(state()).toBe('2026-12-28'));
+  };
+
+  test('öncekinin verisi hemen kalkar, yenisininki yüklenir', async () => {
+    await openAsAyse();
+    let answer;
+    ledgerApi.me.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    signIn('mehmet');
+    await fromOtherTab('auth_user');
+    expect(state()).toBe('yükleniyor');
+    expect(ledger.setup).toBeNull();
+    await act(async () => answer(onDay('2026-12-29')));
+    expect(state()).toBe('2026-12-29');
+  });
+
+  test('yeni kişinin verisi alınamazsa eskininki geri gelmez', async () => {
+    await openAsAyse();
+    ledgerApi.me.mockRejectedValue(new Error('Ağ yok'));
+    signIn('mehmet');
+    await act(async () => void window.dispatchEvent(new Event('auth-changed')));
+    expect(state()).toBe('Ağ yok');
+    expect(ledger.me).toBeNull();
+  });
+
+  test('öncekinin geç gelen yanıtı kullanılmaz', async () => {
+    await openAsAyse();
+    let old;
+    ledgerApi.me.mockReturnValueOnce(new Promise((resolve) => (old = resolve)));
+    let result;
+    act(() => void ledger.reload().then((fresh) => (result = fresh)));
+    ledgerApi.me.mockReturnValue(new Promise(() => {}));
+    reportLedgerAccess.mockClear();
+    signIn('mehmet');
+    await fromOtherTab('auth_user');
+    await act(async () => old(onDay('2026-12-27')));
+    expect(state()).toBe('yükleniyor');
+    expect(result).toBeNull();
+    expect(reportLedgerAccess).not.toHaveBeenCalled();
+  });
+
+  test('aynı kişi yeniden giriş yaptıysa veri yerinde kalır', async () => {
+    await openAsAyse();
+    ledgerApi.me.mockRejectedValue(new Error('Ağ yok'));
+    signIn('ayse', 'yeni jeton');
+    await fromOtherTab('auth_token');
+    expect(state()).toBe('2026-12-28');
+  });
+
+  test('çıkış yapıldıysa veri kalkar, yeni istek gitmez', async () => {
+    await openAsAyse();
+    ledgerApi.me.mockClear();
+    localStorage.clear();
+    await fromOtherTab(null);
+    expect(ledger.me).toBeNull();
+    expect(ledgerApi.me).not.toHaveBeenCalled();
+  });
 });

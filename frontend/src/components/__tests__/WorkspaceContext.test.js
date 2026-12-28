@@ -7,13 +7,15 @@ import { ledgerApi } from '../../utils/ledgerApi';
 jest.mock('../../utils/ledgerApi', () => ({ ledgerApi: { me: jest.fn() } }));
 
 const Probe = () => {
-  const { workspace, setWorkspace, available, canLedger, isGunluk } = useWorkspace();
+  const { workspace, setWorkspace, available, canLedger, isGunluk, reportLedgerAccess } = useWorkspace();
   return (
     <>
       <output data-testid="state">
         {workspace} [{available.join(',')}] {canLedger ? 'yetkili' : 'yetkisiz'} {isGunluk ? 'günlükte' : ''}
       </output>
       <button onClick={() => setWorkspace('GUNLUK')}>Günlük</button>
+      <button onClick={() => reportLedgerAccess(true)}>Günlük açıldı</button>
+      <button onClick={() => reportLedgerAccess(false)}>Yetki kalkmış</button>
     </>
   );
 };
@@ -29,6 +31,9 @@ const show = () =>
     </WorkspaceProvider>
   );
 const state = () => screen.getByTestId('state').textContent.trim();
+const press = (name) => act(() => screen.getByRole('button', { name }).click());
+const fromOtherTab = (key) =>
+  act(async () => void window.dispatchEvent(new StorageEvent('storage', { key })));
 const deferred = () => {
   const d = {};
   d.promise = new Promise((resolve, reject) => Object.assign(d, { resolve, reject }));
@@ -113,10 +118,97 @@ test('önceki oturumun geç gelen yanıtı yok sayılır', async () => {
   ledgerApi.me.mockReturnValueOnce(old.promise);
   show();
   signIn('STOCK_IN', 'mehmet');
-  await act(async () => void window.dispatchEvent(new Event('storage')));
+  await fromOtherTab('auth_token');
   await act(async () => old.resolve({ hasAccess: true }));
   expect(ledgerApi.me).toHaveBeenCalledTimes(2);
   expect(state()).toBe('WMS [WMS] yetkisiz');
+});
+
+test('başka sekmenin oturumla ilgisiz kaydı yetkiyi yeniden sordurmaz', async () => {
+  signIn('STOCK_IN');
+  ledgerApi.me.mockResolvedValue({ hasAccess: true });
+  show();
+  await waitFor(() => expect(state()).toBe('WMS [WMS,GUNLUK] yetkili'));
+  await fromOtherTab('cezeri_chat_v2:ayse|STOCK_IN');
+  expect(ledgerApi.me).toHaveBeenCalledTimes(1);
+  expect(state()).toBe('WMS [WMS,GUNLUK] yetkili');
+});
+
+// Anahtarı null olan olay localStorage.clear() demektir.
+test.each(['auth_token', 'auth_role', 'auth_user', null])(
+  'başka sekmede %s değişince yetki yeniden sorulur',
+  async (key) => {
+    signIn('STOCK_IN');
+    show();
+    await waitFor(() => expect(state()).toBe('WMS [WMS] yetkisiz'));
+    await fromOtherTab(key);
+    expect(ledgerApi.me).toHaveBeenCalledTimes(2);
+  }
+);
+
+describe('/me bir kez yanıt vermediyse', () => {
+  const failOnce = async () => {
+    signIn('STOCK_IN');
+    localStorage.setItem('admin_workspace', 'GUNLUK');
+    ledgerApi.me.mockRejectedValueOnce(new Error('Ağ yok'));
+    show();
+    await waitFor(() => expect(state()).toBe('WMS [WMS] yetkisiz'));
+  };
+  const focus = () => act(async () => void window.dispatchEvent(new Event('focus')));
+
+  test('sayfa öne gelince bir kez daha sorulur', async () => {
+    await failOnce();
+    ledgerApi.me.mockResolvedValue({ hasAccess: true });
+    await focus();
+    expect(state()).toBe('WMS [WMS,GUNLUK] yetkili');
+    await focus();
+    expect(ledgerApi.me).toHaveBeenCalledTimes(2);
+  });
+
+  test('Günlük ekranı açılabildiyse yetki ondan öğrenilir', async () => {
+    await failOnce();
+    press('Günlük açıldı');
+    expect(state()).toBe('WMS [WMS,GUNLUK] yetkili');
+    expect(ledgerApi.me).toHaveBeenCalledTimes(1);
+  });
+});
+
+test('açık yanıt almış yetkisiz kişi için sayfa öne geldikçe yeniden sorulmaz', async () => {
+  signIn('STOCK_IN');
+  show();
+  await waitFor(() => expect(state()).toBe('WMS [WMS] yetkisiz'));
+  await act(async () => void window.dispatchEvent(new Event('focus')));
+  expect(ledgerApi.me).toHaveBeenCalledTimes(1);
+});
+
+test('yetki olmadığı anlaşılınca kayıtlı seçim de bırakılır, sonraki soruda çubuk Günlük olmaz', async () => {
+  signIn('STOCK_IN');
+  localStorage.setItem('admin_workspace', 'GUNLUK');
+  show();
+  await waitFor(() => expect(state()).toBe('WMS [WMS] yetkisiz'));
+  expect(localStorage.getItem('admin_workspace')).toBe('WMS');
+
+  ledgerApi.me.mockReturnValue(deferred().promise);
+  await fromOtherTab('auth_token');
+  expect(state()).toBe('WMS [WMS] yetkisiz');
+});
+
+test('Günlük ekranı yetkinin kalktığını görürse Depo alanına dönülür', async () => {
+  signIn('STOCK_IN');
+  localStorage.setItem('admin_workspace', 'GUNLUK');
+  ledgerApi.me.mockResolvedValue({ hasAccess: true });
+  show();
+  await waitFor(() => expect(state()).toBe('GUNLUK [WMS,GUNLUK] yetkili günlükte'));
+  press('Yetki kalkmış');
+  expect(state()).toBe('WMS [WMS] yetkisiz');
+});
+
+test('yöneticinin yetkisi Günlük ekranının bildirdiğine bağlı değildir', () => {
+  signIn('ADMIN');
+  localStorage.setItem('admin_workspace', 'GUNLUK');
+  show();
+  press('Yetki kalkmış');
+  expect(state()).toBe('GUNLUK [WMS,ECOM,GUNLUK] yetkili günlükte');
 });
 
 test('oturum yokken yetki sorulmaz', () => {

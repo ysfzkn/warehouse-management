@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import Navbar from '../Navbar';
 import { WorkspaceProvider } from '../WorkspaceContext';
@@ -31,6 +31,7 @@ const show = (role, path) => {
       <WorkspaceProvider>
         <Navbar />
         <Address />
+        <Link to="/gunluk">Günlük sayfasına dön</Link>
       </WorkspaceProvider>
     </MemoryRouter>
   );
@@ -104,4 +105,14 @@ test('yönetici Günlük alanında bildirim istemez, diğer alanların sayaçlar
   await act(async () => void fireEvent.click(screen.getByRole('button', { name: /^E-Ticaret/ })));
   expect(requestedDomains()).toEqual(['ECOM']);
   expect(screen.getByRole('button', { name: /^Bildirimler/ })).toBeInTheDocument();
+});
+
+test('açık bildirim paneli Günlük alanına geçince kapanır', async () => {
+  await show('ADMIN', '/');
+  fireEvent.click(screen.getByRole('button', { name: /^Bildirimler/ }));
+  expect(screen.getByRole('dialog', { name: 'Bildirimler' })).toBeInTheDocument();
+  await act(async () => void fireEvent.click(screen.getByRole('link', { name: 'Günlük sayfasına dön' })));
+  expect(screen.queryByRole('dialog', { name: 'Bildirimler' })).not.toBeInTheDocument();
+  await act(async () => void fireEvent.click(screen.getByRole('button', { name: /^Depo/ })));
+  expect(screen.queryByRole('dialog', { name: 'Bildirimler' })).not.toBeInTheDocument();
 });
