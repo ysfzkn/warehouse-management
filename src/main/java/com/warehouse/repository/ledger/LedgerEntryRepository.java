@@ -23,6 +23,13 @@ import java.util.UUID;
 public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long>,
         JpaSpecificationExecutor<LedgerEntry>, LedgerEntryAggregates {
 
+    /** {@code e} hareketi {@code r} kasasının nakdini değiştirir: iptal, kart ve havale değiştirmez. */
+    String CHANGES_CASH_OF_REGISTER = "e.cancelledAt IS NULL AND (e.counterRegister.id = r.id "
+            + "  OR (e.register.id = r.id AND e.type IN :cashTypes AND (e.method IS NULL OR e.method = :cash)))";
+    /** Bu değişimlerin toplamı; kasaya giren aktarım artı, diğerleri türün yönündedir. */
+    String CASH_NET = "SUM(CASE WHEN e.counterRegister.id = r.id THEN e.amount "
+            + "         WHEN e.type IN :inflows THEN e.amount ELSE -e.amount END)";
+
     /** Ekrana giden adlar aynı sorguda gelir; satır başına sorgu atılmaz. */
     @Override
     @EntityGraph(attributePaths = {"register.branch", "counterRegister.branch", "bank", "category"})
@@ -48,17 +55,22 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long>,
     Optional<LedgerEntry> findByClosingIdAndCancelledAtIsNull(Long closingId);
 
     /**
-     * Kasanın nakdinde her günün net değişimi, eskiden yeniye. İptaller ile kartla ve havaleyle
-     * yapılanlar sayılmaz; kasaya giren aktarım artı, diğerleri türün yönündedir.
+     * Kasaların verilen günün sonundaki nakdi. Hareketi olmayan kasa açılış nakdiyle döner.
+     * Açılış nakdi de burada okunur; eldeki entity eskimiş olabilir.
      */
-    @Query("SELECT e.entryDate AS entryDate, "
-            + "SUM(CASE WHEN e.counterRegister.id = :registerId THEN e.amount "
-            + "         WHEN e.type IN :inflows THEN e.amount ELSE -e.amount END) AS net "
-            + "FROM LedgerEntry e "
-            + "WHERE e.cancelledAt IS NULL AND (e.counterRegister.id = :registerId "
-            + "  OR (e.register.id = :registerId AND e.type IN :cashTypes "
-            + "      AND (e.method IS NULL OR e.method = :cash))) "
-            + "GROUP BY e.entryDate ORDER BY e.entryDate")
+    @Query("SELECT r.id AS registerId, r.openingCash + COALESCE(" + CASH_NET + ", 0) AS balance "
+            + "FROM CashRegister r LEFT JOIN LedgerEntry e ON e.entryDate <= :date AND " + CHANGES_CASH_OF_REGISTER
+            + " WHERE r.id IN :registerIds GROUP BY r.id, r.openingCash")
+    List<RegisterBalance> findBalances(@Param("registerIds") Collection<Long> registerIds,
+                                       @Param("date") LocalDate date,
+                                       @Param("cashTypes") Collection<LedgerEntryType> cashTypes,
+                                       @Param("inflows") Collection<LedgerEntryType> inflows,
+                                       @Param("cash") LedgerPaymentMethod cash);
+
+    /** Kasanın nakdinde her günün net değişimi, eskiden yeniye. */
+    @Query("SELECT e.entryDate AS entryDate, " + CASH_NET + " AS net "
+            + "FROM CashRegister r JOIN LedgerEntry e ON " + CHANGES_CASH_OF_REGISTER
+            + " WHERE r.id = :registerId GROUP BY e.entryDate ORDER BY e.entryDate")
     List<DailyNet> findDailyCashNets(@Param("registerId") Long registerId,
                                      @Param("cashTypes") Collection<LedgerEntryType> cashTypes,
                                      @Param("inflows") Collection<LedgerEntryType> inflows,
@@ -71,6 +83,12 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long>,
     List<LedgerEntry> findCashOuts(@Param("registerId") Long registerId, @Param("date") LocalDate date,
                                    @Param("outflows") Collection<LedgerEntryType> outflows,
                                    @Param("cash") LedgerPaymentMethod cash, Pageable pageable);
+
+    interface RegisterBalance {
+        Long getRegisterId();
+
+        BigDecimal getBalance();
+    }
 
     /** Bir günün net nakit değişimi. */
     interface DailyNet {

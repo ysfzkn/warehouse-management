@@ -478,6 +478,22 @@ class LedgerQueryServiceTest extends LedgerTestBase {
         assertThat(queriesOf(this::readAsViewer)).isEqualTo(few);
     }
 
+    @Test
+    void theNumberOfQueriesOfADayDoesNotGrowWithTheRegisters() {
+        create(sale(kasa, CASH));
+        close(subeKasa, TODAY, "1000", "1000");
+        long few = queriesOf(() -> queryService.day(TODAY, null));
+
+        for (int i = 0; i < 4; i++) {
+            CashRegister another = register(branch("Mağaza " + i), new BigDecimal("1000.00"));
+            create(sale(another, CASH));
+            close(another, TODAY, "1100", "1100");
+        }
+
+        assertThat(queriesOf(() -> queryService.day(TODAY, null))).isEqualTo(few);
+        assertThat(queryService.day(TODAY, null).registers()).hasSize(6);
+    }
+
     // --- Gider özeti ---
 
     @Test

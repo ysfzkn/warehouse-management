@@ -21,6 +21,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
 
 import static com.warehouse.enums.ledger.LedgerEntryType.BANK_DEPOSIT;
 import static com.warehouse.enums.ledger.LedgerEntryType.CASH_IN;
@@ -35,6 +37,7 @@ import static com.warehouse.enums.ledger.LedgerPaymentMethod.CASH;
 import static com.warehouse.enums.ledger.LedgerPaymentMethod.TRANSFER;
 import static com.warehouse.exception.ErrorCode.LEDGER_CASH_NEGATIVE;
 import static com.warehouse.exception.ErrorCode.LEDGER_DAY_LOCKED;
+import static com.warehouse.exception.ErrorCode.RESOURCE_NOT_FOUND;
 import static com.warehouse.ledger.LedgerAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -123,6 +126,33 @@ class CashBalanceServiceTest extends LedgerTestBase {
         assertThat(cashBalanceService.balance(kasa.getId(), day(19))).isEqualByComparingTo("1000");
         assertThat(cashBalanceService.balance(kasa.getId(), day(20))).isEqualByComparingTo("1500");
         assertThat(cashBalanceService.balance(kasa.getId(), day(27))).isEqualByComparingTo("1300");
+    }
+
+    /** Aktarım iki kasayı da değiştirir; tek satırdan iki kasanın payı ayrı ayrı çıkmalı. */
+    @Test
+    void balancesOfSeveralRegistersAreReadTogether() {
+        CashRegister other = register(branch("Şube"), new BigDecimal("50.00"));
+        CashRegister untouched = register(branch("Depo önü"), new BigDecimal("70.00"));
+        create(entry(REGISTER_TRANSFER).counter(other.getId()).on(day(20)).amount("400"));
+        create(entry(SALE).method(CASH).on(day(20)).amount("5"));
+        create(entry(SALE).method(CARD).bank(bankId).on(day(20)).amount("3000"));
+        create(entry(CASH_IN).description("Para üstü").on(day(21)).amount("10"));
+        LedgerEntry cancelled = stored(CASH_OUT, null, day(20), "900");
+        cancelled.setCancelledAt(day(20).atTime(13, 0));
+        ledgerEntryRepository.saveAndFlush(cancelled);
+        List<Long> all = List.of(kasa.getId(), other.getId(), untouched.getId());
+
+        assertBalances(all, day(20), "605.00", "450.00", "70.00");
+        assertBalances(all, day(21), "615.00", "450.00", "70.00");
+        assertBalances(all, day(1).minusDays(1), "1000.00", "50.00", "70.00");
+        assertThat(cashBalanceService.balances(List.of(), TODAY)).isEmpty();
+        assertRejected(() -> cashBalanceService.balance(-1L, TODAY), RESOURCE_NOT_FOUND);
+    }
+
+    private void assertBalances(List<Long> registerIds, LocalDate date, String... expected) {
+        Map<Long, BigDecimal> balances = cashBalanceService.balances(registerIds, date);
+        assertThat(registerIds.stream().map(id -> balances.get(id).setScale(2).toPlainString()))
+                .containsExactly(expected);
     }
 
     @Test

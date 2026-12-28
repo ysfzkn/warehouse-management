@@ -12,7 +12,6 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -50,23 +49,22 @@ public class RegisterDayReader {
         List<Long> registerIds = registers.stream().map(CashRegister::getId).toList();
         Map<Long, LedgerLevel> levels = access.levels();
         Map<Long, LocalDate> lockedThrough = cashBalance.lockedThrough(registerIds);
+        Map<Long, BigDecimal> balances = cashBalance.balances(registerIds, date);
         Map<Long, DayClosing> closings = closingRepository.findValidOn(registerIds, date).stream()
                 .collect(Collectors.toMap(closing -> closing.getRegister().getId(), Function.identity()));
         return registers.stream()
-                .map(register -> toDto(register, date, closings.get(register.getId()),
-                        lockedThrough.get(register.getId()), levels.get(register.getBranch().getId())))
-                .filter(Objects::nonNull)
+                .filter(register -> register.isActive() || balances.get(register.getId()).signum() != 0
+                        || closings.containsKey(register.getId()))
+                .map(register -> toDto(register, date, balances.get(register.getId()),
+                        closings.get(register.getId()), lockedThrough.get(register.getId()),
+                        levels.get(register.getBranch().getId())))
                 .toList();
     }
 
-    /** Listelenmeyecek pasif kasada {@code null}. */
-    private RegisterDayDto toDto(CashRegister register, LocalDate date, DayClosing closing, LocalDate lockedThrough,
-                                 LedgerLevel level) {
-        BigDecimal balance = cashBalance.balance(register.getId(), date).setScale(LedgerAmounts.DECIMALS);
-        if (!register.isActive() && balance.signum() == 0 && closing == null) {
-            return null;
-        }
-        return new RegisterDayDto(register.getId(), register.getName(), register.getBranch().getName(), balance,
+    private RegisterDayDto toDto(CashRegister register, LocalDate date, BigDecimal balance, DayClosing closing,
+                                 LocalDate lockedThrough, LedgerLevel level) {
+        return new RegisterDayDto(register.getId(), register.getName(), register.getBranch().getName(),
+                balance.setScale(LedgerAmounts.DECIMALS),
                 closing == null ? null : DayClosingService.toDto(closing, lockedThrough, level),
                 closingService.isClosable(register, date, lockedThrough, level),
                 CashBalanceService.isLocked(lockedThrough, date));

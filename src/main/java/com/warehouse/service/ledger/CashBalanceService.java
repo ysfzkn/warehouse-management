@@ -11,6 +11,7 @@ import com.warehouse.repository.ledger.DayClosingRepository;
 import com.warehouse.repository.ledger.DayClosingRepository.LastClosing;
 import com.warehouse.repository.ledger.LedgerEntryRepository;
 import com.warehouse.repository.ledger.LedgerEntryRepository.DailyNet;
+import com.warehouse.repository.ledger.LedgerEntryRepository.RegisterBalance;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.PageRequest;
@@ -90,10 +91,21 @@ public class CashBalanceService {
 
     /** Verilen günün sonunda kasada olması gereken nakit. */
     public BigDecimal balance(Long registerId, LocalDate date) {
-        return dailyNets(registerId).stream()
-                .filter(day -> !day.getEntryDate().isAfter(date))
-                .map(DailyNet::getNet)
-                .reduce(register(registerId).getOpeningCash(), BigDecimal::add);
+        return balances(List.of(registerId), date).get(registerId);
+    }
+
+    /** {@link #balance}, birçok kasa için tek sorguda. */
+    public Map<Long, BigDecimal> balances(Collection<Long> registerIds, LocalDate date) {
+        if (registerIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, BigDecimal> balances = entryRepository
+                .findBalances(registerIds, date, CASH_TYPES, INFLOWS, LedgerPaymentMethod.CASH).stream()
+                .collect(Collectors.toUnmodifiableMap(RegisterBalance::getRegisterId, RegisterBalance::getBalance));
+        if (!balances.keySet().containsAll(registerIds)) {
+            throw new WarehouseManagementException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        return balances;
     }
 
     /** Geri açılmamış en son kapanışın günü; o gün ve öncesi kilitlidir. */
