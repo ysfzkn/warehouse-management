@@ -138,7 +138,9 @@ public class DeliveryReceiptController {
                 .body(pdf);
     }
 
+    /** Bağlı siparişi teslim edip kapıda ödemeyi kapatabildiği için stok giriş rolüne kapalıdır. */
     @PostMapping("/api/admin/stock-transfers/{transferId}/receipt/confirm")
+    @PreAuthorize("hasAnyRole('ADMIN', 'STOCK_OUT')")
     public ResponseEntity<DeliveryReceiptDto> confirm(@PathVariable Long transferId,
                                                       @RequestBody ConfirmRequest request) {
         return ResponseEntity.ok(receiptService.confirmDelivery(

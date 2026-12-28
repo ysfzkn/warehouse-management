@@ -19,6 +19,8 @@ import com.warehouse.enums.PaymentStatus;
 import com.warehouse.enums.TransferReturnOrderOutcome;
 import com.warehouse.enums.TransferReturnReason;
 import com.warehouse.enums.TransferType;
+import com.warehouse.exception.ErrorCode;
+import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.repository.OrderStatusHistoryRepository;
 import com.warehouse.repository.PaymentTransactionRepository;
 import com.warehouse.service.cargo.CargoApiService;
@@ -28,18 +30,24 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -199,6 +207,124 @@ class LinkedOrderProgressTest extends OrderReservationFixture {
         assertThat(statusOf(order)).isEqualTo(OrderStatus.DELIVERED);
     }
 
+    @Test
+    @DisplayName("Reddedilen ve onay bekleyen transfer hiç yola çıkmadı; teslim onayı onları beklemez")
+    void shipmentsThatNeverLeftAreNotWaitedFor() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 2);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 2));
+        PaymentTransaction payment = payAtTheDoor(order);
+        actAs("STOCK_OUT");
+        Long rejected = transfer(order, fridge, 1);
+        transfer(order, fridge, 1);
+        actAs("ADMIN");
+        transferService.rejectTransferStart(rejected, "depo makbuzuyla çıkacak");
+        Long receipt = handOver(order, fridge, 2);
+
+        confirm(receipt);
+
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.DELIVERED);
+        assertThat(statusOf(payment)).isEqualTo(PaymentStatus.SUCCESS);
+    }
+
+    @ParameterizedTest(name = "silinerek: {0}")
+    @ValueSource(booleans = {false, true})
+    @DisplayName("Teslimi bekleten sevkiyat iptal edilince ya da silinince sipariş teslim edilmiş olur")
+    void removingTheLastBlockerDeliversTheOrder(boolean byDeleting) {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 1);
+        Stock gift = stock(product("Kettle"), warehouseA, 5, 0);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 1));
+        Long extra = transfer(order, gift, 1);
+        transferService.startTransfer(extra);
+        confirm(handOver(order, fridge, 1));
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.SHIPPED);
+
+        if (byDeleting) transferService.deleteTransfer(extra, "kod");
+        else transferService.cancelTransfer(extra, "vazgeçildi");
+
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.DELIVERED);
+        assertStock(gift, 5, 0);
+    }
+
+    @Test
+    @DisplayName("Siparişin malını taşıyan sevkiyat iptal edilince sipariş teslim edilmiş sayılmaz")
+    void cancellingAShipmentThatCarriesTheOrderDoesNotDeliverIt() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 3);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 3));
+        confirm(handOver(order, fridge, 1));
+        Long planned = plan(order, warehouseA, fridge.getProduct(), 2).transfer().getId();
+
+        transferService.cancelTransfer(planned, "vazgeçildi");
+
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.PREPARING);
+        assertStock(fridge, 4, 2);
+    }
+
+    // ─── Makbuz düzeltmesi ───────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("Teslim onaylı makbuz siparişin tamamına düzeltilince sipariş teslim edilmiş olur")
+    void raisingAConfirmedReceiptToTheWholeOrderDeliversIt() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 3);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 3));
+        PaymentTransaction payment = payAtTheDoor(order);
+        Long receipt = handOver(order, fridge, 1);
+        confirm(receipt);
+
+        raise(receipt, fridge, 2);
+        assertThat(statusOf(order)).as("bir adet hâlâ ayrılmış").isEqualTo(OrderStatus.PREPARING);
+        raise(receipt, fridge, 3);
+
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.DELIVERED);
+        assertThat(statusOf(payment)).isEqualTo(PaymentStatus.SUCCESS);
+        assertStock(fridge, 2, 0);
+        verify(cargo, never()).createShipmentForOrder(any());
+    }
+
+    @Test
+    @DisplayName("Onaysız makbuz siparişin tamamına düzeltilince Kargoda olur; azaltmak geri almaz")
+    void raisingAnUnconfirmedReceiptToTheWholeOrderShipsIt() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 3);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 3));
+        Long receipt = handOver(order, fridge, 1);
+
+        raise(receipt, fridge, 3);
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.SHIPPED);
+
+        raise(receipt, fridge, 2);
+        assertThat(statusOf(order)).as("azaltılınca").isEqualTo(OrderStatus.SHIPPED);
+        assertStock(fridge, 3, 1);
+
+        raise(receipt, fridge, 3);
+        confirm(receipt);
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.DELIVERED);
+    }
+
+    // ─── Yetki ───────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("Stok giriş rolü siparişe bağlı sevkiyatı kapatamaz; bağsız sevkiyatta eskisi gibi")
+    void stockInCannotDeliverAnOrder() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 1);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 1));
+        PaymentTransaction payment = payAtTheDoor(order);
+        Long linked = transfer(order, fridge, 1);
+        Long unlinked = transfer(null, fridge, 1);
+        transferService.startTransfer(linked);
+        actAs("STOCK_IN");
+
+        assertThatThrownBy(() -> transferService.completeTransfer(linked, null)).satisfies(this::isUnauthorized);
+        assertThatThrownBy(() -> transferService.cancelTransfer(linked, "yok")).satisfies(this::isUnauthorized);
+        transferService.completeTransfer(unlinked, null);
+
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.SHIPPED);
+        assertThat(statusOf(payment)).isEqualTo(PaymentStatus.INITIATED);
+        assertStock(fridge, 4, 1);
+
+        actAs("STOCK_OUT");
+        transferService.completeTransfer(linked, null);
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.DELIVERED);
+    }
+
     // ─── İleri tarihli çıkış ─────────────────────────────────────────────────
 
     @Test
@@ -229,6 +355,58 @@ class LinkedOrderProgressTest extends OrderReservationFixture {
         assertThat(statusOf(payment)).isEqualTo(PaymentStatus.SUCCESS);
         assertStock(fridge, 3, 0);
         verify(cargo, never()).createShipmentForOrder(any());
+    }
+
+    @Test
+    @DisplayName("Plan kapanırken servisteki makbuz onaysızsa sipariş onu bekler, para alınmış sayılmaz")
+    void closingThePlanWaitsForAnEarlierUnconfirmedReceipt() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 3);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 3));
+        PaymentTransaction payment = payAtTheDoor(order);
+        Long receipt = handOver(order, fridge, 1);
+        Long planned = plan(order, warehouseA, fridge.getProduct(), 2).transfer().getId();
+
+        close(planned);
+
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.SHIPPED);
+        assertThat(statusOf(payment)).isEqualTo(PaymentStatus.INITIATED);
+        assertThat(history(order)).last().satisfies(row ->
+                assertThat(row.getNote()).contains("teslim onayı bekleniyor"));
+
+        confirm(receipt);
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.DELIVERED);
+        assertThat(statusOf(payment)).isEqualTo(PaymentStatus.SUCCESS);
+        assertStock(fridge, 2, 0);
+    }
+
+    @Test
+    @DisplayName("Plan önce kapanır, makbuz sonra kesilirse de sipariş makbuzun onayını bekler")
+    void theOppositeOrderOfEventsEndsTheSame() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 3);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 3));
+        close(plan(order, warehouseA, fridge.getProduct(), 2).transfer().getId());
+        Long receipt = handOver(order, fridge, 1);
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.SHIPPED);
+
+        confirm(receipt);
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.DELIVERED);
+    }
+
+    @Test
+    @DisplayName("Siparişte olmayan ürünün transferi, servisteki malı teslim edilmiş yapmaz")
+    void aTransferOfAnotherProductDoesNotDeliverTheOrder() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 1);
+        Stock gift = stock(product("Kettle"), warehouseA, 5, 0);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 1));
+        PaymentTransaction payment = payAtTheDoor(order);
+        Long receipt = handOver(order, fridge, 1);
+
+        transferService.completeTransfer(transfer(order, gift, 1), null);
+
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.SHIPPED);
+        assertThat(statusOf(payment)).isEqualTo(PaymentStatus.INITIATED);
+        confirm(receipt);
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.DELIVERED);
     }
 
     @Test
@@ -371,7 +549,80 @@ class LinkedOrderProgressTest extends OrderReservationFixture {
         assertStock(fridge, 5, 0);
     }
 
+    @ParameterizedTest(name = "sipariş {0}")
+    @EnumSource(value = OrderStatus.class, names = {"DELIVERED", "REFUNDED"})
+    @DisplayName("Yanlışlıkla artırılan makbuz geri azaltılınca olmayan mal stoğa girmez")
+    void raisingAndLoweringAReceiptCreatesNoGoods(OrderStatus status) {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 3);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 3));
+        Long receipt = handOver(order, fridge, 1);
+        deliverFromPanel(order);
+        jdbc.update("UPDATE orders SET status = ? WHERE id = ?", status.name(), order.getId());
+
+        for (int round = 0; round < 2; round++) {
+            raise(receipt, fridge, 3);
+            assertStock(fridge, 2, 0);
+            raise(receipt, fridge, 1);
+            assertStock(fridge, 2, 0);
+        }
+
+        // Dördüncü adet siparişin değil: çıkınca düşer, düzeltilince geri gelir.
+        raise(receipt, fridge, 4);
+        assertStock(fridge, 1, 0);
+        raise(receipt, fridge, 3);
+        assertStock(fridge, 2, 0);
+        raise(receipt, fridge, 1);
+        assertStock(fridge, 2, 0);
+        assertThat(orderQuantity(receipt)).isEqualTo(1);
+        assertThat(openUnits(order)).isZero();
+    }
+
+    @Test
+    @DisplayName("Artırılmış makbuz silinince yalnızca kendi çıkardığı adet geri gelir")
+    void deletingARaisedReceiptGivesBackOnlyItsOwnUnits() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 10, 4);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 4));
+        Long receipt = handOver(order, fridge, 1);
+        handOver(order, fridge, 1);
+        deliverFromPanel(order);
+        assertStock(fridge, 6, 0);
+        raise(receipt, fridge, 3);
+        assertStock(fridge, 6, 0);
+
+        transferService.deleteTransfer(receipt, "kod");
+
+        assertStock(fridge, 7, 1);
+        assertThat(openUnits(order)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Panelden teslimden sonra kapanan plan silinince stoğa mal eklenmez")
+    void deletingAPlanThatDeductedNothingGivesNothingBack() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 10, 3);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 3));
+        handOver(order, fridge, 1);
+        Long planned = plan(order, warehouseA, fridge.getProduct(), 2).transfer().getId();
+        deliverFromPanel(order);
+        close(planned);
+        assertStock(fridge, 7, 0);
+
+        transferService.deleteTransfer(planned, "kod");
+
+        assertStock(fridge, 7, 0);
+        assertThat(openUnits(order)).isZero();
+    }
+
     // ─── Yollar ──────────────────────────────────────────────────────────────
+
+    private void actAs(String role) {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                role.toLowerCase(Locale.ROOT), "pw", List.of(new SimpleGrantedAuthority("ROLE_" + role))));
+    }
+
+    private void isUnauthorized(Throwable error) {
+        assertThat(error).isInstanceOfSatisfying(WarehouseManagementException.class, refused ->
+                assertThat(refused.getErrorCode()).isEqualTo(ErrorCode.UNAUTHORIZED_ACTION));
+    }
 
     private Long handOver(Order order, Stock stock, int quantity) {
         return handOver(order, null, stock.getWarehouse(), stock.getProduct(), quantity).transfer().getId();
@@ -398,7 +649,7 @@ class LinkedOrderProgressTest extends OrderReservationFixture {
         transfer.setDriverTcId("12345678901");
         transfer.setDriverPhone("05551234567");
         transfer.setVehiclePlate("51 ATS 303");
-        transfer.setOrderId(order.getId());
+        transfer.setOrderId(order == null ? null : order.getId());
         transfer.setTransferDate(LocalDateTime.now());
         StockTransferItem item = new StockTransferItem();
         item.setProduct(product);

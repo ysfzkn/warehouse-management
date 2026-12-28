@@ -169,6 +169,8 @@ public class SecurityConfig {
                         .requestMatchers(org.springframework.http.HttpMethod.PUT, "/api/admin/stock-transfers/*/handover-contents").hasRole("ADMIN")
                         // Sipariş önerisi müşteri adı gösterir; yalnızca makbuz kesebilen roller görür.
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/admin/stock-transfers/order-suggestions").hasAnyRole("ADMIN", "STOCK_OUT")
+                        // Teslim onayı siparişi teslim eder ve kapıda ödemeyi tahsil edilmiş yapar.
+                        .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/admin/stock-transfers/*/receipt/confirm").hasAnyRole("ADMIN", "STOCK_OUT")
                         // Stock transfers available to all authenticated warehouse roles
                         .requestMatchers(ApiPaths.ADMIN_STOCK_TRANSFERS).hasAnyRole("ADMIN", "STOCK_IN", "STOCK_OUT")
                         // Public image viewing

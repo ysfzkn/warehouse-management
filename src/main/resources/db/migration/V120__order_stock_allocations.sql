@@ -38,6 +38,14 @@ ALTER TABLE stock_transfer_items
         CONSTRAINT chk_stock_transfer_items_order_quantity
         CHECK (order_quantity >= 0 AND order_quantity <= quantity);
 
+-- order_quantity'nin, stoktan bu sevkiyatla değil siparişin kendi teslimiyle düşmüş kısmı.
+--
+-- Makbuz azaltılır ya da silinirse bu kadarı stoğa geri konmaz. Eski kayıtlarda bilinmiyor, 0 kalır.
+ALTER TABLE stock_transfer_items
+    ADD COLUMN IF NOT EXISTS deducted_by_order INTEGER NOT NULL DEFAULT 0
+        CONSTRAINT chk_stock_transfer_items_deducted_by_order
+        CHECK (deducted_by_order >= 0 AND deducted_by_order <= order_quantity);
+
 -- Yoldaki kalemin satır numarası sabitlenir. Bundan sonra boş numara, malın ayrıldığı satırın
 -- silindiği anlamına gelir; o durumda yerine açılan satırın rezervesine dokunulmaz. Emanet depoda
 -- ürünün birden çok müşteriye ait satırı olabildiği için numara tahmin edilmez, boş kalır.

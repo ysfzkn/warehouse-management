@@ -4583,6 +4583,7 @@ const Stock = () => {
                       <DeliveryReceiptPanel
                         transfer={t}
                         isAdmin={isAdmin}
+                        canConfirmDelivery={isAdmin || role === 'STOCK_OUT'}
                         autoFocus={transferDetailModal.focusReceipt}
                         onChanged={() => setTransferReceiptsVersion((v) => v + 1)}
                         onTransferChanged={applyTransferUpdate}

@@ -71,6 +71,23 @@ class HandoverOrderLinkSecurityTest {
                 .contentType(MediaType.APPLICATION_JSON).content("{bozuk")).andExpect(status().isForbidden());
     }
 
+    /** Teslim onayı siparişi teslim eder ve kapıda ödemeyi tahsil edilmiş yapar. */
+    @Test
+    void confirmingAReceiptIsClosedToStockIn() throws Exception {
+        mockMvc.perform(confirmation("{\"receivedByName\":\"Ayşe\"}").with(user("giris").roles("STOCK_IN")))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(confirmation("{bozuk").with(user("giris").roles("STOCK_IN")))
+                .andExpect(status().isForbidden());
+        assertThat(guardOf(DeliveryReceiptController.class, "confirm")).isEqualTo("hasAnyRole('ADMIN', 'STOCK_OUT')");
+    }
+
+    /** Bozuk gövdeye 400: istek yetki katmanını geçmiş demektir. */
+    @ParameterizedTest
+    @ValueSource(strings = {"ADMIN", "STOCK_OUT"})
+    void whoeverCanIssueAReceiptCanConfirmIt(String role) throws Exception {
+        mockMvc.perform(confirmation("{bozuk").with(user("cikis").roles(role))).andExpect(status().isBadRequest());
+    }
+
     /** URL kuralı silinse de uçlar kapalı kalmalı. */
     @Test
     void bothEndpointsAreAlsoGuardedOnTheMethod() {
@@ -89,6 +106,11 @@ class HandoverOrderLinkSecurityTest {
     private static MockHttpServletRequestBuilder suggestions() {
         return post("/api/admin/stock-transfers/order-suggestions")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"productIds\":[-1]}");
+    }
+
+    private static MockHttpServletRequestBuilder confirmation(String body) {
+        return post("/api/admin/stock-transfers/{id}/receipt/confirm", Long.MAX_VALUE)
+                .contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
     private static MockHttpServletRequestBuilder breakdown() {

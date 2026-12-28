@@ -105,6 +105,13 @@ public class LinkedOrderProgressService {
                 stage.noteFor(transfer) + ". Bu, siparişin bir kısmı; kalanı ayrıca gönderilecek.");
             return;
         }
+        if (stage == ShipmentStage.DELIVERED_TO_CUSTOMER && !allArrived(otherShipments(order, transfer))) {
+            // Öbür makbuzun malı hâlâ serviste ya da yolda. Sipariş şimdi teslim edilseydi kapıda
+            // ödemenin tamamı, ulaşmamış mal için de tahsil edilmiş görünürdü.
+            advanceOrNote(order, OrderStatus.SHIPPED, stage.noteFor(transfer)
+                + ". Siparişin diğer sevkiyatının teslim onayı bekleniyor.");
+            return;
+        }
         advance(order, stage.orderStatus, stage.noteFor(transfer));
     }
 
@@ -116,12 +123,32 @@ public class LinkedOrderProgressService {
     public void afterDeliveryConfirmed(StockTransfer transfer) {
         Order order = lockOrderOf(transfer);
         if (order == null || !OPEN.contains(order.getStatus())) return;
-        if (!orderAllocations.openAllocations(order).isEmpty() || !everyShipmentArrived(order)) {
+        List<StockTransfer> shipments = liveShipments(order);
+        if (shipments.isEmpty() || hasOpenShare(order) || !allArrived(shipments)) {
             logger.info("Sipariş {}: transfer #{} teslim onaylandı ama siparişin tamamı henüz ulaşmadı",
                 order.getOrderNumber(), transfer.getId());
             return;
         }
         advance(order, OrderStatus.DELIVERED, "Teslim alındığı onaylandı — transfer #" + transfer.getId());
+    }
+
+    /**
+     * Makbuz düzeltildikten ya da bir sevkiyat iptal edildikten, silindikten sonra: siparişin
+     * tamamı çıktıysa Kargoda, hepsi ulaştıysa Teslim Edildi olur. Sipariş yalnızca ileri gider.
+     *
+     * <p>Bakılmasaydı siparişi ilerletecek adım kalmazdı: açık payı olmayan sipariş yeni makbuza
+     * da önerilmez.</p>
+     *
+     * @param transfer düzeltilen ya da kaldırılan sevkiyat; kalemleri ve paylar güncel olmalıdır
+     */
+    @Transactional
+    public void afterCorrection(StockTransfer transfer, String reason) {
+        Order order = lockOrderOf(transfer);
+        if (order == null || !OPEN.contains(order.getStatus())) return;
+        List<StockTransfer> shipments = liveShipments(order);
+        if (shipments.stream().noneMatch(LinkedOrderProgressService::hasLeft) || hasOpenShare(order)) return;
+        OrderStatus target = allArrived(shipments) ? OrderStatus.DELIVERED : OrderStatus.SHIPPED;
+        if (order.getStatus() != target) advance(order, target, reason + " — transfer #" + transfer.getId());
     }
 
     /**
@@ -156,26 +183,56 @@ public class LinkedOrderProgressService {
         return open > carried;
     }
 
-    private boolean everyShipmentArrived(Order order) {
-        List<StockTransfer> live = transfers.findByOrderId(order.getId()).stream()
-            .filter(LinkedOrderProgressService::stillCarriesGoods).toList();
-        Map<Long, DeliveryReceipt> receiptByTransfer = receipts
-            .findByTransferIdIn(live.stream().map(StockTransfer::getId).toList()).stream()
-            .collect(Collectors.toMap(receipt -> receipt.getTransfer().getId(), Function.identity()));
-        return !live.isEmpty() && live.stream().allMatch(shipment -> shipment.getStatus() == TransferStatus.COMPLETED
-            && isConfirmed(receiptByTransfer.get(shipment.getId())));
+    private boolean hasOpenShare(Order order) {
+        return !orderAllocations.openAllocations(order).isEmpty();
     }
 
-    /** Malı tamamen geri dönen sevkiyatın makbuzu hiç onaylanmaz; beklenseydi sipariş kapanamazdı. */
+    /** Yolda ya da çıkmış, malı tümüyle geri dönmemiş sevkiyatlar. */
+    private List<StockTransfer> liveShipments(Order order) {
+        return transfers.findByOrderId(order.getId()).stream()
+            .filter(LinkedOrderProgressService::stillCarriesGoods).toList();
+    }
+
+    private List<StockTransfer> otherShipments(Order order, StockTransfer transfer) {
+        return liveShipments(order).stream()
+            .filter(shipment -> !shipment.getId().equals(transfer.getId())).toList();
+    }
+
+    private boolean allArrived(List<StockTransfer> shipments) {
+        if (shipments.isEmpty()) return true;
+        Map<Long, DeliveryReceipt> receiptByTransfer = receipts
+            .findByTransferIdIn(shipments.stream().map(StockTransfer::getId).toList()).stream()
+            .collect(Collectors.toMap(receipt -> receipt.getTransfer().getId(), Function.identity()));
+        return shipments.stream().allMatch(shipment ->
+            hasLeft(shipment) && isConfirmed(receiptByTransfer.get(shipment.getId())));
+    }
+
+    private static boolean hasLeft(StockTransfer shipment) {
+        return shipment.getStatus() == TransferStatus.COMPLETED;
+    }
+
+    /**
+     * Yola çıkmamış sevkiyat beklenmez: reddedilen istek de {@code PENDING} kalır ve sipariş hiç
+     * kapanamazdı. Malı tamamen geri dönen sevkiyatın makbuzu da hiç onaylanmaz.
+     */
     private static boolean stillCarriesGoods(StockTransfer shipment) {
         int returned = shipment.getReturnedQuantity() == null ? 0 : shipment.getReturnedQuantity();
-        return shipment.getStatus() != TransferStatus.CANCELLED
+        return (hasLeft(shipment) || shipment.getStatus() == TransferStatus.IN_TRANSIT)
             && (returned == 0 || returned < shipment.getQuantity());
     }
 
     /** Makbuzu kesilmemiş sıradan transferin tamamlanması zaten müşteriye teslimdir. */
     private static boolean isConfirmed(DeliveryReceipt receipt) {
         return receipt == null || receipt.getStatus() == DeliveryReceiptStatus.DELIVERED;
+    }
+
+    /** Sipariş zaten o durumdaysa olay yine de geçmişte görünür. */
+    private void advanceOrNote(Order order, OrderStatus target, String note) {
+        if (order.getStatus() == target) {
+            addHistory(order, target, target, note);
+        } else {
+            advance(order, target, note);
+        }
     }
 
     private void advance(Order order, OrderStatus target, String note) {

@@ -95,6 +95,8 @@ const planCountdown = (scheduledAt) => {
 export default function DeliveryReceiptPanel({
   transfer,
   isAdmin = false,
+  // Teslimi onaylamak siparişi ve kapıda ödemeyi de kapatabiliyor; stok giriş rolüne kapalı.
+  canConfirmDelivery = true,
   autoFocus = false,
   onChanged,
   onTransferChanged,
@@ -1003,7 +1005,7 @@ export default function DeliveryReceiptPanel({
               dokunmuyor; planlı bir sevkiyatta onu kullanmak makbuzu "teslim edildi"
               yapar ama mal rezervede kalırdı. O sevkiyatın doğru düğmesi yukarıdaki
               "Teslimatı Tamamla". */}
-          <div className="mt-3" hidden={planOpen}>
+          <div className="mt-3" hidden={planOpen || !canConfirmDelivery}>
             {!showConfirmForm ? (
               <button
                 type="button"

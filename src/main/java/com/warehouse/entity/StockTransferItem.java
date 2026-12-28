@@ -52,6 +52,25 @@ public class StockTransferItem {
     @Column(name = "order_quantity", nullable = false)
     private int orderQuantity;
 
+    /**
+     * {@link #orderQuantity} adedinin, stoktan bu sevkiyatla değil siparişin kendi teslimiyle
+     * (panel ya da kargo) düşmüş kısmı. Kalem azaltılınca ya da silinince stoğa geri konmaz;
+     * konsaydı rafta olmayan mal kayda girerdi.
+     */
+    @Min(0)
+    @Column(name = "deducted_by_order", nullable = false)
+    private int deductedByOrder;
+
+    /** Stoktan bu sevkiyatla düşen adet. */
+    public int deductedHere() {
+        return quantity - deductedByOrder;
+    }
+
+    /** Siparişin payından bu sevkiyatın kendisinin kapattığı adet. */
+    public int closedShare() {
+        return orderQuantity - deductedByOrder;
+    }
+
     @OneToOne(mappedBy = "item", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     private StockTransferItemPhoto photo;
 
