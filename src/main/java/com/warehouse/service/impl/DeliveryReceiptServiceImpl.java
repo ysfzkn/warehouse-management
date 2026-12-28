@@ -28,6 +28,7 @@ import com.warehouse.security.SignedUrlService;
 import com.warehouse.security.UploadValidator;
 import com.warehouse.service.AuditService;
 import com.warehouse.service.DeliveryReceiptService;
+import com.warehouse.service.LinkedOrderProgressService;
 import com.warehouse.service.PhotoStorageService;
 import com.warehouse.service.SiteSettingService;
 import com.warehouse.service.receipt.ReceiptPdfRenderer;
@@ -91,6 +92,7 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
     private final SpringTemplateEngine templateEngine;
     private final ReceiptPdfRenderer pdfRenderer;
     private final AuditService auditService;
+    private final LinkedOrderProgressService linkedOrders;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public DeliveryReceiptServiceImpl(DeliveryReceiptRepository receiptRepository,
@@ -101,7 +103,8 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
                                       SiteSettingService siteSettingService,
                                       SpringTemplateEngine templateEngine,
                                       ReceiptPdfRenderer pdfRenderer,
-                                      AuditService auditService) {
+                                      AuditService auditService,
+                                      LinkedOrderProgressService linkedOrders) {
         this.receiptRepository = receiptRepository;
         this.attachmentRepository = attachmentRepository;
         this.revisionRepository = revisionRepository;
@@ -111,6 +114,7 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
         this.templateEngine = templateEngine;
         this.pdfRenderer = pdfRenderer;
         this.auditService = auditService;
+        this.linkedOrders = linkedOrders;
     }
 
     // ─────────────────────────────── Issue ───────────────────────────────
@@ -518,6 +522,7 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
                     "Teslim tarihi ileri bir tarih olamaz.");
         }
 
+        linkedOrders.lockOrderOf(transfer);
         receipt.setReceivedByName(receivedByName.trim());
         if (deliveredByName != null && !deliveredByName.isBlank()) {
             receipt.setDeliveredByName(deliveredByName.trim());
@@ -528,6 +533,7 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
         receipt.setConfirmedBy(username);
         receipt.setStatus(DeliveryReceiptStatus.DELIVERED);
         receipt = receiptRepository.save(receipt);
+        linkedOrders.afterDeliveryConfirmed(transfer);
 
         auditService.log(AuditAction.RECEIPT_DELIVERY_CONFIRM,
                 DomainEntityType.StockTransfer.name(), transferId, username,

@@ -479,6 +479,17 @@ public class OrderAllocationService {
     }
 
     /**
+     * {@link #deliveredWithoutShipment} adedinin, yoldaki hiçbir sevkiyata söz verilmemiş kısmı.
+     * Söz verilen adet o sevkiyat kapanırken karşılanacaktır; başkası sayarsa iki kez kullanılır.
+     */
+    @Transactional
+    public int deliveredWithoutAnyShipment(Long orderId, Long productId) {
+        int promisedFromDelivered = Math.max(0, promisedUnits(onTheRoad(orderId, productId, null))
+            - unitsOf(openShares(orderId, productId)));
+        return Math.max(0, deliveredWithoutShipment(orderId, productId, null) - promisedFromDelivered);
+    }
+
+    /**
      * Pay kaydından önce kapanmış siparişin payını geçmişinden bir kez kurar.
      *
      * <p>Böyle bir siparişin sevkiyatı, iadesi ya da silinmesi hâlâ onun rezervesine dokunur.

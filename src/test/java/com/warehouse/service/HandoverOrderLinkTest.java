@@ -334,7 +334,7 @@ class HandoverOrderLinkTest extends OrderReservationFixture {
 
         issue(linkedTo(order, fridge, 2));
         assertStock(fridge, 2, 0);
-        assertThat(statusOf(order)).isEqualTo(OrderStatus.DELIVERED);
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.SHIPPED);
     }
 
     @Test

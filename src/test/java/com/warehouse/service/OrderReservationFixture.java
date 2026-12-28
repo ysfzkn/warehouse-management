@@ -106,6 +106,7 @@ abstract class OrderReservationFixture {
                 "DELETE FROM stock_transfers WHERE source_warehouse_id IN " + warehouses,
                 "DELETE FROM stock_events WHERE product_id IN " + products,
                 "DELETE FROM order_status_history WHERE order_id IN " + orders,
+                "DELETE FROM payment_transactions WHERE order_id IN " + orders,
                 "DELETE FROM order_items WHERE order_id IN " + orders,
                 "DELETE FROM orders WHERE customer_id IN " + customers,
                 "DELETE FROM customers WHERE id IN " + customers,
