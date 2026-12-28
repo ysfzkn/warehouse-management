@@ -1,10 +1,11 @@
 import React from 'react';
 import { useEntryWindow } from '../../hooks/useEntryWindow';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
-import { amountText, parseAmount } from '../../utils/ledgerAmount';
+import { amountProblem, amountText, parseAmount } from '../../utils/ledgerAmount';
 import { ledgerApi } from '../../utils/ledgerApi';
 import { itemName } from '../../utils/ledgerItems';
 import { formatTRY } from '../../utils/money';
+import { AmountField, DescriptionField } from './EntryFields';
 import EntryWindow from './EntryWindow';
 import LedgerField from './LedgerField';
 
@@ -28,7 +29,7 @@ const reader = (today) => (form) => {
       description: form.description.trim() || null,
     },
     problems: {
-      amount: amount > 0 ? '' : 'Tutarı 0’dan büyük bir sayı olarak yazın, örneğin 1.250,50.',
+      amount: amountProblem(amount),
       date: form.date && form.date <= today ? '' : 'Bugünü ya da geçmiş bir günü seçin.',
     },
   };
@@ -73,18 +74,7 @@ export default function ReceivableModal({ entry, bankId, onSaved, onClose, onRel
       cancelTitle="Devreden alacağı iptal et"
       cancelNote={current && `${formatTRY(current.amount)} bankanın bekleyen toplamından düşer.`}
     >
-      <LedgerField
-        label="Tutar (₺)"
-        value={form.amount}
-        onChange={change('amount')}
-        inputMode="decimal"
-        placeholder="0,00"
-        autoComplete="off"
-        className="gunluk-big gunluk-num"
-        disabled={locked}
-        problem={problems.amount}
-        showProblem={tried}
-      />
+      <AmountField entryWindow={entryWindow} />
       <LedgerField
         label="Banka"
         as="select"
@@ -109,14 +99,7 @@ export default function ReceivableModal({ entry, bankId, onSaved, onClose, onRel
         problem={problems.date}
         showProblem={tried}
       />
-      <LedgerField
-        label="Açıklama (isteğe bağlı)"
-        value={form.description}
-        onChange={change('description')}
-        maxLength={300}
-        autoComplete="off"
-        disabled={locked}
-      />
+      <DescriptionField entryWindow={entryWindow} />
       {!current && (
         <p className="gunluk-note">
           Günlük’ten önce yapılmış, parası henüz yatmamış kart satışları içindir. Satış toplamına eklenmez.

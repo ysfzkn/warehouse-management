@@ -6,7 +6,8 @@ import { windowFor } from '../components/gunluk/entryWindows';
  * yenilenirken pencere sökülmesin. Pencere yalnızca kendini kapatır: geç gelen bir sonuç, yerine
  * açılmış başka pencereye dokunmaz.
  *
- * - show(Modal, props): pencereyi açar; her açılış yeni pencere, yani yeni requestId'dir
+ * - show(Modal, props, afterSave): pencereyi açar; her açılış yeni pencere, yani yeni requestId'dir.
+ *   afterSave verilmezse kayıttan sonra reload çağrılır
  * - pageProps: açık pencereye sayfanın güncel hâliyle geçen özellikler, örneğin useRegisterEntry'nin
  *   shownDate ve closedDay'i
  * - openEntry(entry): kaydın türüne uyan pencereyi açar; EntryRow'a onOpen olarak verilir
@@ -18,10 +19,10 @@ export function useLedgerWindow(reload, pageProps) {
   const opened = useRef(0);
   const openKey = useRef(null);
 
-  const show = (Modal, props) => {
+  const show = (Modal, props, afterSave = reload) => {
     opened.current += 1;
     openKey.current = opened.current;
-    setOpen({ Modal, props, key: opened.current });
+    setOpen({ Modal, props, afterSave, key: opened.current });
   };
   const close = (key) => {
     if (openKey.current !== key) return;
@@ -40,7 +41,7 @@ export function useLedgerWindow(reload, pageProps) {
         {...open.props}
         onSaved={() => {
           close(open.key);
-          reload();
+          open.afterSave();
         }}
         onClose={() => close(open.key)}
         onReload={reload}

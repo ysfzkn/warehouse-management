@@ -34,3 +34,7 @@ export const settlementPreview = (gross, net, refund) => {
 /** Sayılan eksi olması gereken; kuruşla hesaplanır, eksikse negatiftir. */
 export const cashDifference = (expected, counted) =>
   (Math.round(counted * 100) - Math.round(expected * 100)) / 100;
+
+/** Kaydın tutarındaki sorun, yoksa boş metin. amount: parseAmount sonucu. */
+export const amountProblem = (amount) =>
+  amount > 0 ? '' : 'Tutarı 0’dan büyük bir sayı olarak yazın, örneğin 1.250,50.';

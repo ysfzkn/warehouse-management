@@ -6,7 +6,10 @@ import { allRegisters, isClosedOn, writableRegisters } from '../../utils/ledgerR
 import ChoiceField from './ChoiceField';
 import LedgerField from './LedgerField';
 
-/** Kasaya bağlı hareket pencerelerinin ortak alanları; hepsi useRegisterEntry sonucunu alır. */
+/**
+ * Hareket pencerelerinin ortak alanları. AmountField ve DescriptionField useEntryWindow sonucuyla da
+ * çalışır, ötekiler useRegisterEntry sonucunu ister.
+ */
 
 const inputProps = ({ form, change, problems, tried, locked }, field) => ({
   value: form[field],

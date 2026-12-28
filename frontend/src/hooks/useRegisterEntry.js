@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { formatIsoDateTr } from '../utils/date';
-import { amountText, parseAmount } from '../utils/ledgerAmount';
+import { amountProblem, amountText, parseAmount } from '../utils/ledgerAmount';
 import { ledgerApi } from '../utils/ledgerApi';
 import { allRegisters, isClosedOn, startingRegister, writableRegisters } from '../utils/ledgerRegisters';
 import { useEntryWindow } from './useEntryWindow';
@@ -89,7 +89,7 @@ export function useRegisterEntry({
       return {
         body,
         problems: {
-          amount: amount > 0 ? '' : 'Tutarı 0’dan büyük bir sayı olarak yazın, örneğin 1.250,50.',
+          amount: amountProblem(amount),
           registerId: form.registerId ? closedProblem(form.date, body.registerId) : 'Kasayı seçin.',
           date: dateProblem(form.date, me.today, chosen),
           ...own.problems,
