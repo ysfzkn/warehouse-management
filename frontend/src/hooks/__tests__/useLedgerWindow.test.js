@@ -50,8 +50,8 @@ describe('pencere yalnızca kendini kapatır', () => {
 
 describe('geç gelen gün yanıtı', () => {
   const ME = { admin: true, hasAccess: true, levels: {}, today: '2026-12-28' };
-  const REGISTERS = [{ id: 11, name: 'Ana Kasa', openingDate: '2026-12-01', active: true }];
-  const branch = (id) => ({ id, name: `Mağaza ${id}`, active: true, registers: REGISTERS });
+  const register = (id) => ({ id, name: 'Ana Kasa', openingDate: '2026-12-01', active: true });
+  const branch = (id) => ({ id, name: `Mağaza ${id}`, active: true, registers: [register(id * 10)] });
   const Opener = ({ pickedDate, branchId }) => {
     const { show, isOpen, element } = useLedgerWindow(reload);
     const { openNew } = useNewEntryWindow({ pickedDate, branchId, show, isOpen });
