@@ -1,0 +1,31 @@
+-- Sipariş kaleminin hangi stok satırından kaç adet ayırdığı.
+--
+-- order_items.stock_id tek satır tutuyor. Birden fazla depodan ayrılan siparişte teslim ve
+-- iptal yalnızca o satıra işleniyor, set üyeleri ise hiç işlenmiyordu; kalan rezerveler
+-- sahipsiz kalıyordu. Kalan pay = quantity - shipped_quantity - released_quantity.
+--
+-- Eski siparişler burada taşınmıyor: payları ilk kullanımda uygulama üretiyor. legacy = TRUE,
+-- gerçek dağılımı bilinmediği için kalemin tek stok satırından üretilen paydır.
+--
+-- product_id, stock_id ve warehouse_id bilerek yabancı anahtar değil: stok satırı silinebiliyor
+-- ve bu, siparişin kaydını engellememeli.
+
+CREATE TABLE IF NOT EXISTS order_stock_allocations (
+    id                 BIGSERIAL PRIMARY KEY,
+    order_item_id      BIGINT    NOT NULL REFERENCES order_items (id) ON DELETE CASCADE,
+    product_id         BIGINT    NOT NULL,
+    stock_id           BIGINT    NOT NULL,
+    warehouse_id       BIGINT    NOT NULL,
+    quantity           INTEGER   NOT NULL CHECK (quantity >= 0),
+    shipped_quantity   INTEGER   NOT NULL DEFAULT 0 CHECK (shipped_quantity >= 0),
+    released_quantity  INTEGER   NOT NULL DEFAULT 0 CHECK (released_quantity >= 0),
+    legacy             BOOLEAN   NOT NULL DEFAULT FALSE,
+    created_at         TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_order_stock_allocations_used
+        CHECK (shipped_quantity + released_quantity <= quantity)
+);
+
+CREATE INDEX IF NOT EXISTS idx_order_stock_allocations_item
+    ON order_stock_allocations (order_item_id);
+CREATE INDEX IF NOT EXISTS idx_order_stock_allocations_stock
+    ON order_stock_allocations (stock_id);
