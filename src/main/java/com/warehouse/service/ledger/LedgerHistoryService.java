@@ -1,8 +1,10 @@
 package com.warehouse.service.ledger;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.cfg.JsonNodeFeature;
 import com.warehouse.dto.ledger.LedgerHistoryDto;
 import com.warehouse.entity.ledger.LedgerHistory;
 import com.warehouse.repository.ledger.LedgerHistoryRepository;
@@ -84,7 +86,11 @@ public class LedgerHistoryService {
             return null;
         }
         try {
-            return objectMapper.readTree(json);
+            // Varsayılan okuma ondalığı double yapar: tutar "3500.00" yerine "3500.0" görünür.
+            return objectMapper.reader()
+                    .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                    .without(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
+                    .readTree(json);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Geçmiş kaydındaki JSON okunamadı", e);
         }

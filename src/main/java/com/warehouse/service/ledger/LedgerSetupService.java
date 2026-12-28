@@ -30,6 +30,7 @@ import com.warehouse.repository.ledger.LedgerEntryRepository;
 import com.warehouse.util.Locales;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -59,6 +60,7 @@ public class LedgerSetupService {
     private final LedgerAccess access;
     private final LedgerHistoryService history;
     private final LedgerClock clock;
+    private final CashBalanceService cashBalance;
     private final BranchRepository branchRepository;
     private final CashRegisterRepository registerRepository;
     private final BankRepository bankRepository;
@@ -69,6 +71,7 @@ public class LedgerSetupService {
     private final UserRepository userRepository;
 
     public LedgerSetupService(LedgerAccess access, LedgerHistoryService history, LedgerClock clock,
+                              CashBalanceService cashBalance,
                               BranchRepository branchRepository, CashRegisterRepository registerRepository,
                               BankRepository bankRepository, ExpenseCategoryRepository categoryRepository,
                               BranchGrantRepository grantRepository, DayClosingRepository closingRepository,
@@ -76,6 +79,7 @@ public class LedgerSetupService {
         this.access = access;
         this.history = history;
         this.clock = clock;
+        this.cashBalance = cashBalance;
         this.branchRepository = branchRepository;
         this.registerRepository = registerRepository;
         this.bankRepository = bankRepository;
@@ -150,21 +154,27 @@ public class LedgerSetupService {
     public RegisterDto createRegister(RegisterRequest request) {
         Branch branch = found(branchRepository.findById(required(request.branchId(), "Mağaza")));
         access.require(branch.getId(), LedgerLevel.MANAGE);
+        if (!branch.isActive()) {
+            throw invalid("Pasif mağazaya kasa eklenemez. Önce mağazayı etkinleştirin.");
+        }
 
         CashRegister register = new CashRegister();
         register.setBranch(branch);
         assign(register, validated(register, request));
         registerRepository.saveAndFlush(register);
+        requireEmptyIfDeactivated(register, true);
         history.record(LedgerHistoryService.REGISTER, register.getId(), LedgerHistoryService.CREATE, null,
                 null, snapshot(register));
         return toDto(register, false);
     }
 
     /** Yalnızca yönetici. İlk kapanıştan sonra açılış nakdi ve tarihi sabittir. */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public RegisterDto updateRegister(Long id, RegisterRequest request) {
         CashRegister register = found(registerRepository.findById(id));
         requireAdminFor(register.getBranch().getId());
+        // Nakde bakan denetimler, aynı anda girilen bir hareketi görmeden yapılmamalı.
+        cashBalance.lock(id);
         if (!register.getVersion().equals(request.version())) {
             throw new WarehouseManagementException(ErrorCode.LEDGER_STALE);
         }
@@ -175,6 +185,10 @@ public class LedgerSetupService {
 
         assign(register, after);
         registerRepository.saveAndFlush(register);
+        requireEmptyIfDeactivated(register, before.active());
+        if (openingChanged(before, after)) {
+            cashBalance.assertNeverNegative(id, after.openingDate());
+        }
         if (!before.equals(after)) {
             history.record(LedgerHistoryService.REGISTER, id, LedgerHistoryService.UPDATE, null, before, after);
         }
@@ -260,13 +274,21 @@ public class LedgerSetupService {
         String name = uniqueName(request.name(), register.getId(),
                 registerRepository.findByBranchIdOrderById(register.getBranch().getId()).stream()
                         .map(other -> new NamedItemDto(other.getId(), other.getName(), other.isActive())));
-        RegisterSnapshot result = new RegisterSnapshot(name, openingCash(request.openingCash()),
+        return new RegisterSnapshot(name, openingCash(request.openingCash()),
                 openingDate(request.openingDate()), activeOr(request.active(), register.isActive()));
-        // Hareketler gelene kadar kasadaki nakit açılış nakdidir.
-        if (!result.active() && result.openingCash().signum() != 0) {
-            throw invalid("İçinde nakit olan kasa pasife alınamaz.");
+    }
+
+    /** Yazıldıktan sonra bakılır ki aynı istekle değişen açılış nakdi de hesaba girsin. */
+    private void requireEmptyIfDeactivated(CashRegister register, boolean wasActive) {
+        if (wasActive && !register.isActive()
+                && cashBalance.balance(register.getId(), clock.today()).signum() != 0) {
+            throw invalid("İçinde nakit olan kasa pasife alınamaz. Önce nakdi bankaya yatırın ya da alın.");
         }
-        return result;
+    }
+
+    private static boolean openingChanged(RegisterSnapshot before, RegisterSnapshot after) {
+        return !before.openingCash().equals(after.openingCash())
+                || !before.openingDate().equals(after.openingDate());
     }
 
     private static void assign(CashRegister register, RegisterSnapshot values) {
@@ -278,9 +300,8 @@ public class LedgerSetupService {
 
     private void requireOpeningChangeAllowed(Long registerId, boolean closed,
                                              RegisterSnapshot before, RegisterSnapshot after) {
-        boolean cashChanged = !before.openingCash().equals(after.openingCash());
         boolean dateChanged = !before.openingDate().equals(after.openingDate());
-        if (closed && (cashChanged || dateChanged)) {
+        if (closed && openingChanged(before, after)) {
             throw invalid("Kasada gün kapatıldıktan sonra açılış nakdi ve tarihi değiştirilemez.");
         }
         if (dateChanged && entryRepository.findFirstDateOfRegister(registerId)

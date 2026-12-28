@@ -231,8 +231,8 @@ class LedgerSetupServiceTest extends LedgerTestBase {
         assertThat(history).hasSize(1);
         assertThat(history.get(0).changedBy()).isEqualTo("admin");
         assertThat(history.get(0).changedAt()).isEqualTo(TODAY.atTime(12, 0));
-        assertThat(history.get(0).before().get("openingCash").decimalValue()).isEqualByComparingTo("3500");
-        assertThat(history.get(0).after().get("openingCash").decimalValue()).isEqualByComparingTo("4000");
+        assertThat(history.get(0).before().get("openingCash").asText()).isEqualTo("3500.00");
+        assertThat(history.get(0).after().get("openingCash").asText()).isEqualTo("4000.00");
     }
 
     @Test
@@ -283,6 +283,77 @@ class LedgerSetupServiceTest extends LedgerTestBase {
                 INVALID_VALUE);
         assertThat(setupService.updateRegister(empty.getId(), change(empty, BigDecimal.ZERO, false)).active())
                 .isFalse();
+    }
+
+    @Test
+    void deactivationLooksAtTodaysCashNotAtOpeningCash() {
+        CashRegister emptied = register(merkez, OPENING_CASH);
+        cashEntry(emptied, LedgerEntryType.CASH_OUT, null, OPENING_CASH);
+        CashRegister filled = register(sube, BigDecimal.ZERO);
+        cashEntry(filled, LedgerEntryType.SALE, LedgerPaymentMethod.CASH, BigDecimal.TEN);
+        login("admin", "ADMIN");
+
+        assertThat(setupService.updateRegister(emptied.getId(), change(emptied, OPENING_CASH, false)).active())
+                .isFalse();
+        assertRejected(() -> setupService.updateRegister(filled.getId(), change(filled, BigDecimal.ZERO, false)),
+                INVALID_VALUE);
+    }
+
+    /** Pasif kasa sonradan para tutsa da adı düzeltilebilmeli; kontrol yalnızca pasife alırken. */
+    @Test
+    void inactiveRegisterCanStillBeRenamed() {
+        CashRegister kasa = register(merkez, OPENING_CASH);
+        kasa.setActive(false);
+        cashRegisterRepository.saveAndFlush(kasa);
+        login("admin", "ADMIN");
+
+        RegisterDto renamed = setupService.updateRegister(kasa.getId(), new RegisterRequest(
+                null, "Eski kasa", OPENING_CASH, kasa.getOpeningDate(), false, kasa.getVersion()));
+
+        assertThat(renamed.name()).isEqualTo("Eski kasa");
+    }
+
+    @Test
+    void openingCashCannotBeLoweredBelowWhatALaterDaySpent() {
+        CashRegister kasa = register(merkez, OPENING_CASH);
+        cashEntry(kasa, LedgerEntryType.CASH_OUT, null, new BigDecimal("3000"));
+        login("admin", "ADMIN");
+
+        assertRejected(() -> setupService.updateRegister(kasa.getId(), change(kasa, new BigDecimal("2999"), true)),
+                ErrorCode.LEDGER_CASH_NEGATIVE);
+    }
+
+    @Test
+    void openingDateIsFixedAfterFirstClosing() {
+        CashRegister kasa = register(merkez, OPENING_CASH);
+        reopenedClosing(kasa);
+        login("admin", "ADMIN");
+
+        assertRejected(() -> setupService.updateRegister(kasa.getId(), openedOn(kasa, LocalDate.of(2026, 12, 2))),
+                INVALID_VALUE);
+    }
+
+    @Test
+    void registerCannotBeAddedToAnInactiveBranch() {
+        merkez.setActive(false);
+        branchRepository.saveAndFlush(merkez);
+        login("admin", "ADMIN");
+
+        assertRejected(() -> setupService.createRegister(newRegister(merkez, "Kasa", "0")), INVALID_VALUE);
+    }
+
+    @Test
+    void branchManagerCannotEditBranchBankOrCategory() {
+        login("admin", "ADMIN");
+        Long bankId = setupService.createBank(new NamedItemRequest("Deneme Bankası", true)).id();
+        Long categoryId = setupService.createCategory(new NamedItemRequest("Temizlik", true)).id();
+        grant("ayse", merkez, MANAGE);
+        login("ayse", "FINANCE");
+        NamedItemRequest item = new NamedItemRequest("Yeni", false);
+
+        assertRejected(() -> setupService.updateBranch(merkez.getId(), item), UNAUTHORIZED_ACTION);
+        assertRejected(() -> setupService.updateBank(bankId, item), UNAUTHORIZED_ACTION);
+        assertRejected(() -> setupService.updateCategory(categoryId, item), UNAUTHORIZED_ACTION);
     }
 
     @Test
@@ -367,11 +438,21 @@ class LedgerSetupServiceTest extends LedgerTestBase {
     }
 
     private void cashSale(CashRegister register, LocalDate date) {
+        entry(register, LedgerEntryType.SALE, LedgerPaymentMethod.CASH, date, BigDecimal.TEN);
+    }
+
+    private void cashEntry(CashRegister register, LedgerEntryType type, LedgerPaymentMethod method,
+                           BigDecimal amount) {
+        entry(register, type, method, LocalDate.of(2026, 12, 10), amount);
+    }
+
+    private void entry(CashRegister register, LedgerEntryType type, LedgerPaymentMethod method,
+                       LocalDate date, BigDecimal amount) {
         LedgerEntry entry = new LedgerEntry();
-        entry.setType(LedgerEntryType.SALE);
-        entry.setMethod(LedgerPaymentMethod.CASH);
+        entry.setType(type);
+        entry.setMethod(method);
         entry.setEntryDate(date);
-        entry.setAmount(BigDecimal.TEN);
+        entry.setAmount(amount);
         entry.setRegister(register);
         entry.setCreatedBy("ayse");
         entry.setCreatedAt(date.atStartOfDay());
