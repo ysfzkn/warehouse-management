@@ -38,6 +38,21 @@ ALTER TABLE stock_transfer_items
         CONSTRAINT chk_stock_transfer_items_order_quantity
         CHECK (order_quantity >= 0 AND order_quantity <= quantity);
 
+-- Yoldaki kalemin satır numarası sabitlenir. Bundan sonra boş numara, malın ayrıldığı satırın
+-- silindiği anlamına gelir; o durumda yerine açılan satırın rezervesine dokunulmaz. Emanet depoda
+-- ürünün birden çok müşteriye ait satırı olabildiği için numara tahmin edilmez, boş kalır.
+UPDATE stock_transfer_items item
+SET stock_id = (
+    SELECT MIN(stock.id) FROM stocks stock
+    WHERE stock.warehouse_id = transfer.source_warehouse_id
+      AND stock.product_id = item.product_id)
+FROM stock_transfers transfer
+JOIN warehouses source ON source.id = transfer.source_warehouse_id
+WHERE transfer.id = item.stock_transfer_id
+  AND transfer.status = 'IN_TRANSIT'
+  AND item.stock_id IS NULL
+  AND source.warehouse_type <> 'EMANET_DEPO';
+
 -- Geçiş anında rezerve tutan bağlı sevkiyatlar: yoldakiler ve planlı çıkışlar. Onay durumuna
 -- bakılmaz; onay bekleyen yeni sevkiyat PENDING'dir ve bir şey ayırmamıştır, silme onayı
 -- bekleyen ise IN_TRANSIT kalır ve rezervesi durur.

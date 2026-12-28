@@ -21,17 +21,20 @@ import com.warehouse.enums.TransferReturnOrderOutcome;
 import com.warehouse.enums.TransferReturnReason;
 import com.warehouse.enums.TransferStatus;
 import com.warehouse.enums.TransferType;
+import com.warehouse.enums.WarehouseType;
 import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.repository.CategoryRepository;
 import com.warehouse.repository.CustomerRepository;
 import com.warehouse.repository.OrderItemRepository;
 import com.warehouse.repository.OrderRepository;
+import com.warehouse.repository.OrderStatusHistoryRepository;
 import com.warehouse.repository.OrderStockAllocationRepository;
 import com.warehouse.repository.ProductRepository;
 import com.warehouse.repository.StockRepository;
 import com.warehouse.repository.StockTransferRepository;
 import com.warehouse.repository.WarehouseRepository;
 import com.warehouse.service.OrderAllocationService.AllocationLine;
+import com.warehouse.util.OrderStatusHistoryFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -89,6 +92,7 @@ class LinkedShipmentAllocationTest {
     @Autowired private OrderRepository orderRepository;
     @Autowired private OrderItemRepository orderItemRepository;
     @Autowired private StockTransferRepository transferRepository;
+    @Autowired private OrderStatusHistoryRepository historyRepository;
     @Autowired private JdbcTemplate jdbc;
 
     @MockBean private AdminSecurityService adminSecurityService;
@@ -286,6 +290,55 @@ class LinkedShipmentAllocationTest {
         assertStock(inB, 1, 0);
     }
 
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = Route.class, names = {"DIRECT", "HANDOVER"})
+    @DisplayName("Hemen çıkan mal, planlı çıkışın sahiplendiği payı değil boştaki payı kapatır")
+    void anImmediateExitLeavesTheClaimOfAnOpenPlan(Route route) {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 1, 1);
+        Stock inB = stock(fridge, warehouseB, 2, 1);
+        Order order = order(new Line(fridge, 2, List.of(allocation(fridge, inA, 1), allocation(fridge, inB, 1))));
+        StockTransfer planned = plan(order, warehouseB, line(fridge, 1));
+
+        ship(route, order, warehouseB, line(fridge, 1));
+
+        assertStock(inB, 1, 1);
+        assertStock(inA, 1, 0);
+        complete(planned);
+        assertStock(inB, 0, 0);
+        assertThat(openUnits(order)).isZero();
+    }
+
+    @Test
+    @DisplayName("Kapanan plan kendi deposundaki payı kapatır, öbür depodaki ayrılmış kalır")
+    void aCompletedPlanClosesTheShareItClaimed() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 1, 1);
+        Stock inB = stock(fridge, warehouseB, 2, 1);
+        Order order = order(new Line(fridge, 2, List.of(allocation(fridge, inA, 1), allocation(fridge, inB, 1))));
+
+        complete(plan(order, warehouseB, line(fridge, 1)));
+
+        assertStock(inB, 1, 0);
+        assertStock(inA, 1, 1);
+    }
+
+    @Test
+    @DisplayName("Deposu düzeltilen makbuz da planlı çıkışın payına dokunmaz")
+    void anEditedReceiptLeavesTheClaimOfAnOpenPlan() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 1, 1);
+        Stock inB = stock(fridge, warehouseB, 2, 1);
+        Order order = order(new Line(fridge, 2, List.of(allocation(fridge, inA, 1), allocation(fridge, inB, 1))));
+        StockTransfer receipt = handOver(order, warehouseA, line(fridge, 1));
+        plan(order, warehouseB, line(fridge, 1));
+
+        edit(receipt, warehouseB, line(fridge, 1));
+
+        assertStock(inA, 1, 0);
+        assertStock(inB, 1, 1);
+    }
+
     // ─── Sipariş başka yoldan kapanırsa ──────────────────────────────────────
 
     @ParameterizedTest(name = "{0}")
@@ -319,6 +372,57 @@ class LinkedShipmentAllocationTest {
 
         assertStock(inA, 2, 0);
         assertThat(orderQuantities(planned)).containsExactly(1, 1);
+    }
+
+    @ParameterizedTest(name = "önce yola çıkarılır: {0}")
+    @ValueSource(booleans = {false, true})
+    @DisplayName("Onay beklerken siparişi teslim edilen sevkiyat stoğu ikinci kez düşürmez")
+    void anOrderDeliveredWhileTheShipmentWaitedIsNotDeductedAgain(boolean startFirst) {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10, 3);
+        Order order = order(share(fridge, inA, 3));
+        StockTransfer waiting = create(order, warehouseA, line(fridge, 3));
+        deliverFromPanel(order);
+        assertStock(inA, 7, 0);
+
+        if (startFirst) transferService.startTransfer(waiting.getId());
+        complete(waiting);
+
+        assertStock(inA, 7, 0);
+        assertThat(orderQuantities(waiting)).containsExactly(3);
+    }
+
+    @Test
+    @DisplayName("Panelden teslimden sonra payı sahiplenen plan iptal edilince öbürü yeniden düşmez")
+    void theRemainingDuplicateDoesNotDeductADeliveredOrderAgain() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10, 3);
+        Order order = order(share(fridge, inA, 3));
+        StockTransfer first = plan(order, warehouseA, line(fridge, 3));
+        StockTransfer second = plan(order, warehouseA, line(fridge, 3));
+        deliverFromPanel(order);
+        assertStock(inA, 7, 3);
+
+        cancel(first);
+        complete(second);
+
+        assertStock(inA, 7, 0);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = OrderStatus.class, names = {"RETURNED", "REFUNDED"})
+    @DisplayName("Teslimden sonra iade edilen siparişin açık planı stoğu yeniden düşürmez")
+    void aRefundAfterDeliveryDoesNotMakeThePlanDeductAgain(OrderStatus closedAs) {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10, 3);
+        Order order = order(share(fridge, inA, 3));
+        StockTransfer planned = plan(order, warehouseA, line(fridge, 3));
+        deliverFromPanel(order);
+        jdbc.update("UPDATE orders SET status = ? WHERE id = ?", closedAs.name(), order.getId());
+
+        complete(planned);
+
+        assertStock(inA, 7, 0);
     }
 
     @ParameterizedTest(name = "iptal: {0}")
@@ -382,9 +486,7 @@ class LinkedShipmentAllocationTest {
         Order order = order(share(fridge, inA, 2));
         StockTransfer planned = plan(order, warehouseA, line(fridge, 2));
         if (ending == Ending.COMPLETE_AND_RETURN) complete(planned);
-        // Yabancı anahtar üretimde kalemin satır numarasını boşaltır.
-        jdbc.update("UPDATE stock_transfer_items SET stock_id = NULL WHERE stock_id = ?", inA.getId());
-        jdbc.update("DELETE FROM stocks WHERE id = ?", inA.getId());
+        deleteRow(inA);
 
         if (ending == Ending.COMPLETE_AND_RETURN) keepOrder(planned, 2); else end(planned, ending, 2);
 
@@ -394,6 +496,67 @@ class LinkedShipmentAllocationTest {
                     .containsExactly(2, 2);
         }
         assertThat(openUnits(order)).isEqualTo(ending == Ending.COMPLETE ? 0 : 2);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Ending.class)
+    @DisplayName("Emanet satırı silinen çıkış, başka müşterinin emanetine dokunmaz")
+    void aDeletedConsignmentRowIsNotReplacedByAnotherCustomers(Ending ending) {
+        makeConsignment(warehouseA);
+        Product fridge = product("Buzdolabı");
+        Stock ofAyse = consigned(fridge, "Ayşe Yılmaz", 1, 0);
+        Stock ofMehmet = consigned(fridge, "Mehmet Kaya", 2, 1);
+        StockTransfer planned = planFrom(ofAyse, 1);
+        assertStock(ofAyse, 1, 1);
+        deleteRow(ofAyse);
+
+        end(planned, ending, 1);
+
+        assertStock(ofMehmet, 2, 1);
+        if (ending == Ending.COMPLETE_AND_RETURN) {
+            assertThat(jdbc.queryForList("SELECT quantity FROM stocks WHERE product_id = ? AND customer_name = ?",
+                    Integer.class, fridge.getId(), "Ayşe Yılmaz")).as("mal sahibinin adıyla döndü")
+                    .containsExactly(1);
+        }
+    }
+
+    @Test
+    @DisplayName("Emanet satırı silinen depo transferi tamamlanamaz ama iptal edilebilir")
+    void aTransferWithADeletedConsignmentRowCanOnlyBeCancelled() {
+        makeConsignment(warehouseA);
+        Product fridge = product("Buzdolabı");
+        Stock ofAyse = consigned(fridge, "Ayşe Yılmaz", 1, 0);
+        Stock ofMehmet = consigned(fridge, "Mehmet Kaya", 2, 1);
+        StockTransfer transfer = shipmentOf(null, warehouseA);
+        transfer.setTransferType(TransferType.WAREHOUSE);
+        transfer.setDestinationWarehouse(warehouseB);
+        StockTransferItem item = new StockTransferItem();
+        item.setProduct(fridge);
+        item.setStockId(ofAyse.getId());
+        item.setQuantity(1);
+        transfer.addItem(item);
+        StockTransfer started = transferService.startTransfer(transferService.createTransfer(transfer).getId());
+        deleteRow(ofAyse);
+
+        assertThatThrownBy(() -> complete(started)).isInstanceOf(WarehouseManagementException.class);
+        cancel(started);
+
+        assertStock(ofMehmet, 2, 1);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = Ending.class, names = {"COMPLETE", "CANCEL", "DELETE"})
+    @DisplayName("Silinip yeniden açılan satırda başkasının rezervesi durur")
+    void aRecreatedRowKeepsTheReservationsOfOthers(Ending ending) {
+        Product fridge = product("Buzdolabı");
+        Stock removed = stock(fridge, warehouseA, 10, 0);
+        StockTransfer planned = planFrom(removed, 2);
+        deleteRow(removed);
+        Stock recreated = stock(fridge, warehouseA, 10, 2);
+
+        end(planned, ending, 2);
+
+        assertStock(recreated, ending == Ending.COMPLETE ? 8 : 10, 2);
     }
 
     // ─── İade, silme, düzeltme ───────────────────────────────────────────────
@@ -434,6 +597,37 @@ class LinkedShipmentAllocationTest {
         assertThat(shares(order)).filteredOn(share -> share.remaining() > 0)
                 .extracting(OrderStockAllocation::getStockId, OrderStockAllocation::remaining)
                 .containsExactly(tuple(inB.getId(), 2));
+    }
+
+    @Test
+    @DisplayName("Kısmen çıkmış sipariş iade kapanınca çıkmamış adedin rezervesi de serbest kalır")
+    void returningAPartlyShippedOrderFreesTheUnshippedRest() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10, 3);
+        Order order = order(share(fridge, inA, 3));
+        StockTransfer shipped = ship(Route.STARTED, order, warehouseA, line(fridge, 1));
+        assertStock(inA, 9, 2);
+
+        giveBack(shipped, 1, TransferReturnOrderOutcome.RETURN_ORDER);
+
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.RETURNED);
+        assertStock(inA, 10, 0);
+        assertThat(openUnits(order)).isZero();
+    }
+
+    @Test
+    @DisplayName("İadesi kapanmış siparişe bağlı yeni çıkış, geri gelen malı stoktan düşer")
+    void aNewExitAfterAClosedReturnIsDeducted() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10, 3);
+        Order order = order(share(fridge, inA, 3));
+        giveBack(ship(Route.STARTED, order, warehouseA, line(fridge, 3)), 3,
+                TransferReturnOrderOutcome.RETURN_ORDER);
+        assertStock(inA, 10, 0);
+
+        handOver(order, warehouseA, line(fridge, 3));
+
+        assertStock(inA, 7, 0);
     }
 
     @Test
@@ -602,6 +796,72 @@ class LinkedShipmentAllocationTest {
         assertStock(inA, 7, 0);
     }
 
+    @ParameterizedTest(name = "teslim kaydı: {0}")
+    @ValueSource(booleans = {false, true})
+    @DisplayName("Eskiden bir kısmı çıkmış siparişin yoldaki kalanı rezervesini kapatır")
+    void theRestOfAnOldPartlyShippedOrderClosesItsReservation(boolean withHistory) {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 9, 2);
+        Order order = oldOrder(OrderStatus.DELIVERED, fridge, 3, inA);
+        if (withHistory) deliveredBy(order, "STOCK_TRANSFER");
+        oldShipment(order, warehouseA, fridge, inA, 1, 0, TransferStatus.COMPLETED);
+        StockTransfer rest = oldShipment(order, warehouseA, fridge, inA, 2, 2, TransferStatus.IN_TRANSIT);
+
+        complete(rest);
+
+        assertStock(inA, 7, 0);
+        assertThat(openUnits(order)).isZero();
+    }
+
+    @Test
+    @DisplayName("Eskiden bir kısmı çıkmış siparişin kalanı, kendi ayırdığı malla gönderilebilir")
+    void theRestOfAnOldPartlyShippedOrderCanStillBeSent() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 2, 2);
+        Order order = oldOrder(OrderStatus.DELIVERED, fridge, 3, inA);
+        deliveredBy(order, "STOCK_TRANSFER");
+        oldShipment(order, warehouseA, fridge, inA, 1, 0, TransferStatus.COMPLETED);
+
+        handOver(order, warehouseA, line(fridge, 2));
+
+        assertStock(inA, 0, 0);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = OrderStatus.class, names = {"DELIVERED", "REFUNDED"})
+    @DisplayName("Eskiden panelden teslim edilmiş siparişin kalan sevkiyatı, araya çıkış girse de düşmez")
+    void anOldPanelDeliveryCoversTheUnitsNoShipmentCarried(OrderStatus status) {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 6, 0);
+        Order order = oldOrder(status, fridge, 3, inA);
+        deliveredBy(order, "ADMIN");
+        oldShipment(order, warehouseA, fridge, inA, 1, 0, TransferStatus.COMPLETED);
+        StockTransfer rest = oldShipment(order, warehouseA, fridge, inA, 2, 2, TransferStatus.IN_TRANSIT);
+
+        complete(rest);
+
+        assertStock(inA, 6, 0);
+    }
+
+    @ParameterizedTest(name = "önce panelden teslim: {0}")
+    @ValueSource(booleans = {false, true})
+    @DisplayName("Eskiden başka depodan yola çıkmış sevkiyat siparişin rezervesini de kapatır")
+    void anOldShipmentFromAnotherWarehouseClosesTheOrdersShare(boolean panelFirst) {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 5, 3);
+        Stock inB = stock(fridge, warehouseB, 5, 3);
+        Order order = oldOrder(OrderStatus.SHIPPED, fridge, 3, inA);
+        StockTransfer old = oldShipment(order, warehouseB, fridge, inB, 3, 0, TransferStatus.IN_TRANSIT);
+        if (panelFirst) changeStatus(order, OrderStatus.DELIVERED);
+
+        complete(old);
+
+        // Panelden teslim A'dan düştüyse aynı üç adet B'den bir daha düşmez.
+        assertStock(inA, panelFirst ? 2 : 5, 0);
+        assertStock(inB, panelFirst ? 5 : 2, 0);
+        assertThat(openUnits(order)).isZero();
+    }
+
     // ─── Eşzamanlılık ────────────────────────────────────────────────────────
 
     @Test
@@ -741,7 +1001,7 @@ class LinkedShipmentAllocationTest {
         transfer.setDriverTcId("12345678901");
         transfer.setDriverPhone("05551234567");
         transfer.setVehiclePlate("51 ATS 303");
-        transfer.setOrderId(order.getId());
+        transfer.setOrderId(order == null ? null : order.getId());
         transfer.setTransferDate(LocalDateTime.now());
         return transfer;
     }
@@ -755,6 +1015,14 @@ class LinkedShipmentAllocationTest {
                 handoverRequest(order, from, LocalDateTime.now().plusDays(3), lines));
     }
 
+    /** Siparişe bağlı olmayan, belli bir stok satırından planlı çıkış. */
+    private StockTransfer planFrom(Stock row, int quantity) {
+        ServiceHandoverRequest request = handoverRequest(null, row.getWarehouse(),
+                LocalDateTime.now().plusDays(3), line(row.getProduct(), quantity));
+        request.getItems().get(0).setStockId(row.getId());
+        return transferService.createServiceHandover(request);
+    }
+
     private ServiceHandoverRequest handoverRequest(Order order, Warehouse from, LocalDateTime scheduledAt,
                                                    Line... lines) {
         ServiceHandoverRequest request = new ServiceHandoverRequest();
@@ -762,7 +1030,7 @@ class LinkedShipmentAllocationTest {
         request.setCustomerFullName("Ayşe Yılmaz");
         request.setCustomerPhone("05001234567");
         request.setCustomerAddress("Kale Mah. Niğde");
-        request.setOrderId(order.getId());
+        request.setOrderId(order == null ? null : order.getId());
         request.setScheduledDeliveryAt(scheduledAt);
         request.setItems(requestLines(lines));
         return request;
@@ -789,6 +1057,17 @@ class LinkedShipmentAllocationTest {
         OrderStatusUpdateRequest request = new OrderStatusUpdateRequest();
         request.setStatus(status);
         adminOrders.updateStatus(order.getId(), request);
+    }
+
+    private void deliverFromPanel(Order order) {
+        jdbc.update("UPDATE orders SET status = 'SHIPPED' WHERE id = ?", order.getId());
+        changeStatus(order, OrderStatus.DELIVERED);
+    }
+
+    /** Yabancı anahtar üretimde kalemin satır numarasını boşaltır. */
+    private void deleteRow(Stock row) {
+        jdbc.update("UPDATE stock_transfer_items SET stock_id = NULL WHERE stock_id = ?", row.getId());
+        jdbc.update("DELETE FROM stocks WHERE id = ?", row.getId());
     }
 
     private void together(Runnable... jobs) throws Exception {
@@ -889,6 +1168,11 @@ class LinkedShipmentAllocationTest {
         return transferRepository.save(created);
     }
 
+    private void deliveredBy(Order order, String source) {
+        historyRepository.save(OrderStatusHistoryFactory.create(
+                order, OrderStatus.SHIPPED, OrderStatus.DELIVERED, "admin", source, null));
+    }
+
     private OrderItem orderItem(Order order, Product product, int quantity, Long stockId, Long warehouseId) {
         OrderItem item = new OrderItem();
         item.setOrder(order);
@@ -948,6 +1232,17 @@ class LinkedShipmentAllocationTest {
         stock.setWarehouse(warehouse);
         stock.setQuantity(quantity);
         stock.setReservedQuantity(reserved);
+        return stockRepository.save(stock);
+    }
+
+    private void makeConsignment(Warehouse warehouse) {
+        warehouse.setWarehouseType(WarehouseType.EMANET_DEPO);
+        warehouseRepository.save(warehouse);
+    }
+
+    private Stock consigned(Product product, String owner, int quantity, int reserved) {
+        Stock stock = stock(product, warehouseA, quantity, reserved);
+        stock.setCustomerName(owner);
         return stockRepository.save(stock);
     }
 

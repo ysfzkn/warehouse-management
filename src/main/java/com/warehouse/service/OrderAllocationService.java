@@ -49,15 +49,18 @@ public class OrderAllocationService {
     /** Kalem snapshot'ında elle siparişin payları. */
     public static final String SNAPSHOT_ALLOCATIONS = "allocations";
 
+    /** Sipariş durumunu sevkiyatın değiştirdiğini gösteren geçmiş kaynağı. */
+    public static final String SHIPMENT_SOURCE = "STOCK_TRANSFER";
+
     private static final Logger logger = LoggerFactory.getLogger(OrderAllocationService.class);
 
     /** Rezervesi hâlâ duran durumlar. Kapanmış eski siparişe pay üretmek stoğu yeniden oynatırdı. */
     private static final Set<OrderStatus> HOLDS_STOCK = EnumSet.of(
         OrderStatus.PENDING_PAYMENT, OrderStatus.PAID, OrderStatus.PREPARING, OrderStatus.SHIPPED);
 
-    /** Malı müşteriye çıkmış, kaydı hâlâ canlı durumlar. */
-    private static final Set<OrderStatus> DELIVERED_ONCE = EnumSet.of(
-        OrderStatus.DELIVERED, OrderStatus.RETURN_REQUESTED);
+    /** Pay kaydından önce bu durumlara gelmiş siparişin payı geçmişinden kurulur. */
+    private static final Set<OrderStatus> PAST_DELIVERY = EnumSet.of(
+        OrderStatus.DELIVERED, OrderStatus.RETURN_REQUESTED, OrderStatus.RETURNED, OrderStatus.REFUNDED);
 
     /** Artık mal beklemeyen durumlar: geri gelen adet bu siparişlere yeniden ayrılmaz. */
     private static final Set<OrderStatus> WAITS_FOR_NOTHING = EnumSet.of(
@@ -125,8 +128,9 @@ public class OrderAllocationService {
     @Transactional
     public void lockForShipment(Long orderId, Collection<Long> sourceStockIds) {
         if (orders.findByIdForUpdate(orderId).isEmpty()) return;
-        List<OrderStockAllocation> open = openShares(orderId);
+        createMissingAllocations(orderId);
         recordPastShipments(orderId);
+        List<OrderStockAllocation> open = openShares(orderId);
 
         Set<Long> stockIds = new TreeSet<>(sourceStockIds);
         open.forEach(share -> stockIds.add(share.getStockId()));
@@ -185,8 +189,13 @@ public class OrderAllocationService {
     }
 
     /**
-     * Çıkan malın payını kapatır: önce aynı satırdaki, sonra öbür depolardaki paylar. Yalnızca
-     * rezerveyi düşürür; çıkan malı stoktan düşmek çağıranın işidir.
+     * Çıkan malın payını kapatır: önce aynı satırdaki, sonra öbür depolardaki paylar. Yoldaki
+     * bir sevkiyatın sahiplendiği pay en sona kalır; önce kapansaydı o sevkiyatın malı serbest
+     * görünür ve satılabilirdi. Yalnızca rezerveyi düşürür; çıkan malı stoktan düşmek çağıranın
+     * işidir.
+     *
+     * <p>Yoldaki sevkiyatı kapatan çağıran, kalemin {@code orderQuantity} alanını önce sıfırlar;
+     * yoksa kendi sahiplendiği pay da başkasınınmış gibi sona kalır.</p>
      *
      * @param preferredRow malın çıktığı satır; satır silinmişse {@code null}
      * @return kapatılan adet; açık pay yetmezse istenenden azdır
@@ -196,28 +205,43 @@ public class OrderAllocationService {
         orders.findByIdForUpdate(order.getId());
         List<OrderStockAllocation> open = sameRowFirst(openShares(order.getId(), productId), preferredRow);
         Map<Long, Stock> rows = lockRows(open);
+        Map<Long, Integer> freeByRow = freeByRow(order.getId(), productId);
         int left = quantity;
         for (OrderStockAllocation share : open) {
+            int units = Math.min(Math.min(left, share.remaining()), freeByRow.get(share.getStockId()));
+            if (units <= 0) continue;
+            freeByRow.merge(share.getStockId(), -units, Integer::sum);
+            closeUnits(order, share, rows, units);
+            left -= units;
+        }
+        for (OrderStockAllocation share : open) {
             int units = Math.min(left, share.remaining());
-            if (units <= 0) break;
-            share.setShippedQuantity(share.getShippedQuantity() + units);
-            rowOf(share, rows).ifPresent(stock ->
-                releaseOnRow(order, productId, stock, units, "sevkiyatla çıktı"));
+            if (units <= 0) continue;
+            closeUnits(order, share, rows, units);
             left -= units;
         }
         allocations.saveAll(open);
         return quantity - left;
     }
 
+    private void closeUnits(Order order, OrderStockAllocation share, Map<Long, Stock> rows, int units) {
+        share.setShippedQuantity(share.getShippedQuantity() + units);
+        rowOf(share, rows).ifPresent(stock ->
+            releaseOnRow(order, share.getProductId(), stock, units, "sevkiyatla çıktı"));
+    }
+
     /**
      * Geri gelen malı siparişe yeniden ayırır: çıkmış sayılan adet kapandığı paydan alınır ve
      * {@code row} üzerinde yeni bir pay olur. Siparişin toplam payı değişmez. Artık mal
-     * beklemeyen siparişte bir şey yapmaz; mal serbest döner.
+     * beklemeyen siparişte mal serbest döner ({@link #settleReturned}).
      */
     @Transactional
     public void restore(Order order, Long productId, Stock row, int quantity) {
         orders.findByIdForUpdate(order.getId());
-        if (orders.findStatusById(order.getId()).map(WAITS_FOR_NOTHING::contains).orElse(true)) return;
+        if (orders.findStatusById(order.getId()).map(WAITS_FOR_NOTHING::contains).orElse(true)) {
+            settleReturned(order, productId, quantity);
+            return;
+        }
         List<OrderStockAllocation> shipped = sameRowFirst(sharesOf(order.getId(), productId).stream()
             .filter(share -> share.getShippedQuantity() > 0).toList(), row);
         int left = quantity;
@@ -236,12 +260,31 @@ public class OrderAllocationService {
     }
 
     /**
+     * Sevkiyatla çıkıp geri gelen ve siparişe yeniden ayrılmayan adedi çıkmış saymayı bırakır.
+     * Çıkmış kalsaydı {@link #deliveredWithoutShipment} onu siparişin kendi teslimi sanır ve
+     * sonraki sevkiyatın malı stoktan düşmezdi.
+     */
+    @Transactional
+    public void settleReturned(Order order, Long productId, int quantity) {
+        orders.findByIdForUpdate(order.getId());
+        int left = quantity;
+        for (OrderStockAllocation share : sharesOf(order.getId(), productId)) {
+            int units = Math.min(left, share.getShippedQuantity());
+            share.setShippedQuantity(share.getShippedQuantity() - units);
+            share.setReleasedQuantity(share.getReleasedQuantity() + units);
+            left -= units;
+        }
+    }
+
+    /**
      * Siparişin kendi tesliminde stoktan düşmüş, hiçbir sevkiyata yazılmamış adedi. Plan açıkken
      * panelden teslim edilen siparişin sevkiyatı kapanırken bu adet ikinci kez düşülmez.
+     *
+     * <p>Siparişin şimdiki durumuna bakılmaz: teslimden sonra iade edilen siparişin malı da
+     * stoktan bir kez düşmüştür.</p>
      */
     @Transactional
     public int deliveredWithoutShipment(Long orderId, Long productId, Long excludingTransferId) {
-        if (orders.findStatusById(orderId).filter(DELIVERED_ONCE::contains).isEmpty()) return 0;
         int shipped = sharesOf(orderId, productId).stream()
             .mapToInt(OrderStockAllocation::getShippedQuantity).sum();
         int onShipments = shipmentItems.findCompletedByOrderId(orderId).stream()
@@ -251,29 +294,40 @@ public class OrderAllocationService {
     }
 
     /**
-     * Pay kaydından önce kapanmış siparişin payını, geçmiş sevkiyatlarından bir kez kurar.
+     * Pay kaydından önce kapanmış siparişin payını geçmişinden bir kez kurar.
      *
-     * <p>Böyle bir sevkiyatın iadesi, silinmesi ya da iade edilip yeniden yola çıkarılmış malı
-     * hâlâ bu siparişin rezervesine dokunur. Eski kural kullanılır: pay, kalemin tek satırıdır.</p>
+     * <p>Böyle bir siparişin sevkiyatı, iadesi ya da silinmesi hâlâ onun rezervesine dokunur.
+     * Eski kural kullanılır: pay, kalemin tek satırıdır.</p>
      */
     private void recordPastShipments(Long orderId) {
         List<OrderItem> untracked = allocations.findItemsWithoutAllocations(orderId);
-        if (untracked.isEmpty()
-                || orders.findStatusById(orderId).filter(DELIVERED_ONCE::contains).isEmpty()) return;
+        OrderStatus status = orders.findStatusById(orderId).orElse(null);
+        if (untracked.isEmpty() || status == null || !PAST_DELIVERY.contains(status)) return;
         List<StockTransferItem> completed = shipmentItems.findCompletedByOrderId(orderId);
+        boolean deductedByOrder = wasDeductedByOrder(orderId, status, completed);
         for (OrderItem item : untracked) {
             for (AllocationLine line : singleRowLine(item)) {
-                // Hiç sevkiyatı yoksa sipariş panelden ya da kargodan teslim edilmiş, malı o an düşmüştür.
-                PastUse use = completed.isEmpty() ? new PastUse(line.quantity(), 0) : pastUse(line, completed);
+                PastUse use = pastUse(line, completed, deductedByOrder, WAITS_FOR_NOTHING.contains(status));
                 if (use.shipped() + use.waiting() > 0) savePastShare(item, line, use);
             }
         }
     }
 
-    /** Eski siparişin çıkmış ve iadeden sonra ayrılmış duran adedi. */
+    /**
+     * Eski siparişin malı panelden ya da kargodan teslimde mi düştü? Teslim durumunu bir sevkiyat
+     * verdiyse stoktan yalnızca o sevkiyatın adedi düşmüş, kalanı ayrılmış durmuştur.
+     */
+    private boolean wasDeductedByOrder(Long orderId, OrderStatus status, List<StockTransferItem> completed) {
+        return statusHistory.findFirstByOrderIdAndNewStatusOrderByIdAsc(orderId, OrderStatus.DELIVERED.name())
+            .map(delivery -> !SHIPMENT_SOURCE.equals(delivery.getChangeSource()))
+            .orElse(completed.isEmpty() && !WAITS_FOR_NOTHING.contains(status));
+    }
+
+    /** Eski siparişin çıkmış ve hâlâ ayrılmış duran adedi. */
     private record PastUse(int shipped, int waiting) {}
 
-    private PastUse pastUse(AllocationLine line, List<StockTransferItem> completed) {
+    private PastUse pastUse(AllocationLine line, List<StockTransferItem> completed,
+                            boolean deductedByOrder, boolean returnsCameBackFree) {
         int notShipped = line.quantity();
         int cameBack = 0;
         for (StockTransferItem item : completed) {
@@ -286,7 +340,11 @@ public class OrderAllocationService {
             notShipped += returned - units;
             cameBack += returned;
         }
-        return new PastUse(line.quantity() - notShipped, Math.min(cameBack, notShipped));
+        int reservedAgain = Math.min(cameBack, notShipped);
+        int waiting = deductedByOrder ? reservedAgain : notShipped;
+        int shipped = line.quantity() - waiting;
+        // Kapanmış siparişe dönen mal yeniden ayrılmamış, serbest kalmıştır.
+        return new PastUse(shipped, returnsCameBackFree ? waiting - reservedAgain : waiting);
     }
 
     private void savePastShare(OrderItem item, AllocationLine line, PastUse use) {
