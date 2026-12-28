@@ -69,7 +69,7 @@ public class DayClosingService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public DayClosingDto close(DayClosingRequest request) {
         CashRegister register = found(registerRepository.findById(required(request.registerId(), "Kasa")));
-        access.require(register.getBranch().getId(), LedgerLevel.MANAGE);
+        requireManage(register);
         LocalDate date = required(request.date(), "Tarih");
         if (date.isAfter(clock.today())) {
             throw invalid("İleri tarihli gün kapatılamaz. Bugünü ya da geçmiş bir günü seçin.");
@@ -78,6 +78,7 @@ public class DayClosingService {
         BigDecimal seen = required(request.expected(), "Beklenen tutar");
 
         cashBalance.lock(register.getId());
+        requireManage(register);
         requireActive(register);
         if (date.isBefore(register.getOpeningDate())) {
             throw invalid("Kasanın açılış tarihinden önceki gün kapatılamaz. Daha yeni bir tarih seçin.");
@@ -110,9 +111,10 @@ public class DayClosingService {
         String reason = validReason(request.reason());
         DayClosing closing = found(closingRepository.findById(id));
         CashRegister register = closing.getRegister();
-        access.require(register.getBranch().getId(), LedgerLevel.MANAGE);
+        requireManage(register);
 
         cashBalance.lock(register.getId());
+        requireManage(register);
         // Kilit beklenirken başkası açmış olabilir.
         entityManager.refresh(closing);
         if (closing.getReopenedAt() != null) {
@@ -148,6 +150,11 @@ public class DayClosingService {
         BigDecimal counted = closing.getCounted().setScale(LedgerAmounts.DECIMALS);
         return new DayClosingDto(closing.getId(), register.getId(), closing.getClosingDate(), expected, counted,
                 counted.subtract(expected), closing.getClosedBy(), closing.getClosedAt(), reopenable);
+    }
+
+    /** Kilitten önce ve sonra sorulur: yetki, kilit beklenirken düşürülmüş olabilir. */
+    private void requireManage(CashRegister register) {
+        access.require(register.getBranch().getId(), LedgerLevel.MANAGE);
     }
 
     /** Geçerli kapanışlar kasada günde tektir; günü kilit sınırı olan, en sonuncusudur. */

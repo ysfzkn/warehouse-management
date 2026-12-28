@@ -38,10 +38,13 @@ import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+
+import static com.warehouse.service.ledger.LedgerChecks.found;
+import static com.warehouse.service.ledger.LedgerChecks.invalid;
+import static com.warehouse.service.ledger.LedgerChecks.required;
 
 /**
  * Günlük'ün tanımları: mağaza, kasa, banka, gider türü ve kişi yetkileri. Hiçbiri silinmez,
@@ -344,21 +347,6 @@ public class LedgerSetupService {
 
     private static boolean activeOr(Boolean requested, boolean current) {
         return requested == null ? current : requested;
-    }
-
-    private static <T> T required(T value, String field) {
-        if (value == null) {
-            throw new WarehouseManagementException(ErrorCode.REQUIRED_FIELD_MISSING, field);
-        }
-        return value;
-    }
-
-    private static <T> T found(Optional<T> record) {
-        return record.orElseThrow(() -> new WarehouseManagementException(ErrorCode.RESOURCE_NOT_FOUND));
-    }
-
-    private static WarehouseManagementException invalid(String message) {
-        return new WarehouseManagementException(ErrorCode.INVALID_VALUE, message);
     }
 
     private Stream<NamedItemDto> banks() {

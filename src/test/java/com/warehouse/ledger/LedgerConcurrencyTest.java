@@ -36,6 +36,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -64,6 +65,7 @@ class LedgerConcurrencyTest extends LedgerTestBase {
 
     private static final String USER = "bekleyen-yonetici";
     private static final String MANAGER = "yetkisi-inen";
+    private static final Set<String> WRITERS = Set.of(USER, MANAGER);
     private static final long RENDEZVOUS_MILLIS = 500;
     /** Bekleyen iş parçacığının kilide dayanması için tanınan süre. */
     private static final long BLOCKED_MILLIS = 300;
@@ -110,14 +112,16 @@ class LedgerConcurrencyTest extends LedgerTestBase {
     @AfterEach
     void removeWhatWasCommitted() {
         historyRepository.deleteAll(historyRepository.findAll().stream()
-                .filter(change -> change.getChangedBy().equals(USER))
+                .filter(change -> WRITERS.contains(change.getChangedBy()))
                 .toList());
-        List<LedgerEntry> entries = entries();
+        List<LedgerEntry> entries = ledgerEntryRepository.findAll().stream()
+                .filter(entry -> WRITERS.contains(entry.getCreatedBy()))
+                .toList();
         // Satışlar ödeme satırına bağlı olabilir; önce onlar silinir.
         ledgerEntryRepository.deleteAll(entries.stream().filter(e -> e.getSettlement() != null).toList());
         ledgerEntryRepository.deleteAll(entries.stream().filter(e -> e.getSettlement() == null).toList());
         dayClosingRepository.deleteAll(dayClosingRepository.findAll().stream()
-                .filter(closing -> closing.getClosedBy().equals(USER))
+                .filter(closing -> WRITERS.contains(closing.getClosedBy()))
                 .toList());
         cashRegisterRepository.deleteAll(List.of(kasa, ikinciKasa));
         userRepository.findByUsername(MANAGER).ifPresent(user ->
@@ -211,7 +215,7 @@ class LedgerConcurrencyTest extends LedgerTestBase {
                     login(MANAGER, "FINANCE");
                     return entryService.cancel(created.id(), new CancelRequest("Yanlış", created.version()));
                 },
-                () -> branchGrantRepository.findById(grant.getId()).orElseThrow().setLevel(LedgerLevel.VIEW));
+                () -> lower(grant));
 
         assertThat(outcome).isEqualTo(ErrorCode.UNAUTHORIZED_ACTION);
     }
@@ -253,6 +257,37 @@ class LedgerConcurrencyTest extends LedgerTestBase {
 
         assertThat(outcome).isEqualTo(ErrorCode.INVALID_VALUE);
         assertThat(historyRepository.findAll()).noneMatch(change -> change.getChangedBy().equals(USER));
+    }
+
+    @Test
+    void waitingCloseSeesTheRightLoweredMeanwhile() {
+        BranchGrant grant = grant(MANAGER, merkez, LedgerLevel.MANAGE);
+
+        Object outcome = whileHolding(() -> cashBalanceService.lock(kasa.getId()),
+                () -> {
+                    login(MANAGER, "FINANCE");
+                    return closingService.close(new DayClosingRequest(kasa.getId(), TODAY,
+                            new BigDecimal("950"), new BigDecimal("1000")));
+                },
+                () -> lower(grant));
+
+        assertThat(outcome).isEqualTo(ErrorCode.UNAUTHORIZED_ACTION);
+    }
+
+    @Test
+    void waitingReopenSeesTheRightLoweredMeanwhile() {
+        DayClosingDto closed = closingService.close(new DayClosingRequest(kasa.getId(), TODAY,
+                new BigDecimal("1000"), new BigDecimal("1000")));
+        BranchGrant grant = grant(MANAGER, merkez, LedgerLevel.MANAGE);
+
+        Object outcome = whileHolding(() -> cashBalanceService.lock(kasa.getId()),
+                () -> {
+                    login(MANAGER, "FINANCE");
+                    return closingService.reopen(closed.id(), new CancelRequest("Yanlış", null));
+                },
+                () -> lower(grant));
+
+        assertThat(outcome).isEqualTo(ErrorCode.UNAUTHORIZED_ACTION);
     }
 
     /** Beklerken başka kasaya taşınan kaydın yeni kasası kilitli değildir. */
@@ -347,6 +382,10 @@ class LedgerConcurrencyTest extends LedgerTestBase {
         } finally {
             logout();
         }
+    }
+
+    private void lower(BranchGrant grant) {
+        branchGrantRepository.findById(grant.getId()).orElseThrow().setLevel(LedgerLevel.VIEW);
     }
 
     private LedgerRequests cashOut() {

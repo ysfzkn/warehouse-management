@@ -44,6 +44,7 @@ import static com.warehouse.exception.ErrorCode.UNAUTHORIZED_ACTION;
 import static com.warehouse.ledger.LedgerAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.when;
 
 /**
  * Gün kapatma, sayılan nakdi deftere bağlar ve o güne kadar olan kayıtları dondurur. Yanlış bir
@@ -136,13 +137,19 @@ class DayClosingServiceTest extends LedgerTestBase {
     void closingLocksThatDayAndEarlier() {
         LedgerRequests request = cashIn(TWO_DAYS_AGO);
         LedgerEntryDto earlier = create(request);
-        close(kasa, YESTERDAY, "1100", "1100");
+        LedgerRequests sameDayRequest = cashIn(YESTERDAY);
+        LedgerEntryDto sameDay = create(sameDayRequest);
+        close(kasa, YESTERDAY, "1200", "1200");
 
         assertRejected(() -> create(cashIn(TWO_DAYS_AGO)), LEDGER_DAY_LOCKED);
         assertRejected(() -> create(cashIn(YESTERDAY)), LEDGER_DAY_LOCKED);
         assertRejected(() -> entryService.update(earlier.id(),
                 request.amount("150").version(earlier.version()).build()), LEDGER_DAY_LOCKED);
         assertRejected(() -> entryService.cancel(earlier.id(), new CancelRequest("Yanlış", earlier.version())),
+                LEDGER_DAY_LOCKED);
+        assertRejected(() -> entryService.update(sameDay.id(),
+                sameDayRequest.amount("150").version(sameDay.version()).build()), LEDGER_DAY_LOCKED);
+        assertRejected(() -> entryService.cancel(sameDay.id(), new CancelRequest("Yanlış", sameDay.version())),
                 LEDGER_DAY_LOCKED);
         assertThat(create(cashIn(TODAY)).editable()).isTrue();
     }
@@ -308,10 +315,16 @@ class DayClosingServiceTest extends LedgerTestBase {
         assertRejected(() -> reopen(first.id()), INVALID_VALUE);
 
         close(kasa, YESTERDAY, "1000", "1000");
+        grant("mudur", merkez, MANAGE);
+        login("mudur", "FINANCE");
+        when(clock.now()).thenReturn(TODAY.atTime(15, 0));
         assertRejected(() -> closingService.reopen(first.id(), new CancelRequest("Sonradan", null)),
                 INVALID_VALUE);
-        assertThat(dayClosingRepository.findById(first.id()).orElseThrow().getReopenReason())
-                .isEqualTo("Tekrar sayılacak");
+        assertThat(dayClosingRepository.findById(first.id()).orElseThrow()).satisfies(closing -> {
+            assertThat(closing.getReopenedBy()).isEqualTo("admin");
+            assertThat(closing.getReopenedAt()).isEqualTo(TODAY.atTime(12, 0));
+            assertThat(closing.getReopenReason()).isEqualTo("Tekrar sayılacak");
+        });
         assertThat(cashBalanceService.lockedThrough(kasa.getId())).contains(YESTERDAY);
     }
 

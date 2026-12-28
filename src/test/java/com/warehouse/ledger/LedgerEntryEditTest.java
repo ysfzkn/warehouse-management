@@ -17,7 +17,7 @@ import com.warehouse.repository.ledger.DayClosingRepository;
 import com.warehouse.repository.ledger.ExpenseCategoryRepository;
 import com.warehouse.repository.ledger.LedgerEntryRepository;
 import com.warehouse.service.ledger.CashBalanceService;
-import com.warehouse.service.ledger.LedgerEntryLocks;
+import com.warehouse.service.ledger.LedgerEntryMapper;
 import com.warehouse.service.ledger.LedgerEntryService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -64,7 +64,7 @@ class LedgerEntryEditTest extends LedgerTestBase {
     @Autowired
     private LedgerEntryService entryService;
     @Autowired
-    private LedgerEntryLocks entryLocks;
+    private LedgerEntryMapper entryMapper;
     @Autowired
     private CashBalanceService cashBalanceService;
     @Autowired
@@ -172,7 +172,7 @@ class LedgerEntryEditTest extends LedgerTestBase {
         assertRejected(() -> update(others, cashSale("150")), UNAUTHORIZED_ACTION);
         assertRejected(() -> cancel(others, "Yanlış"), UNAUTHORIZED_ACTION);
         assertRejected(() -> cancel(ownYesterday, "Yanlış"), UNAUTHORIZED_ACTION);
-        assertThat(entryLocks.lockReason(ownYesterday)).contains("Bu kaydı düzeltme yetkiniz yok.");
+        assertThat(entryMapper.toDto(ownYesterday).lockReason()).isEqualTo("Bu kaydı düzeltme yetkiniz yok.");
         assertThat(update(ownToday, own.amount("150")).amount()).isEqualByComparingTo("150");
     }
 
@@ -192,7 +192,7 @@ class LedgerEntryEditTest extends LedgerTestBase {
         grant("mudur", merkez, MANAGE);
         login("mudur", "FINANCE");
 
-        assertThat(entryLocks.lockReason(old)).isEmpty();
+        assertThat(entryMapper.toDto(old).editable()).isTrue();
         assertThat(cancel(old, "Mükerrer").cancelledBy()).isEqualTo("mudur");
     }
 
@@ -370,6 +370,12 @@ class LedgerEntryEditTest extends LedgerTestBase {
         assertThat(seen.editable()).isFalse();
         assertThat(seen.lockReason()).isEqualTo("Bu kaydı düzeltme yetkiniz yok.");
         assertRejected(() -> cancel(seen, "Yanlış"), UNAUTHORIZED_ACTION);
+        assertThatThrownBy(() -> update(seen, transfer.amount("250")))
+                .isInstanceOfSatisfying(WarehouseManagementException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(UNAUTHORIZED_ACTION))
+                .hasMessage("Bu kaydı düzeltme yetkiniz yok.");
+        CashRegister hidden = register(branch("Depo mağazası"), BigDecimal.ZERO);
+        assertRejected(() -> update(seen, transfer.counter(hidden.getId())), RESOURCE_NOT_FOUND);
         assertThat(entryService.history(created.id())).singleElement().satisfies(change -> {
             assertThat(change.before().get("registerName").asText()).isEqualTo(kasa.getName());
             assertThat(change.before().get("counterRegisterName").asText()).isEqualTo("Başka mağaza");
@@ -438,8 +444,8 @@ class LedgerEntryEditTest extends LedgerTestBase {
         sale.setSettlement(stored(LedgerEntryType.BANK_SETTLEMENT, null, TODAY, "admin"));
         ledgerEntryRepository.saveAndFlush(sale);
 
-        assertThat(entryLocks.lockReason(sale))
-                .contains("Bu satışın parası bankadan yatmış. Önce banka ödemesini geri alın.");
+        assertThat(entryMapper.toDto(sale).lockReason())
+                .isEqualTo("Bu satışın parası bankadan yatmış. Önce banka ödemesini geri alın.");
         assertRejected(() -> cancel(sale, "Yanlış"), LEDGER_ALREADY_SETTLED);
         assertRejected(() -> update(sale.getId(), sale.getVersion(), request), LEDGER_ALREADY_SETTLED);
     }
@@ -472,7 +478,7 @@ class LedgerEntryEditTest extends LedgerTestBase {
     void systemEntriesCannotBeChangedHere(LedgerEntryType type) {
         LedgerEntry system = stored(type, type == LedgerEntryType.BANK_SETTLEMENT ? null : kasa, TODAY, "admin");
 
-        assertThat(entryLocks.lockReason(system)).contains("Bu kayıt buradan değiştirilemez.");
+        assertThat(entryMapper.toDto(system).lockReason()).isEqualTo("Bu kayıt buradan değiştirilemez.");
         assertRejected(() -> cancel(system, "Yanlış"), INVALID_VALUE);
         assertRejected(() -> update(system.getId(), system.getVersion(), cashSale("100")), INVALID_VALUE);
     }

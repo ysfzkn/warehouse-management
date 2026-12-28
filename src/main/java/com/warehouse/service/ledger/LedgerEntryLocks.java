@@ -43,20 +43,15 @@ public class LedgerEntryLocks {
         this.clock = clock;
     }
 
-    /**
-     * Kaydın düzeltilememesinin ve iptal edilememesinin sebebi; boşsa isteyen kişi ikisini de
-     * yapabilir.
-     */
-    public Optional<String> lockReason(LedgerEntry entry) {
-        return lockOf(entry, currentFacts()).map(Lock::message);
-    }
-
     /** Kuralın baktığı, kayıttan bağımsız bilgiler; şu an veritabanından okunur. */
     Facts currentFacts() {
         return new Facts(access.levels(), cashBalance::isLocked);
     }
 
-    /** Sıra önemlidir: kişiye önce kaydın durumu, en son kendi yetkisi söylenir. */
+    /**
+     * Kaydın düzeltilememesinin ve iptal edilememesinin sebebi; boşsa isteyen kişi ikisini de
+     * yapabilir. Sıra önemlidir: kişiye önce kaydın durumu, en son kendi yetkisi söylenir.
+     */
     Optional<Lock> lockOf(LedgerEntry entry, Facts facts) {
         if (entry.getCancelledAt() != null) {
             return Optional.of(new Lock(ErrorCode.INVALID_VALUE, CANCELLED));

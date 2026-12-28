@@ -99,6 +99,9 @@ CREATE INDEX IF NOT EXISTS idx_ledger_entries_counter_register_date
     ON ledger_entries (counter_register_id, entry_date) WHERE counter_register_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_ledger_entries_date ON ledger_entries (entry_date);
 CREATE INDEX IF NOT EXISTS idx_ledger_entries_settlement ON ledger_entries (settlement_id);
+-- Gün geri açılırken kasa farkı bu sütundan bulunur.
+CREATE INDEX IF NOT EXISTS idx_ledger_entries_closing
+    ON ledger_entries (closing_id) WHERE closing_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_ledger_entries_pending_bank
     ON ledger_entries (bank_id) WHERE settlement_id IS NULL AND cancelled_at IS NULL;
 

@@ -176,19 +176,19 @@ public class LedgerEntryService {
     }
 
     /**
-     * Kaydı değiştirmek üzere kilitler: önce eski ve yeni kasalar tek çağrıda, sonra kaydın
-     * kendisi. İstenen yeni kasalara yetki kilitten önce de sorulur; kilitten sonra
-     * {@link #update} yeniden sorar. Kayıt yeniden okunur; kilit beklenirken iptal edilmiş, bankaya bağlanmış ya da
-     * başka kasaya taşınmış olabilir.
+     * Kaydı değiştirmek üzere kilitler: önce eski ve istenen kasalar tek çağrıda, sonra kaydın
+     * kendisi. Kayıtta olmayan kasalara yetki kilitten önce de sorulur; kilitten sonra
+     * {@link #update} hepsine yeniden sorar. Kayıt yeniden okunur; kilit beklenirken iptal
+     * edilmiş, bankaya bağlanmış ya da başka kasaya taşınmış olabilir.
      */
-    private LedgerEntry lockForChange(Long id, Long version, Long... newRegisterIds) {
+    private LedgerEntry lockForChange(Long id, Long version, Long... requestedRegisterIds) {
         LedgerEntry entry = visibleEntry(id);
-        // Sürümden önce: görünmeyen kasa, olmayan kasayla aynı cevabı vermeli.
-        Stream.of(newRegisterIds).filter(Objects::nonNull).forEach(this::writableRegister);
-        Set<Long> locked = Stream.concat(registersOf(entry).stream().map(CashRegister::getId),
-                        Stream.of(newRegisterIds))
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
+        Set<Long> current = registersOf(entry).stream().map(CashRegister::getId).collect(Collectors.toSet());
+        Set<Long> requested = Stream.of(requestedRegisterIds).filter(Objects::nonNull).collect(Collectors.toSet());
+        // Sürümden önce: görünmeyen kasa, olmayan kasayla aynı cevabı vermeli. Kayıtta zaten duran
+        // kasa sorulmaz; aktarımın görünmeyen yanını geri gönderen, kaydın kilit sebebini almalı.
+        requested.stream().filter(registerId -> !current.contains(registerId)).forEach(this::writableRegister);
+        Set<Long> locked = Stream.concat(current.stream(), requested.stream()).collect(Collectors.toSet());
         cashBalance.lock(locked.toArray(Long[]::new));
         entityManager.refresh(entry, LockModeType.PESSIMISTIC_WRITE);
         if (!registersOf(entry).stream().map(CashRegister::getId).allMatch(locked::contains)) {
