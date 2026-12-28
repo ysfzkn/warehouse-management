@@ -55,8 +55,8 @@ function BankTag({ settled }) {
 }
 
 /** Defterin bir satırı, her tür için. onOpen(entry) kaydın penceresini açar; penceresi olmayan
- * tür ya da onOpen verilmeyen satır tıklanmaz. */
-export default function EntryRow({ entry, onOpen }) {
+ * tür ya da onOpen verilmeyen satır tıklanmaz. disabled: başka pencere açılırken beklesin. */
+export default function EntryRow({ entry, onOpen, disabled = false }) {
   const [title, detail] = TEXTS[entry.type](entry);
   const content = (
     <>
@@ -70,7 +70,7 @@ export default function EntryRow({ entry, onOpen }) {
   );
   if (!onOpen || !windowFor(entry.type)) return <div className="gunluk-row">{content}</div>;
   return (
-    <button type="button" className="gunluk-row" onClick={() => onOpen(entry)}>
+    <button type="button" className="gunluk-row" disabled={disabled} onClick={() => onOpen(entry)}>
       {content}
     </button>
   );

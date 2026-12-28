@@ -3,31 +3,45 @@ import { windowFor } from '../components/gunluk/entryWindows';
 
 /**
  * Sayfanın açık penceresi. element sayfada tek ve sabit bir yerde çizilir ki arkadaki veri
- * yenilenirken pencere sökülmesin.
+ * yenilenirken pencere sökülmesin. Pencere yalnızca kendini kapatır: geç gelen bir sonuç, yerine
+ * açılmış başka pencereye dokunmaz.
  *
  * - show(Modal, props): pencereyi açar; her açılış yeni pencere, yani yeni requestId'dir
  * - openEntry(entry): kaydın türüne uyan pencereyi açar; EntryRow'a onOpen olarak verilir
+ * - isOpen(): bekleyen bir işten sonra da güncel cevabı verir
  * - reload(): sayfanın verisini yeniler; hata atmamalı
  */
 export function useLedgerWindow(reload) {
   const [open, setOpen] = useState(null);
   const opened = useRef(0);
+  const openKey = useRef(null);
 
   const show = (Modal, props) => {
     opened.current += 1;
+    openKey.current = opened.current;
     setOpen({ Modal, props, key: opened.current });
   };
-  const close = () => setOpen(null);
-  const saved = () => {
-    close();
-    reload();
+  const close = (key) => {
+    if (openKey.current !== key) return;
+    openKey.current = null;
+    setOpen(null);
   };
 
   return {
     show,
     openEntry: (entry) => show(windowFor(entry.type), { type: entry.type, entry }),
+    isOpen: () => openKey.current !== null,
     element: open && (
-      <open.Modal key={open.key} {...open.props} onSaved={saved} onClose={close} onReload={reload} />
+      <open.Modal
+        key={open.key}
+        {...open.props}
+        onSaved={() => {
+          close(open.key);
+          reload();
+        }}
+        onClose={() => close(open.key)}
+        onReload={reload}
+      />
     ),
   };
 }

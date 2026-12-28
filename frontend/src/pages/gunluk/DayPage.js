@@ -1,20 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAdminToast } from '../../components/AdminToast';
 import EmptyState from '../../components/EmptyState';
 import ErrorState from '../../components/ErrorState';
-import CashMoveModal from '../../components/gunluk/CashMoveModal';
 import CloseDayModal from '../../components/gunluk/CloseDayModal';
 import DayBook from '../../components/gunluk/DayBook';
-import EntryModal from '../../components/gunluk/EntryModal';
 import LedgerLoading from '../../components/gunluk/LedgerLoading';
+import OpenButton from '../../components/gunluk/OpenButton';
 import ReopenDayModal from '../../components/gunluk/ReopenDayModal';
 import { useDayView } from '../../hooks/useDayView';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { useLedgerWindow } from '../../hooks/useLedgerWindow';
+import { useNewEntryWindow } from '../../hooks/useNewEntryWindow';
 import { formatDayTr, shiftIsoDate } from '../../utils/date';
 import { activeFirst, itemName } from '../../utils/ledgerItems';
-import { allRegisters, managesAny, writableRegisters } from '../../utils/ledgerRegisters';
+import { allRegisters, managesAny, whyCannotAdd, writableRegisters } from '../../utils/ledgerRegisters';
 
 function NoRegister() {
   const { me } = useLedgerSetup();
@@ -40,14 +40,28 @@ function NoRegister() {
   );
 }
 
-/** Kasası olan ama bu güne ekleyemeyen kişiye sebebi; yalnızca gören kişiye bir şey söylenmez. */
-const whyNoAdd = ({ writable, recordsToday }) => {
-  if (writable.length) return 'Bu günün kasaları kapandı. Kayıt eklemek için önce günü açmak gerekir.';
-  return recordsToday ? 'Geçmiş güne yalnızca mağazayı yöneten kişi kayıt ekler.' : null;
-};
+/** Bu güne neden kayıt eklenemediği; kasayı kendisi ekleyebilecek kişiye yolu gösterir. */
+function NoAddReason({ branchId, date }) {
+  const { me, setup } = useLedgerSetup();
+  const reason = whyCannotAdd({ me, setup, date, branchId });
+  if (!reason) return null;
+  const { text, canSetUp } = reason;
+  return (
+    <p className="gunluk-muted">
+      {text}
+      {canSetUp === false && ' Yöneticinizden eklemesini isteyin.'}
+      {canSetUp && (
+        <>
+          {' '}
+          <Link to="/gunluk/magazalar">Mağazalar ve yetkiler ekranından ekleyin</Link>.
+        </>
+      )}
+    </p>
+  );
+}
 
 function DayScreen() {
-  const { me, setup, reload: reloadSetup } = useLedgerSetup();
+  const { me, setup } = useLedgerSetup();
   const toast = useAdminToast();
   // null: bugün gösterilir ve gün değişince ekran da geçer.
   const [pickedDate, setPickedDate] = useState(null);
@@ -57,7 +71,8 @@ function DayScreen() {
   const branchId = setup.branches.some(({ id }) => id === pickedBranch) ? pickedBranch : null;
 
   const { day, stale, refreshing, error, reload } = useDayView({ date, branchId });
-  const { show, openEntry, element: openWindow } = useLedgerWindow(reload);
+  const { show, openEntry, isOpen, element: openWindow } = useLedgerWindow(reload);
+  const { opening, openNew } = useNewEntryWindow({ pickedDate, branchId, show, isOpen });
 
   const lastToday = useRef(me.today);
   useEffect(() => {
@@ -73,25 +88,6 @@ function DayScreen() {
   const registers = (!stale && day?.registers) || [];
   const lockedIds = registers.filter(({ locked }) => locked).map(({ registerId }) => registerId);
   const canAdd = writable.some(({ id }) => !lockedIds.includes(id));
-  const addNote = whyNoAdd({
-    writable,
-    recordsToday: writableRegisters({ me, setup, date: me.today, branchId }).length > 0,
-  });
-
-  /** Gece yarısını geçmiş ekran dünün tarihiyle pencere açmasın diye önce sunucunun günü sorulur. */
-  const preparing = useRef(false);
-  const openNew = async (Modal, type, registerId) => {
-    if (preparing.current) return;
-    preparing.current = true;
-    const fresh = (await reloadSetup()) ?? { me, setup };
-    preparing.current = false;
-    const target = pickedDate ?? fresh.me.today;
-    if (!writableRegisters({ ...fresh, date: target, branchId }).length) {
-      toast.warning('Bu güne kayıt ekleyebileceğiniz bir kasa kalmadı.');
-      return;
-    }
-    show(Modal, { type, date: target, branchId, registerId });
-  };
 
   return (
     <>
@@ -101,6 +97,7 @@ function DayScreen() {
           type="button"
           className="btn btn-outline-secondary"
           aria-label="Önceki gün"
+          disabled={!!opening}
           onClick={() => goTo(shiftIsoDate(date, -1))}
         >
           ‹
@@ -109,13 +106,18 @@ function DayScreen() {
           type="button"
           className="btn btn-outline-secondary"
           aria-label="Sonraki gün"
-          disabled={date >= me.today}
+          disabled={!!opening || date >= me.today}
           onClick={() => goTo(shiftIsoDate(date, 1))}
         >
           ›
         </button>
         {pickedDate && (
-          <button type="button" className="btn btn-outline-secondary" onClick={() => goTo(me.today)}>
+          <button
+            type="button"
+            className="btn btn-outline-secondary"
+            disabled={!!opening}
+            onClick={() => goTo(me.today)}
+          >
             Bugüne dön
           </button>
         )}
@@ -124,6 +126,7 @@ function DayScreen() {
             <select
               className="form-select"
               aria-label="Mağaza"
+              disabled={!!opening}
               value={branchId ?? ''}
               onChange={(event) => setPickedBranch(Number(event.target.value) || null)}
             >
@@ -137,21 +140,20 @@ function DayScreen() {
           )}
           {canAdd && (
             <>
-              <button
-                type="button"
-                className="btn btn-outline-secondary"
-                onClick={() => openNew(EntryModal, 'EXPENSE')}
-              >
+              <OpenButton type="EXPENSE" className="btn-outline-secondary" opening={opening} onOpen={openNew}>
                 Gider ekle
-              </button>
-              <button type="button" className="btn btn-primary" onClick={() => openNew(EntryModal, 'SALE')}>
+              </OpenButton>
+              <OpenButton type="SALE" className="btn-primary" opening={opening} onOpen={openNew}>
                 Satış ekle
-              </button>
+              </OpenButton>
             </>
           )}
         </div>
       </div>
-      {!canAdd && addNote && <p className="gunluk-muted">{addNote}</p>}
+      <p className="visually-hidden" role="status">
+        {opening && 'Pencere açılıyor…'}
+      </p>
+      {!canAdd && <NoAddReason branchId={branchId} date={date} />}
 
       {error && day && !stale && (
         <div className="gunluk-bar gunluk-muted" role="alert">
@@ -183,11 +185,12 @@ function DayScreen() {
               oneBranch={!!branchId}
               canAdd={canAdd}
               onOpen={openEntry}
-              onDeposit={() => openNew(CashMoveModal, 'BANK_DEPOSIT')}
+              onOpenNew={openNew}
+              opening={opening}
               registerPanel={{
                 writableIds: writable.map(({ id }) => id),
                 canTransfer: writableRegisters({ me, setup, date }).length > 1,
-                onMove: (type, registerId) => openNew(CashMoveModal, type, registerId),
+                onMove: openNew,
                 onClose: (register) => show(CloseDayModal, { register, date: day.date }),
                 onReopen: (register) => show(ReopenDayModal, { register }),
               }}

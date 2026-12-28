@@ -434,30 +434,6 @@ describe('kim ne yapabilir', () => {
     expect(button(`Para koy: ${MERKEZ_ROW}`)).toBeInTheDocument();
   });
 
-  test('düğmeye art arda basmak tek pencere açar', async () => {
-    await show();
-    const answer = later();
-    ledgerApi.me.mockReturnValue(answer.promise);
-    ledgerApi.me.mockClear();
-    fireEvent.click(button('Satış ekle'));
-    fireEvent.click(button('Satış ekle'));
-    await answer.answer({ admin: true, hasAccess: true, levels: {}, today: TODAY });
-    expect(ledgerApi.me).toHaveBeenCalledTimes(1);
-    expect(screen.getAllByRole('dialog')).toHaveLength(1);
-  });
-
-  test('beklerken açılan başka kaydın değerleri yeni kayda taşınmaz', async () => {
-    await show();
-    const answer = later();
-    ledgerApi.me.mockReturnValue(answer.promise);
-    fireEvent.click(button('Satış ekle'));
-    await press(/Köşe koltuk/);
-    expect(screen.getByLabelText('Tutar (₺)')).toHaveValue('14.900,00');
-    await answer.answer({ admin: true, hasAccess: true, levels: {}, today: TODAY });
-    expect(screen.getByRole('dialog', { name: 'Satış ekle' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Tutar (₺)')).toHaveValue('');
-  });
-
   test('yetki bu arada kalktıysa pencere açılmaz, sebebi söylenir', async () => {
     await show();
     setupOf(withLevel('VIEW'));
@@ -483,6 +459,165 @@ describe('kim ne yapabilir', () => {
       screen.getByText('Kayıt girmek için bir kasa gerekir. Yöneticinizden eklemesini isteyin.')
     ).toBeInTheDocument();
     noButton('Mağazalar ve yetkiler');
+  });
+});
+
+describe('yeni kayıt penceresi hazırlanırken', () => {
+  const FRESH = { admin: false, hasAccess: true, levels: { 1: 'MANAGE' }, today: TODAY };
+  const pressAndWait = async (name) => {
+    const answer = later();
+    ledgerApi.me.mockReturnValueOnce(answer.promise);
+    ledgerApi.me.mockClear();
+    await press(name);
+    return answer;
+  };
+  const failed = 'Günün tarihi sunucudan alınamadı. Bağlantınızı kontrol edip yeniden basın.';
+
+  test('basılan düğme "Açılıyor…" yazar, pencere ya da gün açan her şey bekler', async () => {
+    await show();
+    const answer = await pressAndWait('Satış ekle');
+    expect(button('Açılıyor…')).toHaveAttribute('aria-busy', 'true');
+    expect(button('Açılıyor…')).toBeEnabled(); // odak düğmede kalsın
+    [
+      'Gider ekle',
+      'Önceki gün',
+      'Kasadan bankaya yatır',
+      `Para koy: ${MERKEZ_ROW}`,
+      `Say ve kapat: ${MERKEZ_ROW}`,
+      /Köşe koltuk/,
+    ].forEach((name) => expect(button(name)).toBeDisabled());
+    expect(screen.getByLabelText('Mağaza')).toBeDisabled();
+    expect(screen.getByText('Pencere açılıyor…')).toBeInTheDocument();
+    await answer.answer(FRESH);
+    expect(screen.getByRole('dialog', { name: 'Satış ekle' })).toBeInTheDocument();
+    expect(button('Satış ekle')).toBeEnabled();
+    expect(button('Önceki gün')).toBeEnabled();
+    expect(screen.queryByText('Pencere açılıyor…')).not.toBeInTheDocument();
+  });
+
+  test('kasa satırındaki düğme de bekler ve hangisine basıldığını gösterir', async () => {
+    await show();
+    const answer = await pressAndWait(`Para koy: ${MERKEZ_ROW}`);
+    expect(button(`Açılıyor…: ${MERKEZ_ROW}`)).toHaveAttribute('aria-busy', 'true');
+    expect(button('Para koy: Çarşı, Şube Kasası')).toBeDisabled();
+    await answer.answer(FRESH);
+    expect(screen.getByRole('dialog', { name: 'Kasaya para koy' })).toBeInTheDocument();
+  });
+
+  test('ikinci basış yeni istek ya da ikinci pencere açmaz', async () => {
+    await show();
+    const answer = await pressAndWait('Satış ekle');
+    await press('Açılıyor…');
+    await answer.answer(FRESH);
+    expect(ledgerApi.me).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  });
+
+  test('günün tarihi alınamazsa pencere açılmaz, yeniden basılabilir', async () => {
+    await show();
+    ledgerApi.me.mockRejectedValueOnce(new Error('Network Error'));
+    await press('Satış ekle');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByText(failed)).toBeInTheDocument();
+    await press('Satış ekle');
+    expect(screen.getByRole('dialog', { name: 'Satış ekle' })).toBeInTheDocument();
+  });
+
+  test('yanıt çok gecikirse beklemekten vazgeçer; geç gelen yanıt pencere açmaz', async () => {
+    await show();
+    jest.useFakeTimers();
+    try {
+      const answer = await pressAndWait('Satış ekle');
+      await act(async () => void jest.advanceTimersByTime(7000));
+      expect(button('Açılıyor…')).toBeInTheDocument();
+      await act(async () => void jest.advanceTimersByTime(1000));
+      expect(screen.getByText(failed)).toBeInTheDocument();
+      expect(button('Satış ekle')).toBeEnabled();
+      await answer.answer(FRESH);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe('neden eklenemediği', () => {
+  const OPENS_TODAY = (level) => [
+    { ...MERKEZ, level, registers: [{ ...register(11, 'Ana Kasa'), openingDate: TODAY }] },
+  ];
+  const NOT_OPENED = 'Kasa bu tarihte henüz açılmamıştı. Açılış tarihi: 28.12.2026.';
+  const NEEDS_MANAGE = 'Geçmiş güne yalnızca mağazayı yöneten kişi kayıt ekler.';
+
+  test.each([
+    ['yönetici', { admin: true }, null, NOT_OPENED],
+    ['yöneten', {}, 'MANAGE', NOT_OPENED],
+    ['kayıt giren', { levels: { 1: 'RECORD' } }, 'RECORD', NEEDS_MANAGE],
+  ])('açılıştan önceki günde %s', async (_, me, level, reason) => {
+    as(me);
+    setupOf(OPENS_TODAY(level));
+    await show();
+    await press('Önceki gün');
+    noButton('Satış ekle');
+    expect(screen.getByText(reason)).toBeInTheDocument();
+  });
+
+  test('birden fazla kasada ilk açılış tarihi yazar', async () => {
+    const opensLater = { ...register(12, 'Yeni Kasa'), openingDate: TODAY };
+    setupOf([
+      { ...MERKEZ, registers: [{ ...register(11, 'Ana Kasa'), openingDate: '2026-12-28' }, opensLater] },
+    ]);
+    await show();
+    await press('Önceki gün');
+    expect(
+      screen.getByText(
+        'Kayıt girebileceğiniz kasalar bu tarihte henüz açılmamıştı. İlk açılış tarihi: 28.12.2026.'
+      )
+    ).toBeInTheDocument();
+  });
+
+  const chooseEmpty = async (level, extra) => {
+    setupOf([
+      { ...MERKEZ, level },
+      { ...CARSI, level, registers: [{ ...register(21, 'Eski'), active: false }], ...extra },
+    ]);
+    await show();
+    await act(async () => write('Mağaza', '2'));
+    noButton('Satış ekle');
+  };
+
+  test.each([
+    ['yönetici', { admin: true }, null],
+    ['yöneten', {}, 'MANAGE'],
+  ])('etkin kasası olmayan mağazada %s kurulum ekranına yönlendirilir', async (_, me, level) => {
+    as(me);
+    await chooseEmpty(level);
+    expect(screen.getByText(/Seçtiğiniz mağazada etkin kasa yok/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: 'Mağazalar ve yetkiler ekranından ekleyin' }));
+    expect(screen.getByTestId('address')).toHaveTextContent('/gunluk/magazalar');
+  });
+
+  test('etkin kasası olmayan mağazada kayıt giren yöneticisine yönlendirilir', async () => {
+    as({ levels: { 1: 'RECORD', 2: 'RECORD' } });
+    await chooseEmpty('RECORD');
+    expect(
+      screen.getByText('Seçtiğiniz mağazada etkin kasa yok. Yöneticinizden eklemesini isteyin.')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: 'Mağazalar ve yetkiler ekranından ekleyin' })
+    ).not.toBeInTheDocument();
+  });
+
+  // Pasif mağazaya kasa eklemek de reddedilir; oraya yönlendirmek boşa uğraştırırdı.
+  test('pasif mağazada kasa eklemesi istenmez', async () => {
+    as({ admin: true });
+    await chooseEmpty(null, { active: false });
+    expect(screen.getByText('Seçtiğiniz mağaza pasif, yeni kayıt girilemez.')).toBeInTheDocument();
+  });
+
+  test('yalnızca gören kişiye bir sebep yazılmaz', async () => {
+    as({ levels: { 1: 'VIEW', 2: 'VIEW' } });
+    await chooseEmpty('VIEW');
+    expect(screen.queryByText(/etkin kasa yok/)).not.toBeInTheDocument();
   });
 });
 
