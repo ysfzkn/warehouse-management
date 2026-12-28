@@ -8,6 +8,7 @@ import com.warehouse.exception.ErrorCode;
 import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.repository.UserRepository;
 import com.warehouse.repository.ledger.BranchGrantRepository;
+import com.warehouse.repository.ledger.BranchGrantRepository.BranchLevel;
 import com.warehouse.repository.ledger.BranchRepository;
 import com.warehouse.util.CurrentUser;
 import org.springframework.stereotype.Service;
@@ -60,8 +61,8 @@ public class LedgerAccess {
             return branchRepository.findAllIds().stream()
                     .collect(Collectors.toUnmodifiableMap(id -> id, id -> LedgerLevel.MANAGE));
         }
-        return currentGrants().stream().collect(Collectors.toUnmodifiableMap(
-                grant -> grant.getBranch().getId(), BranchGrant::getLevel));
+        return currentUserId().map(grantRepository::findLevels).orElseGet(List::of).stream()
+                .collect(Collectors.toUnmodifiableMap(BranchLevel::getBranchId, BranchLevel::getLevel));
     }
 
     public Optional<LedgerLevel> levelFor(Long branchId) {
@@ -69,8 +70,7 @@ public class LedgerAccess {
             return Optional.of(LedgerLevel.MANAGE);
         }
         return currentUserId()
-                .flatMap(userId -> grantRepository.findByUserIdAndBranchId(userId, branchId))
-                .map(BranchGrant::getLevel);
+                .flatMap(userId -> grantRepository.findLevel(userId, branchId));
     }
 
     /**

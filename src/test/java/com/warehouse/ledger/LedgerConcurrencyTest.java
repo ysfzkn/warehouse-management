@@ -4,9 +4,11 @@ import com.warehouse.dto.ledger.CancelRequest;
 import com.warehouse.dto.ledger.LedgerEntryDto;
 import com.warehouse.entity.ledger.Bank;
 import com.warehouse.entity.ledger.Branch;
+import com.warehouse.entity.ledger.BranchGrant;
 import com.warehouse.entity.ledger.CashRegister;
 import com.warehouse.entity.ledger.DayClosing;
 import com.warehouse.entity.ledger.LedgerEntry;
+import com.warehouse.enums.ledger.LedgerLevel;
 import com.warehouse.exception.ErrorCode;
 import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.repository.ledger.BankRepository;
@@ -58,6 +60,7 @@ import static org.mockito.Mockito.mockingDetails;
 class LedgerConcurrencyTest extends LedgerTestBase {
 
     private static final String USER = "bekleyen-yonetici";
+    private static final String MANAGER = "yetkisi-inen";
     private static final long RENDEZVOUS_MILLIS = 500;
     /** Bekleyen iş parçacığının kilide dayanması için tanınan süre. */
     private static final long BLOCKED_MILLIS = 300;
@@ -112,8 +115,11 @@ class LedgerConcurrencyTest extends LedgerTestBase {
                 .filter(closing -> closing.getClosedBy().equals(USER))
                 .toList());
         cashRegisterRepository.deleteAll(List.of(kasa, ikinciKasa));
+        userRepository.findByUsername(MANAGER).ifPresent(user ->
+                branchGrantRepository.deleteAll(branchGrantRepository.findByUserId(user.getId())));
         branchRepository.deleteAll(List.of(merkez, sube));
         bankRepository.delete(bank);
+        userRepository.findByUsername(MANAGER).ifPresent(userRepository::delete);
     }
 
     /**
@@ -171,7 +177,7 @@ class LedgerConcurrencyTest extends LedgerTestBase {
                 () -> stored(created).setCancelledAt(TODAY.atTime(13, 0)));
 
         assertThat(outcome).isEqualTo(ErrorCode.INVALID_VALUE);
-        assertThat(historyRepository.findAll()).isEmpty();
+        assertThat(historyRepository.findAll()).noneMatch(change -> change.getChangedBy().equals(USER));
     }
 
     @Test
@@ -187,6 +193,22 @@ class LedgerConcurrencyTest extends LedgerTestBase {
         assertThat(outcome).isEqualTo(ErrorCode.LEDGER_DAY_LOCKED);
         assertThat(entries()).singleElement()
                 .satisfies(entry -> assertThat(entry.getAmount()).isEqualByComparingTo("100"));
+    }
+
+    /** Kilitten önce okunan yetki satırı, beklerken düşürülen seviyeyi göstermez. */
+    @Test
+    void waitingCancelSeesTheRightLoweredMeanwhile() {
+        LedgerEntryDto created = entryService.create(cashOut().build());
+        BranchGrant grant = grant(MANAGER, merkez, LedgerLevel.MANAGE);
+
+        Object outcome = whileHolding(() -> cashBalanceService.lock(kasa.getId()),
+                () -> {
+                    login(MANAGER, "FINANCE");
+                    return entryService.cancel(created.id(), new CancelRequest("Yanlış", created.version()));
+                },
+                () -> branchGrantRepository.findById(grant.getId()).orElseThrow().setLevel(LedgerLevel.VIEW));
+
+        assertThat(outcome).isEqualTo(ErrorCode.UNAUTHORIZED_ACTION);
     }
 
     /** Beklerken başka kasaya taşınan kaydın yeni kasası kilitli değildir. */

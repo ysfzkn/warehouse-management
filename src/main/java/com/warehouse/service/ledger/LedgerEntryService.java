@@ -173,11 +173,14 @@ public class LedgerEntryService {
 
     /**
      * Kaydı değiştirmek üzere kilitler: önce eski ve yeni kasalar tek çağrıda, sonra kaydın
-     * kendisi. Kayıt yeniden okunur; kilit beklenirken iptal edilmiş, bankaya bağlanmış ya da
+     * kendisi. İstenen yeni kasalara yetki kilitten önce de sorulur; kilitten sonra
+     * {@link #update} yeniden sorar. Kayıt yeniden okunur; kilit beklenirken iptal edilmiş, bankaya bağlanmış ya da
      * başka kasaya taşınmış olabilir.
      */
     private LedgerEntry lockForChange(Long id, Long version, Long... newRegisterIds) {
         LedgerEntry entry = visibleEntry(id);
+        // Sürümden önce: görünmeyen kasa, olmayan kasayla aynı cevabı vermeli.
+        Stream.of(newRegisterIds).filter(Objects::nonNull).forEach(this::writableRegister);
         Set<Long> locked = Stream.concat(registersOf(entry).stream().map(CashRegister::getId),
                         Stream.of(newRegisterIds))
                 .filter(Objects::nonNull)

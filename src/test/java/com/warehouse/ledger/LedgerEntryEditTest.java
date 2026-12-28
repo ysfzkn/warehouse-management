@@ -162,7 +162,6 @@ class LedgerEntryEditTest extends LedgerTestBase {
     void recorderEditsOnlyOwnEntryOfToday() {
         grant("kayitci", merkez, RECORD);
         LedgerEntryDto others = create(cashSale("100"));
-        grant("eski", merkez, MANAGE);
         login("kayitci", "FINANCE");
         LedgerRequests own = cashSale("100");
         LedgerEntryDto ownToday = create(own);
@@ -405,6 +404,19 @@ class LedgerEntryEditTest extends LedgerTestBase {
         assertRejected(() -> update(sale, entry(SALE, subeKasa).method(CASH)), RESOURCE_NOT_FOUND);
         assertRejected(() -> cancel(sale, "Yanlış"), RESOURCE_NOT_FOUND);
         assertRejected(() -> cancel(receivable, "Yanlış"), RESOURCE_NOT_FOUND);
+    }
+
+    /** Sürüm yanlış diye "değişmiş" demek, görünmeyen kasanın var olduğunu söylerdi. */
+    @Test
+    void hiddenRequestedRegisterLooksMissingEvenWithAWrongVersion() {
+        grant("kayitci", merkez, RECORD);
+        login("kayitci", "FINANCE");
+        LedgerEntryDto created = create(cashSale("100"));
+        Long wrong = created.version() + 1;
+
+        assertRejected(() -> update(created.id(), wrong, entry(SALE, subeKasa).method(CASH)), RESOURCE_NOT_FOUND);
+        assertRejected(() -> update(created.id(), wrong,
+                entry(REGISTER_TRANSFER, kasa).counter(subeKasa.getId())), RESOURCE_NOT_FOUND);
     }
 
     @Test
