@@ -1,0 +1,139 @@
+/* Günlük modülü. Renkler yalnızca design-tokens.css değişkenlerinden gelir.
+   Panelin kök yazı boyu 16px'in altında; onaylı taslaktaki okunurluk için ölçüler px. */
+
+.gunluk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-5);
+  max-width: 1240px;
+  margin: 0 auto;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.gunluk h1 {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.15;
+}
+
+.gunluk h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+/* ── Alt menü: dar ekranda sayfa değil, menü kendi içinde kayar ── */
+.gunluk-nav {
+  display: flex;
+  gap: var(--sp-1);
+  overflow-x: auto;
+  padding: var(--sp-1) var(--sp-1) 0;
+  border-bottom: 1px solid var(--color-gray-200);
+}
+
+.gunluk-nav a {
+  flex: none;
+  padding: 10px 14px;
+  border-bottom: 3px solid transparent;
+  color: var(--text-secondary);
+  font-size: 15px;
+  font-weight: var(--font-semibold);
+  text-decoration: none;
+}
+
+.gunluk-nav a:hover {
+  color: var(--text-primary);
+}
+
+.gunluk-nav a[aria-current] {
+  border-color: var(--color-primary-600);
+  color: var(--color-primary-600);
+}
+
+/* ── Ortak parçalar ── */
+.gunluk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.gunluk-card {
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--color-gray-200);
+  border-radius: 14px;
+  background: var(--surface-card);
+}
+
+.gunluk-muted {
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.gunluk-num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Yeşil ve kırmızı yalnızca gelir ve gider rakamlarında kullanılır. */
+.gunluk-in {
+  color: var(--color-success-text);
+}
+
+.gunluk-out {
+  color: var(--color-error-text);
+}
+
+.gunluk-tag {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--color-gray-100);
+  color: var(--color-gray-700);
+  font-size: 13px;
+  font-weight: var(--font-semibold);
+  white-space: nowrap;
+}
+
+.gunluk-tag-wait {
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+}
+
+.gunluk-tag-done {
+  background: var(--color-success-bg);
+  color: var(--color-success-text);
+}
+
+/* Geniş tablo kendi kutusunda kayar, sayfa kaymaz. */
+.gunluk-scroll {
+  overflow-x: auto;
+}
+
+.gunluk .btn,
+.gunluk .form-control,
+.gunluk .form-select {
+  min-height: 44px;
+  font-size: 16px;
+}
+
+.gunluk-loading {
+  display: grid;
+  gap: var(--sp-5);
+}
+
+.gunluk-loading .skeleton {
+  height: 160px;
+}
+
+.gunluk-loading .skeleton:first-of-type {
+  height: 44px;
+}
+
+@media (max-width: 760px) {
+  .gunluk h1 {
+    font-size: 24px;
+  }
+}

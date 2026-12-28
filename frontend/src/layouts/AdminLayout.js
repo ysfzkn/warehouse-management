@@ -38,6 +38,8 @@ const wmsAssistantConfig = {
 
 export default function AdminLayout() {
   const token = localStorage.getItem('auth_token');
+  // Cezeri answers from warehouse data, which the Günlük-only role may not read.
+  const canUseAssistant = localStorage.getItem('auth_role') !== 'FINANCE';
   const { flags } = useAssistantFlags();
   const siteSettings = useSiteSettings();
 
@@ -79,7 +81,7 @@ export default function AdminLayout() {
         <div className="container-fluid px-4 py-3">
           <Outlet />
         </div>
-        {flags.wmsEnabled === true && <AssistantWidget config={wmsAssistantConfig} />}
+        {canUseAssistant && flags.wmsEnabled === true && <AssistantWidget config={wmsAssistantConfig} />}
         <SessionWarningModal
           open={warningOpen}
           secondsLeft={secondsLeft}

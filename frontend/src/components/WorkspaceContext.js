@@ -1,20 +1,26 @@
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { ledgerApi } from '../utils/ledgerApi';
 
 /**
- * Admin workspace ("çalışma alanı") split: WMS (warehouse ops) vs ECOM (e-commerce).
+ * Admin workspace ("çalışma alanı") split: WMS (warehouse ops), ECOM (e-commerce) and
+ * GUNLUK (branch income and expense ledger).
  * A single top-bar toggle switches the whole admin experience — menu set and the
  * notification feed — so an operator focuses on one domain at a time. The choice
- * persists in localStorage; stock-only roles are locked to WMS.
+ * persists in localStorage. `available` lists the workspaces the user may open: stock roles
+ * have WMS, plus GUNLUK when they hold a branch grant; FINANCE has only GUNLUK.
  */
 const WorkspaceContext = createContext({
   workspace: 'WMS',
   setWorkspace: () => {},
   isWms: true,
   isEcom: false,
-  locked: false,
+  isGunluk: false,
+  canLedger: false,
+  available: ['WMS'],
 });
 
 const STORAGE_KEY = 'admin_workspace';
+const WORKSPACES = ['WMS', 'ECOM', 'GUNLUK'];
 
 /** Which workspace a given admin path belongs to. null = shared (don't auto-switch). */
 const ECOM_PREFIXES = [
@@ -34,6 +40,7 @@ const WMS_PREFIXES = ['/warehouses', '/drivers', '/stock', '/stock-imports', '/a
 export function domainForPath(pathname) {
   if (!pathname) return null;
   if (pathname === '/') return 'WMS';
+  if (pathname.startsWith('/gunluk')) return 'GUNLUK';
   if (ECOM_PREFIXES.some((p) => pathname.startsWith(p))) return 'ECOM';
   if (WMS_PREFIXES.some((p) => pathname.startsWith(p))) return 'WMS';
   return null; // shared pages (settings, assistant, help, catalog) — keep current workspace
@@ -47,39 +54,78 @@ const readRole = () => {
   }
 };
 
+const readSavedWorkspace = () => {
+  try {
+    return localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
+};
+
+const isStockRole = (role) => role === 'STOCK_IN' || role === 'STOCK_OUT';
+
+const workspacesFor = (role, canLedger) => {
+  if (role === 'ADMIN') return WORKSPACES;
+  if (role === 'FINANCE') return ['GUNLUK'];
+  return canLedger ? ['WMS', 'GUNLUK'] : ['WMS'];
+};
+
+/**
+ * Whether a stock user holds a Günlük grant. Only the server knows, so it is asked again on every
+ * auth change: two users with the same role can follow each other in one tab. A failed answer
+ * counts as "no grant" and leaves the warehouse panel untouched.
+ */
+function useStockLedgerGrant() {
+  const [grant, setGrant] = useState({ allowed: false, loading: true });
+  const session = useRef(0);
+
+  const ask = useCallback(async () => {
+    session.current += 1;
+    const asked = session.current;
+    const needed = isStockRole(readRole()) && !!localStorage.getItem('auth_token');
+    setGrant({ allowed: false, loading: needed });
+    if (!needed) return;
+    let allowed = false;
+    try {
+      allowed = (await ledgerApi.me()).hasAccess === true;
+    } catch {
+      /* no grant */
+    }
+    if (asked === session.current) setGrant({ allowed, loading: false });
+  }, []);
+
+  return { ...grant, ask };
+}
+
 export function WorkspaceProvider({ children }) {
   const [role, setRole] = useState(readRole);
-  // Stock-only roles never touch e-commerce — lock them to WMS.
-  const locked = role === 'STOCK_IN' || role === 'STOCK_OUT';
+  const [chosen, setChosen] = useState(readSavedWorkspace);
+  const { allowed, loading, ask } = useStockLedgerGrant();
 
-  const [workspace, setWorkspaceState] = useState(() => {
-    if (locked) return 'WMS';
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      return saved === 'ECOM' || saved === 'WMS' ? saved : 'WMS';
-    } catch {
-      return 'WMS';
-    }
-  });
-
-  // Keep role in sync with auth changes (login/logout) so the lock applies correctly.
+  // Keep role and grant in sync with auth changes (login/logout).
   useEffect(() => {
-    const onAuth = () => setRole(readRole());
+    const onAuth = () => {
+      setRole(readRole());
+      ask();
+    };
+    onAuth();
     window.addEventListener('storage', onAuth);
     window.addEventListener('auth-changed', onAuth);
     return () => {
       window.removeEventListener('storage', onAuth);
       window.removeEventListener('auth-changed', onAuth);
     };
-  }, []);
+  }, [ask]);
 
-  useEffect(() => {
-    if (locked && workspace !== 'WMS') setWorkspaceState('WMS');
-  }, [locked, workspace]);
+  const canLedger = role === 'ADMIN' || role === 'FINANCE' || allowed;
+  const available = useMemo(() => workspacesFor(role, canLedger), [role, canLedger]);
+  // While the grant is being asked, a refresh inside Günlük keeps its workspace.
+  const selectable = workspacesFor(role, canLedger || (isStockRole(role) && loading));
+  const workspace = selectable.includes(chosen) ? chosen : selectable[0];
 
   const setWorkspace = useCallback((ws) => {
-    if (ws !== 'WMS' && ws !== 'ECOM') return;
-    setWorkspaceState(ws);
+    if (!WORKSPACES.includes(ws)) return;
+    setChosen(ws);
     try {
       localStorage.setItem(STORAGE_KEY, ws);
     } catch {
@@ -94,7 +140,15 @@ export function WorkspaceProvider({ children }) {
 
   return (
     <WorkspaceContext.Provider
-      value={{ workspace, setWorkspace, isWms: workspace === 'WMS', isEcom: workspace === 'ECOM', locked }}
+      value={{
+        workspace,
+        setWorkspace,
+        isWms: workspace === 'WMS',
+        isEcom: workspace === 'ECOM',
+        isGunluk: workspace === 'GUNLUK',
+        canLedger,
+        available,
+      }}
     >
       {children}
     </WorkspaceContext.Provider>
