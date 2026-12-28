@@ -14,6 +14,10 @@ export const parseAmount = (text) => {
   return PLAIN.test(value) ? Number(value) : null;
 };
 
+/** Tutar alanının ilk değeri: 1250.5 → "1.250,50"; parseAmount aynı sayıyı geri okur. */
+export const amountText = (amount) =>
+  amount.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
 const toKurus = (amount) => (Number.isFinite(amount) && amount >= 0 ? Math.round(amount * 100) : NaN);
 
 /**

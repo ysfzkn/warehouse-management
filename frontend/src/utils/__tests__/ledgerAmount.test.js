@@ -1,4 +1,4 @@
-import { parseAmount, settlementPreview } from '../ledgerAmount';
+import { amountText, parseAmount, settlementPreview } from '../ledgerAmount';
 
 // Yanlış okunan tutar hiçbir uyarı vermeden deftere geçer. Belirsiz yazım tahmin edilmez, reddedilir.
 describe('parseAmount', () => {
@@ -27,6 +27,15 @@ describe('parseAmount', () => {
     [null, null],
     [undefined, null],
   ])('%s -> %s', (text, expected) => expect(parseAmount(text)).toBe(expected));
+});
+
+test.each([
+  [0, '0,00'],
+  [1250.5, '1.250,50'],
+  [1250000, '1.250.000,00'],
+])('alanın ilk değeri %s için %s, aynı sayı geri okunur', (amount, text) => {
+  expect(amountText(amount)).toBe(text);
+  expect(parseAmount(text)).toBe(amount);
 });
 
 describe('settlementPreview', () => {

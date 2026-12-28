@@ -61,3 +61,10 @@ export const errorMessage = (err) => {
   }
   return response.data?.message || 'İşlem tamamlanamadı. Yeniden deneyin.';
 };
+
+/** İşlemin sunucuda yapılıp yapılmadığı bilinmiyor: yanıt gelmedi ya da ara sunucu hata döndü. */
+export const isUnanswered = (err) => !err?.response || err.response.status >= 500;
+
+/** Kayıt okunduktan sonra değişmiş; güncel hâli kullanıcıya gösterilmeden yeniden gönderilmez. */
+export const isStale = (err) =>
+  ['LEDGER_004', 'CONCURRENT_MODIFICATION'].includes(err?.response?.data?.errorCode);
