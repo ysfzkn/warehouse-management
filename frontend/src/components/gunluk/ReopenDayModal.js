@@ -26,7 +26,7 @@ export default function ReopenDayModal({ register, onSaved, onClose, onReload })
 
   return (
     <LedgerModal
-      title={`${register.registerName}, günü aç`}
+      title={`${register.branchName}, ${register.registerName}, günü aç`}
       onClose={close}
       onSubmit={submit}
       submitLabel="Günü aç"

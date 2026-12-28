@@ -1,7 +1,7 @@
 import React from 'react';
 import { idText, idValue, useRegisterEntry } from '../../hooks/useRegisterEntry';
 import { METHODS } from '../../utils/ledgerMethods';
-import { lastRegister, rememberRegister } from '../../utils/ledgerRegisters';
+import { rememberRegister } from '../../utils/ledgerRegisters';
 import { formatTRY } from '../../utils/money';
 import ChoiceField from './ChoiceField';
 import {
@@ -12,7 +12,7 @@ import {
   DescriptionField,
   RegisterField,
 } from './EntryFields';
-import EntryWindow from './EntryWindow';
+import EntryWindow, { titleOf } from './EntryWindow';
 
 const NO_CHANGE = 'Kasadaki nakit değişmez.';
 const KINDS = {
@@ -47,11 +47,6 @@ const KINDS = {
   },
 };
 
-const titleOf = (kind, { current, locked }) => {
-  if (!current) return kind.addTitle;
-  return locked ? kind.lockedTitle : kind.editTitle;
-};
-
 const formOf = ({ method, bankId, categoryId }) => ({
   method,
   bankId: idText(bankId),
@@ -76,10 +71,21 @@ const reader = (isExpense) => (form) => {
 
 /**
  * Satış (SALE) ya da gider (EXPENSE): entry yoksa date gününe yeni kayıt, varsa o kaydın
- * düzeltmesi, iptali ve geçmişi. branchId yeni kaydın kasalarını o mağazayla sınırlar. onReload,
+ * düzeltmesi, iptali ve geçmişi. branchId yeni kaydın kasalarını o mağazayla sınırlar.
+ * closedDay ve shownDate sayfadaki günü anlatır (useRegisterEntry, useEntryWindow). onReload,
  * sayfadaki veri eskimiş olabileceğinde çağrılır; hata atmamalı ve pencereyi sökmemelidir.
  */
-export default function EntryModal({ type: newType, entry, date, branchId, onSaved, onClose, onReload }) {
+export default function EntryModal({
+  type: newType,
+  entry,
+  date,
+  branchId,
+  closedDay,
+  shownDate,
+  onSaved,
+  onClose,
+  onReload,
+}) {
   const type = entry?.type ?? newType;
   const isExpense = type === 'EXPENSE';
   const kind = KINDS[type];
@@ -88,7 +94,8 @@ export default function EntryModal({ type: newType, entry, date, branchId, onSav
     entry,
     date,
     branchId,
-    registerId: lastRegister(),
+    closedDay,
+    shownDate,
     extraForm: { method: 'CASH', bankId: '', categoryId: '' },
     formOf,
     read: reader(isExpense),

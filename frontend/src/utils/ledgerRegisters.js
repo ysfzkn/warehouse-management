@@ -49,11 +49,43 @@ export const rememberRegister = (registerId) => {
   }
 };
 
-/** Pencerenin açılıştaki kasası: listedeyse tercih edilen, tek seçenekse o, değilse boş. */
-export const startingRegister = (registers, preferred) => {
-  const known = registers.find(({ id }) => String(id) === String(preferred));
-  const start = known ?? (registers.length === 1 ? registers[0] : null);
+/**
+ * Pencerenin açılıştaki kasası. Kişi bir kasanın satırından geldiyse (requested) yalnızca o kasa
+ * seçilir; seçilemiyorsa boş kalır, yerine sessizce başkası geçmez. Değilse son kullanılan, o da
+ * yoksa tek seçenek.
+ */
+export const startingRegister = (registers, requested) => {
+  const wanted = String(requested ?? lastRegister());
+  const known = registers.find(({ id }) => String(id) === wanted);
+  const only = !requested && registers.length === 1 ? registers[0] : null;
+  const start = known ?? only;
   return start ? String(start.id) : '';
+};
+
+/** closedDay: sayfadaki günün kilitli kasaları, { date, registerIds }. Başka gün için bilgi vermez. */
+export const isClosedOn = (closedDay, date, registerId) =>
+  closedDay?.date === date && closedDay.registerIds.includes(registerId);
+
+/**
+ * Kaydın kasa adları: { register, counterRegister }. Kasa adı yalnızca kendi mağazasında tektir;
+ * ekranda tek mağaza (branchId) yoksa ya da kasa başka mağazadaysa adının önüne mağazası yazılır.
+ */
+export const registerNames = (entry, { setup, branchId }) => {
+  const nameOf = (registerId, name) => {
+    const store = storeToName({ setup, branchId, registerId });
+    return store ? `${store}, ${name}` : name;
+  };
+  return {
+    register: nameOf(entry.registerId, entry.registerName),
+    counterRegister: nameOf(entry.counterRegisterId, entry.counterRegisterName),
+  };
+};
+
+/** Kasanın, ekranda ayrıca yazılması gereken mağazası; gerekmiyorsa ya da görülmüyorsa null. */
+export const storeToName = ({ setup, branchId, registerId }) => {
+  if (setup.branches.length < 2) return null;
+  const store = setup.branches.find(({ registers }) => registers.some(({ id }) => id === registerId));
+  return store && store.id !== branchId ? store.name : null;
 };
 
 const records = (level) => level === 'RECORD' || level === 'MANAGE';

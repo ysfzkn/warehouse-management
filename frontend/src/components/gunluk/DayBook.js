@@ -7,12 +7,12 @@ import RegisterPanel from './RegisterPanel';
 
 const BANK_TYPES = ['BANK_SETTLEMENT', 'BANK_DEPOSIT'];
 
-function EntryRows({ entries, onOpen, opening, children }) {
+function EntryRows({ entries, onOpen, opening, branchId, children }) {
   return (
     <ul className="gunluk-rows">
       {entries.map((entry) => (
         <li key={entry.id}>
-          <EntryRow entry={entry} onOpen={onOpen} disabled={!!opening} />
+          <EntryRow entry={entry} onOpen={onOpen} disabled={!!opening} branchId={branchId} />
         </li>
       ))}
       {children}
@@ -43,7 +43,7 @@ function Summary({ totals }) {
   );
 }
 
-function Column({ title, entries, total, tone, emptyText, onOpen, opening, extraRow, note }) {
+function Column({ title, entries, total, tone, emptyText, onOpen, opening, branchId, extraRow, note }) {
   const titleId = useId();
   return (
     <section aria-labelledby={titleId}>
@@ -53,7 +53,7 @@ function Column({ title, entries, total, tone, emptyText, onOpen, opening, extra
         <span className={`gunluk-num ${tone}`}>{formatTRY(total)}</span>
       </div>
       {entries.length > 0 || extraRow ? (
-        <EntryRows entries={entries} onOpen={onOpen} opening={opening}>
+        <EntryRows entries={entries} onOpen={onOpen} opening={opening} branchId={branchId}>
           {extraRow}
         </EntryRows>
       ) : (
@@ -76,12 +76,12 @@ function Card({ title, note, children }) {
 }
 
 /**
- * Bir günün defteri. day: DayViewDto. oneBranch: tek mağaza seçili; o zaman sunucu banka ödemesini
- * ve kesintisini vermez, ekran bunu söyler. canAdd: güne kayıt girilebilen açık kasa var.
+ * Bir günün defteri. day: DayViewDto. branchId: seçili tek mağaza, yoksa null; seçiliyse sunucu banka
+ * ödemesini ve kesintisini vermez, ekran bunu söyler. canAdd: güne kayıt girilebilen açık kasa var.
  * onOpen(entry) kaydı, onOpenNew(type) kasası seçilmemiş yeni kaydı açar; opening beklenen
  * düğmedir (useNewEntryWindow). Kasa satırlarının işlemleri registerPanel'dedir.
  */
-export default function DayBook({ day, oneBranch, canAdd, opening, onOpen, onOpenNew, registerPanel }) {
+export default function DayBook({ day, branchId, canAdd, opening, onOpen, onOpenNew, registerPanel }) {
   const { totals, income, expenses, transfers } = day;
   const toBank = transfers.filter(({ type }) => BANK_TYPES.includes(type));
   const inCash = transfers.filter(({ type }) => !BANK_TYPES.includes(type));
@@ -97,6 +97,7 @@ export default function DayBook({ day, oneBranch, canAdd, opening, onOpen, onOpe
           emptyText={`Bu gün için satış girilmemiş.${canAdd ? ' “Satış ekle” ile başlayın.' : ''}`}
           onOpen={onOpen}
           opening={opening}
+          branchId={branchId}
         />
         <Column
           title="Gider"
@@ -106,6 +107,7 @@ export default function DayBook({ day, oneBranch, canAdd, opening, onOpen, onOpe
           emptyText="Bu gün için gider girilmemiş."
           onOpen={onOpen}
           opening={opening}
+          branchId={branchId}
           extraRow={
             totals.commission > 0 && (
               <li className="gunluk-row">
@@ -119,7 +121,8 @@ export default function DayBook({ day, oneBranch, canAdd, opening, onOpen, onOpe
             )
           }
           note={
-            oneBranch && 'Banka kesintisi mağazalara bölünmez, yalnızca “Tüm mağazalar” görünümünde yer alır.'
+            !!branchId &&
+            'Banka kesintisi mağazalara bölünmez, yalnızca “Tüm mağazalar” görünümünde yer alır.'
           }
         />
       </div>
@@ -130,11 +133,11 @@ export default function DayBook({ day, oneBranch, canAdd, opening, onOpen, onOpe
         <div className="gunluk-stack">
           <Card title="Bankaya yatanlar" note="Satış toplamına eklenmez, para yer değiştirir">
             {toBank.length > 0 ? (
-              <EntryRows entries={toBank} onOpen={onOpen} opening={opening} />
+              <EntryRows entries={toBank} onOpen={onOpen} opening={opening} branchId={branchId} />
             ) : (
               <p className="gunluk-empty">Bu gün bankaya yatan yok.</p>
             )}
-            {oneBranch && (
+            {!!branchId && (
               <p className="gunluk-muted">Bankaların ödemeleri “Tüm mağazalar” görünümündedir.</p>
             )}
             {canAdd && (
@@ -150,7 +153,7 @@ export default function DayBook({ day, oneBranch, canAdd, opening, onOpen, onOpe
           </Card>
           {inCash.length > 0 && (
             <Card title="Kasa hareketleri" note="Satış ya da gider sayılmaz">
-              <EntryRows entries={inCash} onOpen={onOpen} opening={opening} />
+              <EntryRows entries={inCash} onOpen={onOpen} opening={opening} branchId={branchId} />
             </Card>
           )}
         </div>

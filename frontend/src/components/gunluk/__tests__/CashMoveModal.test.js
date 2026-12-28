@@ -188,6 +188,37 @@ describe('aktarım', () => {
   });
 });
 
+test('aktarımın günü kapanmış hedefi, gün değişip geri dönülünce de kabul edilmez', async () => {
+  const closedDay = { date: TODAY, registerIds: [12] };
+  await show({ type: 'REGISTER_TRANSFER', registerId: 11, closedDay });
+  write('Tutar (₺)', '100');
+  write('Tarih', '2026-12-27');
+  write('Hangi kasaya', '12');
+  write('Tarih', TODAY);
+  await press('Kaydet');
+  expect(screen.getByText('Bu kasanın günü kapalı. Başka bir kasa ya da gün seçin.')).toBeInTheDocument();
+  expect(ledgerApi.createEntry).not.toHaveBeenCalled();
+});
+
+// Aksi hâlde para, basılan satırdan başka bir kasaya yazılırdı.
+test.each([
+  ['pasife alınmış', 99, undefined],
+  ['günü kapanmış', 11, { date: TODAY, registerIds: [11] }],
+])('istenen kasa %s ise yerine başkası seçilmez', async (_, registerId, closedDay) => {
+  await show({ type: 'CASH_IN', registerId, closedDay, branchId: 2 });
+  expect(field('Hangi kasaya')).toHaveValue('');
+});
+
+test.each([
+  ['BANK_DEPOSIT', 'Bankaya yatırma kaydı'],
+  ['CASH_IN', 'Para koyma kaydı'],
+  ['CASH_OUT', 'Para alma kaydı'],
+  ['REGISTER_TRANSFER', 'Aktarım kaydı'],
+])('kilitli %s "düzelt" başlığıyla açılmaz', async (type, title) => {
+  await show({ entry: { ...DEPOSIT, type, editable: false, lockReason: 'Yetkiniz yok.' } });
+  expect(screen.getByRole('dialog', { name: title })).toBeInTheDocument();
+});
+
 test('yanlış yazılan yatırma kendi tarihi ve sürümüyle düzeltilir', async () => {
   await show({ entry: DEPOSIT });
   expect(screen.getByRole('dialog', { name: 'Bankaya yatırmayı düzelt' })).toBeInTheDocument();

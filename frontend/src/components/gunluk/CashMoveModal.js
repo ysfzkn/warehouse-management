@@ -1,9 +1,8 @@
 import React from 'react';
 import { idText, idValue, useRegisterEntry } from '../../hooks/useRegisterEntry';
-import { lastRegister } from '../../utils/ledgerRegisters';
 import { formatTRY } from '../../utils/money';
 import { AmountField, BankField, DateField, DescriptionField, RegisterField } from './EntryFields';
-import EntryWindow from './EntryWindow';
+import EntryWindow, { titleOf } from './EntryWindow';
 
 const FROM = 'Hangi kasadan';
 const TO = 'Hangi kasaya';
@@ -11,6 +10,7 @@ const KINDS = {
   BANK_DEPOSIT: {
     addTitle: 'Kasadan bankaya yatır',
     editTitle: 'Bankaya yatırmayı düzelt',
+    lockedTitle: 'Bankaya yatırma kaydı',
     cancelTitle: 'Bankaya yatırmayı iptal et',
     registerLabel: FROM,
     note: 'Kasadan düşer, satış ya da gider sayılmaz.',
@@ -20,6 +20,7 @@ const KINDS = {
   CASH_IN: {
     addTitle: 'Kasaya para koy',
     editTitle: 'Para koymayı düzelt',
+    lockedTitle: 'Para koyma kaydı',
     cancelTitle: 'Para koymayı iptal et',
     registerLabel: TO,
     note: 'Kasadaki nakde eklenir, satış sayılmaz.',
@@ -30,6 +31,7 @@ const KINDS = {
   CASH_OUT: {
     addTitle: 'Kasadan para al',
     editTitle: 'Para almayı düzelt',
+    lockedTitle: 'Para alma kaydı',
     cancelTitle: 'Para almayı iptal et',
     registerLabel: FROM,
     note: 'Kasadaki nakitten düşer, gider sayılmaz.',
@@ -40,6 +42,7 @@ const KINDS = {
   REGISTER_TRANSFER: {
     addTitle: 'Kasalar arası aktar',
     editTitle: 'Aktarımı düzelt',
+    lockedTitle: 'Aktarım kaydı',
     cancelTitle: 'Aktarımı iptal et',
     registerLabel: FROM,
     note: 'Bir kasadan düşer, diğerine eklenir. Satış ya da gider sayılmaz.',
@@ -73,7 +76,7 @@ const reader = (type) => (form) => {
 
 /**
  * Satış ya da gider olmayan nakit hareketi: BANK_DEPOSIT, CASH_IN, CASH_OUT, REGISTER_TRANSFER.
- * Özellikleri EntryModal ile aynıdır; registerId, açılışta seçili gelecek kasadır.
+ * Özellikleri EntryModal ile aynıdır; registerId, düğmesine basılan kasadır.
  */
 export default function CashMoveModal({
   type: newType,
@@ -81,6 +84,8 @@ export default function CashMoveModal({
   date,
   branchId,
   registerId,
+  closedDay,
+  shownDate,
   onSaved,
   onClose,
   onReload,
@@ -92,7 +97,9 @@ export default function CashMoveModal({
     entry,
     date,
     branchId,
-    registerId: registerId ?? lastRegister(),
+    registerId,
+    closedDay,
+    shownDate,
     extraForm: { bankId: '', counterRegisterId: '' },
     formOf,
     read: reader(type),
@@ -113,7 +120,7 @@ export default function CashMoveModal({
   return (
     <EntryWindow
       entryWindow={entryWindow}
-      title={current ? kind.editTitle : kind.addTitle}
+      title={titleOf(kind, entryWindow)}
       cancelTitle={kind.cancelTitle}
       cancelNote={current && `${formatTRY(current.amount)} ${kind.cancelled}`}
     >

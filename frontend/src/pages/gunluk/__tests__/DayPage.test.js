@@ -298,6 +298,47 @@ describe('gün değiştirme', () => {
     expect(screen.queryByText('₺18.100,00')).not.toBeInTheDocument();
   });
 
+  test('basılan düğme kaybolunca ya da kapanınca odak yeni günün başlığına geçer', async () => {
+    await show();
+    await press('Önceki gün');
+    button('Bugüne dön').focus();
+    await press('Bugüne dön');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+    await press('Önceki gün');
+    button('Sonraki gün').focus();
+    await press('Sonraki gün');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+  });
+
+  test('gösterilen gün ekran okuyucuya, rakamları gelince duyurulur', async () => {
+    await show();
+    const answer = later();
+    ledgerApi.day.mockReturnValueOnce(answer.promise);
+    await press('Önceki gün');
+    expect(screen.queryByText('27 Aralık Pazar gösteriliyor.')).not.toBeInTheDocument();
+    await answer.answer(DAY);
+    expect(screen.getByText('27 Aralık Pazar gösteriliyor.')).toBeInTheDocument();
+  });
+
+  test('aynı gün arkada yenilenirken yazı yalnızca uzun sürerse görünür', async () => {
+    await show();
+    jest.useFakeTimers();
+    try {
+      const answer = later();
+      ledgerApi.day.mockReturnValueOnce(answer.promise);
+      setupOf([MERKEZ, CARSI]); // Sunucunun her yanıtı yeni nesnedir, gün de yeniden istenir.
+      await focusPage();
+      expect(ledgerApi.day).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText('Yenileniyor…')).not.toBeInTheDocument();
+      await act(async () => void jest.advanceTimersByTime(500));
+      expect(screen.getByText('Yenileniyor…')).toBeInTheDocument();
+      await answer.answer(DAY);
+      expect(screen.queryByText('Yenileniyor…')).not.toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('gece yarısından sonra odaklanınca yeni güne geçer ve söyler', async () => {
     await show();
     as({ today: '2026-12-29' });
@@ -641,7 +682,7 @@ describe('kasalar', () => {
     await show();
     expect(region('Kasalar')).toHaveTextContent('₺7.960,00');
     await press(`Say ve kapat: ${MERKEZ_ROW}`);
-    expect(screen.getByRole('dialog', { name: 'Ana Kasa, gün sonu' })).toHaveTextContent('₺7.960,00');
+    expect(screen.getByRole('dialog', { name: 'Merkez, Ana Kasa, gün sonu' })).toHaveTextContent('₺7.960,00');
   });
 
   test('kapanmış kasada bakiye değil kapanışın beklenen, sayılan ve farkı görünür', async () => {
@@ -653,7 +694,7 @@ describe('kasalar', () => {
     expect(text).toContain('Kapandı, ₺50,00 eksik');
     CASH_ACTIONS.forEach(noButton);
     await press(`Günü aç: ${MERKEZ_ROW}`);
-    expect(screen.getByRole('dialog', { name: 'Ana Kasa, günü aç' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Merkez, Ana Kasa, günü aç' })).toBeInTheDocument();
   });
 
   test('farksız kapanış ve açma yetkisi olmayan kişi', async () => {
@@ -694,6 +735,18 @@ describe('kasalar', () => {
     expect(screen.queryByText(/kasaları kapandı/)).not.toBeInTheDocument();
   });
 
+  test('ikinci kasanın günü kapandıysa "Aktar" çıkmaz', async () => {
+    ledgerApi.day.mockResolvedValue({
+      ...DAY,
+      registers: [DAY.registers[0], { ...DAY.registers[1], locked: true }],
+    });
+    await show();
+    noButton(`Aktar: ${MERKEZ_ROW}`);
+    await press('Satış ekle');
+    expect(screen.getByRole('option', { name: 'Çarşı, Şube Kasası (gün kapalı)' })).toBeDisabled();
+    expect(screen.getByLabelText('Mağaza ve kasa')).toHaveValue('11');
+  });
+
   test('satırdaki işlem kendi kasasıyla açılır', async () => {
     await show();
     await press('Para koy: Çarşı, Şube Kasası');
@@ -711,9 +764,49 @@ describe('satırlar', () => {
     await show();
     const [waiting, settled] = within(region('Gelir')).getAllByRole('button');
     expect(waiting).toHaveTextContent(
-      '10:12 Köşe koltuk Kredi kartı, Ziraat Bankası Bankada bekliyor ₺14.900,00'
+      '10:12 Köşe koltuk Kredi kartı, Ziraat Bankası · Merkez Bankada bekliyor ₺14.900,00'
     );
     expect(settled).toHaveTextContent('Yattı');
+  });
+
+  test('birden fazla mağaza gösterilirken kasalar mağazasıyla, tek mağazada yalnız yazar', async () => {
+    await show();
+    expect(region('Gelir')).toHaveTextContent('Nakit, Merkez, Ana Kasa');
+    expect(region('Kasa hareketleri')).toHaveTextContent('Kasaya para konuldu, Merkez, Ana Kasa');
+    await act(async () => write('Mağaza', '1'));
+    expect(region('Gelir')).toHaveTextContent('Nakit, Ana Kasa');
+    // Karşı kasa başka mağazadaysa adı tek başına yanıltır.
+    expect(region('Kasa hareketleri')).toHaveTextContent('Ana Kasa → Çarşı, Şube Kasası');
+  });
+
+  test('tek mağaza varsa kasaların yanına mağaza yazılmaz', async () => {
+    setupOf([MERKEZ]);
+    await show();
+    expect(region('Gelir')).toHaveTextContent('Nakit, Ana Kasa');
+  });
+
+  test('gece yarısını geçen kayıt, sayfa yeni günü gösterirken eski gününü söyler', async () => {
+    ledgerApi.createEntry.mockImplementation(async (body) => ({ ...DAY.income[0], ...body }));
+    await show();
+    await press('Satış ekle');
+    write('Tutar (₺)', '100');
+    write('Mağaza ve kasa', '11');
+    as({ today: '2026-12-29' });
+    await focusPage();
+    await press('Kaydet');
+    expect(screen.getByText('Satış eklendi. 28 Aralık Pazartesi gününe yazıldı.')).toBeInTheDocument();
+  });
+
+  test('görülmeyen mağazanın adı iki kez yazılmaz', async () => {
+    const hidden = { counterRegisterId: 99, counterRegisterName: 'Başka mağaza' };
+    ledgerApi.day.mockResolvedValue({ ...DAY, transfers: [entry(7, 'REGISTER_TRANSFER', hidden)] });
+    await show();
+    expect(button(/Merkez, Ana Kasa → Başka mağaza Kasalar/)).toBeInTheDocument();
+  });
+
+  test('elden yatıran kişi yazar', async () => {
+    await show();
+    expect(region('Bankaya yatanlar')).toHaveTextContent('Elden yatırılan nakit, ayse');
   });
 
   test('sonradan girilen kaydın giriş saati günün saati gibi gösterilmez', async () => {
@@ -725,9 +818,9 @@ describe('satırlar', () => {
   test.each([
     [/Köşe koltuk/, 'Satışı düzelt'],
     [/Yemek/, 'Gideri düzelt'],
-    [/Ana Kasa → Ziraat Bankası/, 'Bankaya yatırmayı düzelt'],
+    [/Merkez, Ana Kasa → Ziraat Bankası/, 'Bankaya yatırmayı düzelt'],
     [/Para üstü/, 'Para koymayı düzelt'],
-    [/Ana Kasa → Şube Kasası/, 'Aktarımı düzelt'],
+    [/Merkez, Ana Kasa → Çarşı, Şube Kasası/, 'Aktarımı düzelt'],
     [/Kasa farkı/, 'Kasa farkı'],
   ])('%s satırı kendi penceresini açar', async (row, title) => {
     await show();

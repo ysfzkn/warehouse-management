@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useAdminToast } from '../components/AdminToast';
-import { formatIsoDateTr } from '../utils/date';
+import { formatDayTr, formatIsoDateTr } from '../utils/date';
 import { ledgerApi } from '../utils/ledgerApi';
 import { formatTRY } from '../utils/money';
 import { freshlyLoaded, useLedgerSave } from './useLedgerSave';
@@ -23,6 +23,7 @@ const sameValues = (entry, body) =>
  *   problems alan başına hata metni (sorun yoksa boş)
  * - loadEntry(id): kaydın güncel hâli, artık yoksa null; okunamadıysa hata atar
  * - addedMessage: eklendi bildirimi; mayBeSavedWarning: yanıtsız eklemeden sonra kapatılınca uyarı
+ * - shownDate: sayfada gösterilen gün; kayıt başka güne yazıldıysa bildirim o günü söyler
  * - onSaved: kayıttan ya da iptalden sonra; onReload: sayfadaki veri eskimiş olabilir
  */
 export function useEntryWindow({
@@ -33,6 +34,7 @@ export function useEntryWindow({
   loadEntry,
   addedMessage,
   mayBeSavedWarning,
+  shownDate,
   onSaved,
   onClose,
   onReload,
@@ -61,6 +63,9 @@ export function useEntryWindow({
     toast.success(message);
     onSaved();
   };
+  /** Listede görünmeyecek kaydı kişi "olmadı" sanıp ikinci kez girmesin. */
+  const finishOn = (message, date) =>
+    finish(shownDate && date !== shownDate ? `${message} ${formatDayTr(date)} gününe yazıldı.` : message);
 
   const loadFresh = async (advice) => {
     let fresh;
@@ -91,18 +96,21 @@ export function useEntryWindow({
   const create = async () => {
     const saved = await save(() => ledgerApi.createEntry({ requestId, ...body }), {
       unansweredMessage: MAY_BE_SAVED,
+      // Günü başkası kapatmış; öteki retlerde sayfadaki veri eskimiş değildir.
+      onRefused: (code) => code === 'LEDGER_001' && onReload(),
     });
     if (!saved) return;
     if (mayBeSaved() && !sameValues(saved, body)) continueFromFirstAttempt(saved);
-    else finish(addedMessage);
+    else finishOn(addedMessage, saved.date);
   };
 
   const update = async () => {
     const { id, version } = current;
     const saved = await save(() => ledgerApi.updateEntry(id, { ...body, version }), {
       onStale: () => loadFresh(', kontrol edip yeniden kaydedin.'),
+      onRefused: onReload,
     });
-    if (saved) finish('Kayıt düzeltildi.');
+    if (saved) finishOn('Kayıt düzeltildi.', saved.date);
   };
 
   const submit = () => {
@@ -118,6 +126,7 @@ export function useEntryWindow({
     const { id, version } = current;
     const cancelled = await save(() => ledgerApi.cancelEntry(id, { reason: reason.trim(), version }), {
       onStale: () => loadFresh('. Hâlâ gerekiyorsa yeniden iptal edin.'),
+      onRefused: onReload,
     });
     if (cancelled) finish('Kayıt iptal edildi.');
   };

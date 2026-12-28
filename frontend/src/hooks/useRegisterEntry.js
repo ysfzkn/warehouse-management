@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { formatIsoDateTr } from '../utils/date';
 import { amountText, parseAmount } from '../utils/ledgerAmount';
 import { ledgerApi } from '../utils/ledgerApi';
-import { allRegisters, startingRegister, writableRegisters } from '../utils/ledgerRegisters';
+import { allRegisters, isClosedOn, startingRegister, writableRegisters } from '../utils/ledgerRegisters';
 import { useEntryWindow } from './useEntryWindow';
 import { useLedgerSetup } from './useLedgerSetup';
 
@@ -28,7 +28,8 @@ const dateProblem = (date, today, registers) => {
  * Kasaya bağlı hareketlerin penceresi (EntryModal, CashMoveModal): useEntryWindow'a tutar, kasa,
  * tarih ve açıklamayı ekler. Yeni kayıt date ile açılır; kayıtlı hareket hep kendi tarihini taşır.
  *
- * - registerId: açılışta seçili gelecek kasa; seçilebilir değilse yok sayılır
+ * - registerId: kişinin satırından geldiği kasa (startingRegister)
+ * - closedDay: sayfadaki günün kilitli kasaları (isClosedOn); o günde seçilemezler
  * - extraForm, formOf(entry), read(form): pencerenin kendi alanları; read { body, problems } döndürür
  * - kalanı useEntryWindow'a geçer
  */
@@ -38,19 +39,27 @@ export function useRegisterEntry({
   date,
   branchId,
   registerId,
+  closedDay,
   extraForm,
   formOf,
   read,
   ...rest
 }) {
   const { me, setup } = useLedgerSetup();
-  const [initialForm] = useState(() => ({
-    amount: '',
-    date,
-    registerId: startingRegister(writableRegisters({ me, setup, date, branchId }), registerId),
-    description: '',
-    ...extraForm,
-  }));
+  const [initialForm] = useState(() => {
+    const open = writableRegisters({ me, setup, date, branchId }).filter(
+      ({ id }) => !isClosedOn(closedDay, date, id)
+    );
+    return {
+      amount: '',
+      date,
+      registerId: startingRegister(open, registerId),
+      description: '',
+      ...extraForm,
+    };
+  });
+  const closedProblem = (day, id) =>
+    isClosedOn(closedDay, day, id) ? 'Bu kasanın günü kapalı. Başka bir kasa ya da gün seçin.' : '';
 
   const entryWindow = useEntryWindow({
     ...rest,
@@ -81,13 +90,15 @@ export function useRegisterEntry({
         body,
         problems: {
           amount: amount > 0 ? '' : 'Tutarı 0’dan büyük bir sayı olarak yazın, örneğin 1.250,50.',
-          registerId: form.registerId ? '' : 'Kasayı seçin.',
+          registerId: form.registerId ? closedProblem(form.date, body.registerId) : 'Kasayı seçin.',
           date: dateProblem(form.date, me.today, chosen),
           ...own.problems,
+          counterRegisterId:
+            own.problems.counterRegisterId || closedProblem(form.date, body.counterRegisterId),
         },
       };
     },
     loadEntry: (id) => loadEntryOf(entryWindow.current.date, id),
   });
-  return entryWindow;
+  return { ...entryWindow, closedDay };
 }

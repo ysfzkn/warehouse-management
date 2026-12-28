@@ -360,7 +360,7 @@
 }
 
 .gunluk-method-TRANSFER {
-  background: var(--color-primary-300);
+  background: var(--color-gray-500);
 }
 
 .gunluk-book {
@@ -591,6 +591,14 @@ body:has(.gunluk-overlay) {
   .gunluk-two,
   .gunluk-book {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gunluk-sum > div {
+    padding: 14px 12px;
+  }
+
+  .gunluk-sum .gunluk-muted {
+    font-size: 13px;
   }
 
   .gunluk-book > section + section {

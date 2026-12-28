@@ -39,6 +39,12 @@ function EntryFooter({ entryWindow: { current, locked, askCancel } }) {
   );
 }
 
+/** Kaydın penceresinin başlığı: ekleme, düzeltme ya da yalnızca okunan kayıt. */
+export const titleOf = ({ addTitle, editTitle, lockedTitle }, { current, locked }) => {
+  if (!current) return addTitle;
+  return locked ? lockedTitle : editTitle;
+};
+
 /**
  * useEntryWindow'un görünümü: alanlar (children), kilit sebebi, iptal adımı ve geçmiş.
  * cancelNote iptalin rakamlara etkisini söyler. Adımlar aynı LedgerModal'da kalır ki kapanınca

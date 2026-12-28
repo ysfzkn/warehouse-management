@@ -43,7 +43,7 @@ beforeEach(() => {
 describe('gün sonu', () => {
   test('sayım farkı: 7.000 / 7.960 → "Kasada ₺960,00 eksik."', () => {
     show(CloseDayModal);
-    expect(screen.getByRole('dialog', { name: 'Ana Kasa, gün sonu' })).toHaveTextContent('₺7.960,00');
+    expect(screen.getByRole('dialog', { name: 'Merkez, Ana Kasa, gün sonu' })).toHaveTextContent('₺7.960,00');
     count('7.000');
     expect(screen.getByRole('status')).toHaveTextContent('Kasada ₺960,00 eksik.');
   });
@@ -135,7 +135,7 @@ describe('günü açma', () => {
 
   test('etkisini söyler ve sebepsiz açmaz', async () => {
     show(ReopenDayModal, closed);
-    expect(screen.getByRole('dialog', { name: 'Ana Kasa, günü aç' })).toHaveTextContent(
+    expect(screen.getByRole('dialog', { name: 'Merkez, Ana Kasa, günü aç' })).toHaveTextContent(
       'Kapanışla yazılan kasa farkı kalkar ve bu kapanışın kilitlediği günlere yeniden kayıt girilebilir.'
     );
     await press('Günü aç');

@@ -343,6 +343,89 @@ describe('kasa seçimi', () => {
   });
 });
 
+describe('günü kapanmış kasa', () => {
+  const closedDay = { date: TODAY, registerIds: [11] };
+  const CLOSED = 'Merkez, Ana Kasa (gün kapalı)';
+  const option = (name) => within(field(REGISTER)).getByRole('option', { name });
+
+  test('işaretlidir, seçilemez ve hatırlanmış olsa da önerilmez', async () => {
+    localStorage.setItem(LAST_REGISTER, '11');
+    await show({ closedDay });
+    expect(option(CLOSED)).toBeDisabled();
+    expect(option('Merkez, Aksesuar Kasası')).toBeEnabled();
+    expect(field(REGISTER)).toHaveValue('');
+  });
+
+  test('açık kalan tek kasa seçili gelir', async () => {
+    await show({ closedDay, branchId: 1 });
+    expect(field(REGISTER)).toHaveValue('12');
+  });
+
+  test('pencerede başka gün seçilince kapanış o güne uygulanmaz, geri dönülünce uyarır', async () => {
+    await show({ closedDay });
+    write('Tutar (₺)', '100');
+    write('Tarih', '2026-12-27');
+    expect(option('Merkez, Ana Kasa')).toBeEnabled();
+    write(REGISTER, '11');
+    write('Tarih', TODAY);
+    await press('Kaydet');
+    expect(screen.getByText('Bu kasanın günü kapalı. Başka bir kasa ya da gün seçin.')).toBeInTheDocument();
+    expect(sent()).toEqual([]);
+  });
+});
+
+describe('kayıt, gösterilenden başka bir güne yazılınca', () => {
+  test('bildirim günü söyler', async () => {
+    await show({ branchId: 2, shownDate: '2026-12-29' });
+    write('Tutar (₺)', '100');
+    await press('Kaydet');
+    expect(screen.getByText('Satış eklendi. 28 Aralık Pazartesi gününe yazıldı.')).toBeInTheDocument();
+  });
+
+  test('aynı güne yazılınca söylemez', async () => {
+    await show({ branchId: 2, shownDate: TODAY });
+    write('Tutar (₺)', '100');
+    await press('Kaydet');
+    expect(screen.getByText('Satış eklendi.')).toBeInTheDocument();
+  });
+});
+
+describe('reddedilen işlemden sonra arkadaki gün yenilenir, yazılan durur', () => {
+  const refuseWith = (call, code) => call.mockRejectedValueOnce(refused(409, code, 'Sunucunun sebebi.'));
+
+  test.each(['LEDGER_001', 'LEDGER_003', 'VALIDATION_002'])('düzeltme, %s', async (code) => {
+    await show({ entry: SALE });
+    write('Tutar (₺)', '500');
+    refuseWith(ledgerApi.updateEntry, code);
+    await press('Kaydet');
+    expect(onReload).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('alert')).toHaveTextContent('Sunucunun sebebi.');
+    expect(field('Tutar (₺)')).toHaveValue('500');
+  });
+
+  test('iptal', async () => {
+    await show({ entry: SALE });
+    await press('Kaydı iptal et');
+    write('İptal sebebi', 'Mükerrer');
+    refuseWith(ledgerApi.cancelEntry, 'LEDGER_003');
+    await press('İptal et');
+    expect(onReload).toHaveBeenCalledTimes(1);
+    expect(field('İptal sebebi')).toHaveValue('Mükerrer');
+  });
+
+  test.each([
+    ['LEDGER_001', 1],
+    ['VALIDATION_002', 0],
+  ])('yeni kayıt, %s: %p kez', async (code, times) => {
+    await show({ branchId: 2 });
+    write('Tutar (₺)', '100');
+    refuseWith(ledgerApi.createEntry, code);
+    await press('Kaydet');
+    expect(onReload).toHaveBeenCalledTimes(times);
+    expect(field('Tutar (₺)')).toHaveValue('100');
+  });
+});
+
 describe('tarih', () => {
   test('yalnızca seçilen kasanın mağazasını yöneten değiştirir', async () => {
     as({ admin: false });

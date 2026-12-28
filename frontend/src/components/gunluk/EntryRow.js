@@ -1,10 +1,14 @@
 import React from 'react';
+import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { METHODS } from '../../utils/ledgerMethods';
+import { registerNames, storeToName } from '../../utils/ledgerRegisters';
 import { formatTRY } from '../../utils/money';
 import { windowFor } from './entryWindows';
 
-const paidWith = ({ method, bankName, registerName }) =>
-  `${METHODS[method]}, ${method === 'CASH' ? registerName : bankName}`;
+const paidWith = ({ method, bankName }, { register, store }) =>
+  method === 'CASH'
+    ? `${METHODS.CASH}, ${register}`
+    : [`${METHODS[method]}, ${bankName}`, store].filter(Boolean).join(' · ');
 
 const deductions = ({ commission, refundDeducted }) =>
   [
@@ -14,26 +18,27 @@ const deductions = ({ commission, refundDeducted }) =>
     .filter(Boolean)
     .join(', ');
 
-/** Türün başlığı ve alt satırı. Açıklaması olan kayıtta başlık açıklamadır, tür alta iner. */
+/** Türün başlığı ve alt satırı. Açıklaması olan kayıtta başlık açıklamadır, tür alta iner.
+ * names: kasaların, gerekiyorsa mağazasıyla yazılan adları; store: kaydın ayrıca yazılacak mağazası. */
 const TEXTS = {
-  SALE: (entry) => [entry.description || 'Satış', paidWith(entry)],
-  EXPENSE: (entry) =>
+  SALE: (entry, names) => [entry.description || 'Satış', paidWith(entry, names)],
+  EXPENSE: (entry, names) =>
     entry.description
-      ? [entry.description, `${entry.categoryName} · ${paidWith(entry)}`]
-      : [entry.categoryName, paidWith(entry)],
-  BANK_DEPOSIT: (entry) => [
-    `${entry.registerName} → ${entry.bankName}`,
-    ['Elden yatırılan nakit', entry.description].filter(Boolean).join(' · '),
+      ? [entry.description, `${entry.categoryName} · ${paidWith(entry, names)}`]
+      : [entry.categoryName, paidWith(entry, names)],
+  BANK_DEPOSIT: (entry, { register }) => [
+    `${register} → ${entry.bankName}`,
+    [`Elden yatırılan nakit, ${entry.createdBy}`, entry.description].filter(Boolean).join(' · '),
   ],
   BANK_SETTLEMENT: (entry) => [`${entry.bankName} kart ödemesi`, deductions(entry)],
-  CASH_IN: (entry) => [entry.description, `Kasaya para konuldu, ${entry.registerName}`],
-  CASH_OUT: (entry) => [entry.description, `Kasadan para alındı, ${entry.registerName}`],
-  REGISTER_TRANSFER: (entry) => [
-    `${entry.registerName} → ${entry.counterRegisterName}`,
+  CASH_IN: (entry, { register }) => [entry.description, `Kasaya para konuldu, ${register}`],
+  CASH_OUT: (entry, { register }) => [entry.description, `Kasadan para alındı, ${register}`],
+  REGISTER_TRANSFER: (entry, { register, counterRegister }) => [
+    `${register} → ${counterRegister}`,
     ['Kasalar arası aktarım', entry.description].filter(Boolean).join(' · '),
   ],
-  COUNT_SURPLUS: (entry) => ['Kasa farkı', `Sayımda fazla çıktı, ${entry.registerName}`],
-  COUNT_SHORTAGE: (entry) => ['Kasa farkı', `Sayımda eksik çıktı, ${entry.registerName}`],
+  COUNT_SURPLUS: (_, { register }) => ['Kasa farkı', `Sayımda fazla çıktı, ${register}`],
+  COUNT_SHORTAGE: (_, { register }) => ['Kasa farkı', `Sayımda eksik çıktı, ${register}`],
   OPENING_RECEIVABLE: (entry) => [
     entry.description || 'Devreden banka alacağı',
     `Devreden alacak, ${entry.bankName}`,
@@ -55,9 +60,14 @@ function BankTag({ settled }) {
 }
 
 /** Defterin bir satırı, her tür için. onOpen(entry) kaydın penceresini açar; penceresi olmayan
- * tür ya da onOpen verilmeyen satır tıklanmaz. disabled: başka pencere açılırken beklesin. */
-export default function EntryRow({ entry, onOpen, disabled = false }) {
-  const [title, detail] = TEXTS[entry.type](entry);
+ * tür ya da onOpen verilmeyen satır tıklanmaz. disabled: başka pencere açılırken beklesin.
+ * branchId: ekranda tek mağaza varsa o; yoksa kasalar mağazasıyla yazılır. */
+export default function EntryRow({ entry, onOpen, disabled = false, branchId = null }) {
+  const { setup } = useLedgerSetup();
+  const [title, detail] = TEXTS[entry.type](entry, {
+    ...registerNames(entry, { setup, branchId }),
+    store: storeToName({ setup, branchId, registerId: entry.registerId }),
+  });
   const content = (
     <>
       <span className="gunluk-muted gunluk-num">{timeOf(entry)}</span>{' '}

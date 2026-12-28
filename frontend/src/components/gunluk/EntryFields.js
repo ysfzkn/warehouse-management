@@ -2,7 +2,7 @@ import React from 'react';
 import { idText } from '../../hooks/useRegisterEntry';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { itemName } from '../../utils/ledgerItems';
-import { allRegisters, writableRegisters } from '../../utils/ledgerRegisters';
+import { allRegisters, isClosedOn, writableRegisters } from '../../utils/ledgerRegisters';
 import ChoiceField from './ChoiceField';
 import LedgerField from './LedgerField';
 
@@ -44,11 +44,12 @@ const REGISTER_NAMES = { registerId: 'registerName', counterRegisterId: 'counter
 
 /**
  * Kasa seçimi: o güne kayıt girilebilen kasalar. Seçili kasa ile kaydın kendi kasası, artık
- * seçilemese de listede kalır; yoksa ekranda başka kasa görünürdü. exclude, sunulmayacak kasadır.
+ * seçilemese de listede kalır; yoksa ekranda başka kasa görünürdü. Günü kapanmış kasa işaretli
+ * durur ama seçilemez. exclude, sunulmayacak kasadır.
  */
 export function RegisterField({ entryWindow, field = 'registerId', label, branchId, exclude }) {
   const { me, setup } = useLedgerSetup();
-  const { current, form } = entryWindow;
+  const { current, form, closedDay } = entryWindow;
   const own = idText(current?.[field]);
   const writable = writableRegisters({
     me,
@@ -65,11 +66,14 @@ export function RegisterField({ entryWindow, field = 'registerId', label, branch
   return (
     <LedgerField {...inputProps(entryWindow, field)} label={label} as="select">
       {!form[field] && <option value="">Kasa seçin</option>}
-      {registers.map((register) => (
-        <option key={register.id} value={register.id}>
-          {register.label}
-        </option>
-      ))}
+      {registers.map(({ id, label: name }) => {
+        const closed = isClosedOn(closedDay, form.date, id);
+        return (
+          <option key={id} value={id} disabled={closed}>
+            {closed ? `${name} (gün kapalı)` : name}
+          </option>
+        );
+      })}
       {hidden && <option value={own}>{current[REGISTER_NAMES[field]]}</option>}
     </LedgerField>
   );

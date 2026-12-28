@@ -60,6 +60,17 @@ function NoAddReason({ branchId, date }) {
   );
 }
 
+/** Aynı günün kısa süren yenilenmesi yanıp sönmesin; başka güne geçiş hemen belli olsun. */
+const QUIET_MS = 400;
+function RefreshingTag({ immediate }) {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), QUIET_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return (immediate || late) && <span className="gunluk-tag">Yenileniyor…</span>;
+}
+
 function DayScreen() {
   const { me, setup } = useLedgerSetup();
   const toast = useAdminToast();
@@ -71,7 +82,15 @@ function DayScreen() {
   const branchId = setup.branches.some(({ id }) => id === pickedBranch) ? pickedBranch : null;
 
   const { day, stale, refreshing, error, reload } = useDayView({ date, branchId });
-  const { show, openEntry, isOpen, element: openWindow } = useLedgerWindow(reload);
+  // Elde hâlâ önceki günün yanıtı varsa kilitleri bu güne ait değildir.
+  const registers = (!stale && day?.registers) || [];
+  const lockedIds = registers.filter(({ locked }) => locked).map(({ registerId }) => registerId);
+  const {
+    show,
+    openEntry,
+    isOpen,
+    element: openWindow,
+  } = useLedgerWindow(reload, { shownDate: date, closedDay: { date, registerIds: lockedIds } });
   const { opening, openNew } = useNewEntryWindow({ pickedDate, branchId, show, isOpen });
 
   const lastToday = useRef(me.today);
@@ -81,18 +100,23 @@ function DayScreen() {
     if (!pickedDate) toast.info(`Gün değişti, ${formatDayTr(me.today)} gösteriliyor.`);
   }, [me.today, pickedDate, toast]);
 
-  const goTo = (target) => setPickedDate(target === me.today ? null : target);
+  const heading = useRef(null);
+  const goTo = (target) => {
+    setPickedDate(target === me.today ? null : target);
+    // Bugüne varınca basılan düğme kaybolur ya da kapanır; odak sayfanın başına düşmesin.
+    if (target === me.today) heading.current.focus();
+  };
 
   const writable = writableRegisters({ me, setup, date, branchId });
-  // Elde hâlâ önceki günün yanıtı varsa kilitleri bu güne ait değildir.
-  const registers = (!stale && day?.registers) || [];
-  const lockedIds = registers.filter(({ locked }) => locked).map(({ registerId }) => registerId);
-  const canAdd = writable.some(({ id }) => !lockedIds.includes(id));
+  const isUnlocked = ({ id }) => !lockedIds.includes(id);
+  const canAdd = writable.some(isUnlocked);
 
   return (
     <>
       <div className="gunluk-bar">
-        <h1>{formatDayTr(date)}</h1>
+        <h1 ref={heading} tabIndex={-1}>
+          {formatDayTr(date)}
+        </h1>
         <button
           type="button"
           className="btn btn-outline-secondary"
@@ -151,6 +175,9 @@ function DayScreen() {
         </div>
       </div>
       <p className="visually-hidden" role="status">
+        {day && !stale && `${formatDayTr(date)} gösteriliyor.`}
+      </p>
+      <p className="visually-hidden" role="status">
         {opening && 'Pencere açılıyor…'}
       </p>
       {!canAdd && <NoAddReason branchId={branchId} date={date} />}
@@ -172,7 +199,7 @@ function DayScreen() {
       {day && !(stale && error) && (
         <div className="gunluk-day" aria-busy={refreshing}>
           <p className="gunluk-refreshing" role="status">
-            {refreshing && <span className="gunluk-tag">Yenileniyor…</span>}
+            {refreshing && <RefreshingTag immediate={stale} />}
           </p>
           {/* Başka günün rakamları yenisi gelene kadar durur ama üzerlerinde işlem yapılamaz. */}
           <div
@@ -182,14 +209,14 @@ function DayScreen() {
           >
             <DayBook
               day={day}
-              oneBranch={!!branchId}
+              branchId={branchId}
               canAdd={canAdd}
               onOpen={openEntry}
               onOpenNew={openNew}
               opening={opening}
               registerPanel={{
                 writableIds: writable.map(({ id }) => id),
-                canTransfer: writableRegisters({ me, setup, date }).length > 1,
+                canTransfer: writableRegisters({ me, setup, date }).filter(isUnlocked).length > 1,
                 onMove: openNew,
                 onClose: (register) => show(CloseDayModal, { register, date: day.date }),
                 onReopen: (register) => show(ReopenDayModal, { register }),

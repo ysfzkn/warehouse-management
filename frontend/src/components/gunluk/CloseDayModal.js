@@ -70,7 +70,7 @@ export default function CloseDayModal({ register, date, onSaved, onClose, onRelo
 
   return (
     <LedgerModal
-      title={`${register.registerName}, gün sonu`}
+      title={`${register.branchName}, ${register.registerName}, gün sonu`}
       onClose={close}
       onSubmit={submit}
       submitLabel="Kasayı kapat"
