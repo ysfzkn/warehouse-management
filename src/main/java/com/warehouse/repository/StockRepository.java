@@ -608,6 +608,11 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
     @Query(value = "SELECT * FROM stocks WHERE product_id IN (:productIds) ORDER BY id FOR UPDATE", nativeQuery = true)
     List<Stock> findAllByProductForUpdate(@Param("productIds") java.util.Collection<Long> productIds);
 
+    /** Yalnızca numaralar: satır, kilitlenmeden önce eski hâliyle belleğe alınmasın. */
+    @Query("SELECT s.id FROM Stock s WHERE s.warehouse.id IN :warehouseIds AND s.product.id IN :productIds")
+    List<Long> findIdsByWarehousesAndProducts(@Param("warehouseIds") java.util.Collection<Long> warehouseIds,
+                                              @Param("productIds") java.util.Collection<Long> productIds);
+
     // ============================================================================
     // İrsaliye: one delivery, many stock rows
     // ============================================================================

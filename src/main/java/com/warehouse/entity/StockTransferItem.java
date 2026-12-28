@@ -44,6 +44,14 @@ public class StockTransferItem {
     @Column(name = "returned_quantity", nullable = false)
     private Integer returnedQuantity = 0;
 
+    /**
+     * Adedin bağlı siparişin payından karşılanan kısmı. Sevkiyat yoldayken bu kadarının
+     * rezervesini sipariş tutar; sevkiyatın kendi rezervesi yalnızca kalanı kapsar.
+     */
+    @Min(0)
+    @Column(name = "order_quantity", nullable = false)
+    private int orderQuantity;
+
     @OneToOne(mappedBy = "item", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     private StockTransferItemPhoto photo;
 

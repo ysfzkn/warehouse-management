@@ -105,6 +105,8 @@ public class StockTransferDto {
         private Integer quantity;
         /** Already returned against this line — the return form caps its input on it. */
         private Integer returnedQuantity;
+        /** Adedin bağlı siparişin payından karşılanan kısmı. */
+        private int orderQuantity;
         private String customerName;
         private String customerPhone;
     }

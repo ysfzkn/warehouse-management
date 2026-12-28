@@ -5,6 +5,7 @@ import com.warehouse.entity.OrderItem;
 import com.warehouse.entity.OrderStockAllocation;
 import com.warehouse.entity.Stock;
 import com.warehouse.entity.StockEvent;
+import com.warehouse.entity.StockTransferItem;
 import com.warehouse.enums.OrderStatus;
 import com.warehouse.enums.StockEventSource;
 import com.warehouse.enums.StockEventType;
@@ -14,6 +15,7 @@ import com.warehouse.repository.OrderStatusHistoryRepository;
 import com.warehouse.repository.OrderStockAllocationRepository;
 import com.warehouse.repository.StockEventRepository;
 import com.warehouse.repository.StockRepository;
+import com.warehouse.repository.StockTransferItemRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -27,8 +29,10 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 /**
@@ -51,22 +55,33 @@ public class OrderAllocationService {
     private static final Set<OrderStatus> HOLDS_STOCK = EnumSet.of(
         OrderStatus.PENDING_PAYMENT, OrderStatus.PAID, OrderStatus.PREPARING, OrderStatus.SHIPPED);
 
+    /** Malı müşteriye çıkmış, kaydı hâlâ canlı durumlar. */
+    private static final Set<OrderStatus> DELIVERED_ONCE = EnumSet.of(
+        OrderStatus.DELIVERED, OrderStatus.RETURN_REQUESTED);
+
+    /** Artık mal beklemeyen durumlar: geri gelen adet bu siparişlere yeniden ayrılmaz. */
+    private static final Set<OrderStatus> WAITS_FOR_NOTHING = EnumSet.of(
+        OrderStatus.CANCELLED, OrderStatus.RETURNED, OrderStatus.REFUNDED);
+
     private final OrderStockAllocationRepository allocations;
     private final OrderRepository orders;
     private final OrderItemRepository orderItems;
     private final OrderStatusHistoryRepository statusHistory;
     private final StockRepository stocks;
     private final StockEventRepository stockEvents;
+    private final StockTransferItemRepository shipmentItems;
 
     public OrderAllocationService(OrderStockAllocationRepository allocations, OrderRepository orders,
                                   OrderItemRepository orderItems, OrderStatusHistoryRepository statusHistory,
-                                  StockRepository stocks, StockEventRepository stockEvents) {
+                                  StockRepository stocks, StockEventRepository stockEvents,
+                                  StockTransferItemRepository shipmentItems) {
         this.allocations = allocations;
         this.orders = orders;
         this.orderItems = orderItems;
         this.statusHistory = statusHistory;
         this.stocks = stocks;
         this.stockEvents = stockEvents;
+        this.shipmentItems = shipmentItems;
     }
 
     /** Bir stok satırından ayrılan adet. */
@@ -92,10 +107,264 @@ public class OrderAllocationService {
      */
     @Transactional
     public List<OrderStockAllocation> openAllocations(Order order) {
-        createMissingAllocations(order.getId());
-        return allocations.findByOrderId(order.getId()).stream()
+        return openShares(order.getId());
+    }
+
+    private List<OrderStockAllocation> openShares(Long orderId) {
+        createMissingAllocations(orderId);
+        return allocations.findByOrderId(orderId).stream()
             .filter(share -> share.remaining() > 0)
             .toList();
+    }
+
+    /**
+     * Bağlı sevkiyatın stok okumadan önceki tek kilit adımı: önce sipariş, sonra sevkiyatın ve
+     * payların bütün satırları numara sırasıyla. Satırlar parça parça kilitlenseydi iki sevkiyat
+     * birbirini bekleyebilirdi.
+     */
+    @Transactional
+    public void lockForShipment(Long orderId, Collection<Long> sourceStockIds) {
+        if (orders.findByIdForUpdate(orderId).isEmpty()) return;
+        List<OrderStockAllocation> open = openShares(orderId);
+        recordPastShipments(orderId);
+
+        Set<Long> stockIds = new TreeSet<>(sourceStockIds);
+        open.forEach(share -> stockIds.add(share.getStockId()));
+        shipmentItems.findOnTheRoadByOrderId(orderId).stream()
+            .map(StockTransferItem::getStockId).filter(Objects::nonNull).forEach(stockIds::add);
+        if (!stockIds.isEmpty()) stocks.findAllByIdForUpdate(stockIds);
+    }
+
+    /**
+     * Bir sevkiyatın siparişten karşılayabileceği adet: açık kalan pay eksi, başka yoldaki
+     * sevkiyatların sahiplendiği.
+     *
+     * @param excludingTransferId sahiplendiği adet sayılmayacak sevkiyat; yoksa {@code null}
+     */
+    @Transactional
+    public int claimable(Long orderId, Long productId, Long excludingTransferId) {
+        if (orders.findByIdForUpdate(orderId).isEmpty()) return 0;
+        return Math.max(0, unitsOf(openShares(orderId, productId))
+            - promisedUnits(onTheRoad(orderId, productId, excludingTransferId)));
+    }
+
+    /** {@link #claimable} adedinin bu satırda ayrılmış duran kısmı; başka depodaki pay burada mal sayılmaz. */
+    @Transactional
+    public int claimableOnRow(Long orderId, Long productId, Long stockId) {
+        int claimable = claimable(orderId, productId, null);
+        return Math.min(claimable, Math.max(0, freeByRow(orderId, productId).getOrDefault(stockId, 0)));
+    }
+
+    /**
+     * Yola çıkan malın payını sahiplenir ve malın çıkacağı satıra taşır. Pay eski deposunda
+     * kalsaydı bu satırdaki mal, sevkiyat kapanana kadar başkasına satılabilirdi.
+     *
+     * @return sahiplenilen adet; çağıran bunu kalemin {@code orderQuantity} alanına yazar
+     */
+    @Transactional
+    public int claimForShipment(Order order, Long productId, Stock row, int quantity) {
+        int claimed = Math.min(quantity, claimable(order.getId(), productId, null));
+        if (claimed <= 0) return 0;
+        Map<Long, Integer> freeByRow = freeByRow(order.getId(), productId);
+        int toMove = claimed - Math.max(0, Math.min(claimed, freeByRow.getOrDefault(row.getId(), 0)));
+        if (toMove <= 0) return claimed;
+        List<OrderStockAllocation> elsewhere = openShares(order.getId(), productId).stream()
+            .filter(share -> !share.getStockId().equals(row.getId())).toList();
+        Map<Long, Stock> rows = lockRows(elsewhere);
+        for (OrderStockAllocation share : elsewhere) {
+            int units = Math.min(Math.min(toMove, share.remaining()), freeByRow.get(share.getStockId()));
+            if (units <= 0) continue;
+            freeByRow.merge(share.getStockId(), -units, Integer::sum);
+            toMove -= units;
+            share.setQuantity(share.getQuantity() - units);
+            rowOf(share, rows).ifPresent(stock ->
+                releaseOnRow(order, share.getProductId(), stock, units, "başka depodan çıkacak"));
+            openShare(order, share, row, units, "çıkacağı depoda ayrıldı");
+        }
+        return claimed;
+    }
+
+    /**
+     * Çıkan malın payını kapatır: önce aynı satırdaki, sonra öbür depolardaki paylar. Yalnızca
+     * rezerveyi düşürür; çıkan malı stoktan düşmek çağıranın işidir.
+     *
+     * @param preferredRow malın çıktığı satır; satır silinmişse {@code null}
+     * @return kapatılan adet; açık pay yetmezse istenenden azdır
+     */
+    @Transactional
+    public int consume(Order order, Long productId, Stock preferredRow, int quantity) {
+        orders.findByIdForUpdate(order.getId());
+        List<OrderStockAllocation> open = sameRowFirst(openShares(order.getId(), productId), preferredRow);
+        Map<Long, Stock> rows = lockRows(open);
+        int left = quantity;
+        for (OrderStockAllocation share : open) {
+            int units = Math.min(left, share.remaining());
+            if (units <= 0) break;
+            share.setShippedQuantity(share.getShippedQuantity() + units);
+            rowOf(share, rows).ifPresent(stock ->
+                releaseOnRow(order, productId, stock, units, "sevkiyatla çıktı"));
+            left -= units;
+        }
+        allocations.saveAll(open);
+        return quantity - left;
+    }
+
+    /**
+     * Geri gelen malı siparişe yeniden ayırır: çıkmış sayılan adet kapandığı paydan alınır ve
+     * {@code row} üzerinde yeni bir pay olur. Siparişin toplam payı değişmez. Artık mal
+     * beklemeyen siparişte bir şey yapmaz; mal serbest döner.
+     */
+    @Transactional
+    public void restore(Order order, Long productId, Stock row, int quantity) {
+        orders.findByIdForUpdate(order.getId());
+        if (orders.findStatusById(order.getId()).map(WAITS_FOR_NOTHING::contains).orElse(true)) return;
+        List<OrderStockAllocation> shipped = sameRowFirst(sharesOf(order.getId(), productId).stream()
+            .filter(share -> share.getShippedQuantity() > 0).toList(), row);
+        int left = quantity;
+        for (OrderStockAllocation share : shipped) {
+            int units = Math.min(left, share.getShippedQuantity());
+            if (units <= 0) break;
+            share.setShippedQuantity(share.getShippedQuantity() - units);
+            share.setQuantity(share.getQuantity() - units);
+            openShare(order, share, row, units, "geri geldi, yeniden ayrıldı");
+            left -= units;
+        }
+        if (left > 0) {
+            logger.warn("Sipariş {} ürün {}: geri gelen {} adedin çıkmış payı bulunamadı, mal serbest döndü",
+                order.getOrderNumber(), productId, left);
+        }
+    }
+
+    /**
+     * Siparişin kendi tesliminde stoktan düşmüş, hiçbir sevkiyata yazılmamış adedi. Plan açıkken
+     * panelden teslim edilen siparişin sevkiyatı kapanırken bu adet ikinci kez düşülmez.
+     */
+    @Transactional
+    public int deliveredWithoutShipment(Long orderId, Long productId, Long excludingTransferId) {
+        if (orders.findStatusById(orderId).filter(DELIVERED_ONCE::contains).isEmpty()) return 0;
+        int shipped = sharesOf(orderId, productId).stream()
+            .mapToInt(OrderStockAllocation::getShippedQuantity).sum();
+        int onShipments = shipmentItems.findCompletedByOrderId(orderId).stream()
+            .filter(item -> isFor(item, productId, excludingTransferId))
+            .mapToInt(item -> Math.max(0, item.getOrderQuantity() - returnedOf(item))).sum();
+        return Math.max(0, shipped - onShipments);
+    }
+
+    /**
+     * Pay kaydından önce kapanmış siparişin payını, geçmiş sevkiyatlarından bir kez kurar.
+     *
+     * <p>Böyle bir sevkiyatın iadesi, silinmesi ya da iade edilip yeniden yola çıkarılmış malı
+     * hâlâ bu siparişin rezervesine dokunur. Eski kural kullanılır: pay, kalemin tek satırıdır.</p>
+     */
+    private void recordPastShipments(Long orderId) {
+        List<OrderItem> untracked = allocations.findItemsWithoutAllocations(orderId);
+        if (untracked.isEmpty()
+                || orders.findStatusById(orderId).filter(DELIVERED_ONCE::contains).isEmpty()) return;
+        List<StockTransferItem> completed = shipmentItems.findCompletedByOrderId(orderId);
+        for (OrderItem item : untracked) {
+            for (AllocationLine line : singleRowLine(item)) {
+                // Hiç sevkiyatı yoksa sipariş panelden ya da kargodan teslim edilmiş, malı o an düşmüştür.
+                PastUse use = completed.isEmpty() ? new PastUse(line.quantity(), 0) : pastUse(line, completed);
+                if (use.shipped() + use.waiting() > 0) savePastShare(item, line, use);
+            }
+        }
+    }
+
+    /** Eski siparişin çıkmış ve iadeden sonra ayrılmış duran adedi. */
+    private record PastUse(int shipped, int waiting) {}
+
+    private PastUse pastUse(AllocationLine line, List<StockTransferItem> completed) {
+        int notShipped = line.quantity();
+        int cameBack = 0;
+        for (StockTransferItem item : completed) {
+            if (!isFor(item, line.productId(), null)
+                    || (item.getStockId() != null && !item.getStockId().equals(line.stockId()))) continue;
+            int before = item.getOrderQuantity();
+            int units = Math.min(item.getQuantity() - before, notShipped);
+            int returned = Math.min(returnedOf(item), before + units) - Math.min(returnedOf(item), before);
+            item.setOrderQuantity(before + units);
+            notShipped += returned - units;
+            cameBack += returned;
+        }
+        return new PastUse(line.quantity() - notShipped, Math.min(cameBack, notShipped));
+    }
+
+    private void savePastShare(OrderItem item, AllocationLine line, PastUse use) {
+        OrderStockAllocation share = new OrderStockAllocation();
+        share.setOrderItem(item);
+        share.setProductId(line.productId());
+        share.setStockId(line.stockId());
+        share.setWarehouseId(line.warehouseId());
+        share.setQuantity(use.shipped() + use.waiting());
+        share.setShippedQuantity(use.shipped());
+        share.setLegacy(true);
+        allocations.save(share);
+    }
+
+    /** {@code source} payından alınan adedi {@code row} üzerinde ayırır; boşalan pay silinir. */
+    private void openShare(Order order, OrderStockAllocation source, Stock row, int units, String reason) {
+        save(source.getOrderItem(), List.of(new AllocationLine(source.getProductId(), row.getId(),
+            row.getWarehouse().getId(), units)), false);
+        int oldReserved = reservedOf(row);
+        row.setReservedQuantity(oldReserved + units);
+        stocks.save(row);
+        logEvent(order, StockEventType.RESERVED, source.getProductId(), row.getId(),
+            oldReserved, row.getReservedQuantity(), reason + " — " + units + " adet");
+        if (source.getQuantity() == 0) allocations.delete(source);
+    }
+
+    private void releaseOnRow(Order order, Long productId, Stock stock, int units, String reason) {
+        int oldReserved = reservedOf(stock);
+        stock.setReservedQuantity(Math.max(0, oldReserved - units));
+        stocks.save(stock);
+        logEvent(order, StockEventType.RELEASED, productId, stock.getId(),
+            oldReserved, stock.getReservedQuantity(), reason + " — " + units + " adet");
+    }
+
+    /** Satır başına, yoldaki hiçbir sevkiyatın sahiplenmediği açık pay. */
+    private Map<Long, Integer> freeByRow(Long orderId, Long productId) {
+        Map<Long, Integer> free = new HashMap<>();
+        openShares(orderId, productId).forEach(share -> free.merge(share.getStockId(), share.remaining(), Integer::sum));
+        onTheRoad(orderId, productId, null).stream().filter(item -> item.getStockId() != null)
+            .forEach(item -> free.merge(item.getStockId(), -item.getOrderQuantity(), Integer::sum));
+        return free;
+    }
+
+    private List<StockTransferItem> onTheRoad(Long orderId, Long productId, Long excludingTransferId) {
+        return shipmentItems.findOnTheRoadByOrderId(orderId).stream()
+            .filter(item -> isFor(item, productId, excludingTransferId)).toList();
+    }
+
+    private static boolean isFor(StockTransferItem item, Long productId, Long excludingTransferId) {
+        return item.getProduct().getId().equals(productId)
+            && !item.getTransfer().getId().equals(excludingTransferId);
+    }
+
+    private static int promisedUnits(List<StockTransferItem> items) {
+        return items.stream().mapToInt(StockTransferItem::getOrderQuantity).sum();
+    }
+
+    private static int returnedOf(StockTransferItem item) {
+        return item.getReturnedQuantity() == null ? 0 : item.getReturnedQuantity();
+    }
+
+    private List<OrderStockAllocation> openShares(Long orderId, Long productId) {
+        return openShares(orderId).stream().filter(share -> share.getProductId().equals(productId)).toList();
+    }
+
+    private List<OrderStockAllocation> sharesOf(Long orderId, Long productId) {
+        return allocations.findByOrderId(orderId).stream()
+            .filter(share -> share.getProductId().equals(productId)).toList();
+    }
+
+    private static int unitsOf(List<OrderStockAllocation> shares) {
+        return shares.stream().mapToInt(OrderStockAllocation::remaining).sum();
+    }
+
+    private static List<OrderStockAllocation> sameRowFirst(List<OrderStockAllocation> shares, Stock row) {
+        if (row == null) return shares;
+        return shares.stream()
+            .sorted(Comparator.comparing(share -> !share.getStockId().equals(row.getId()))).toList();
     }
 
     /**

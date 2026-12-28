@@ -155,6 +155,7 @@ public class StockTransferMapper {
                         dtoItem.setStockId(item.getStockId());
                         dtoItem.setQuantity(item.getQuantity());
                         dtoItem.setReturnedQuantity(item.getReturnedQuantity());
+                        dtoItem.setOrderQuantity(item.getOrderQuantity());
                     if (item.getStockId() != null) {
                         stockService.getStockById(item.getStockId()).ifPresent(stock -> {
                             dtoItem.setCustomerName(stock.getCustomerName());
