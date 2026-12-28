@@ -6,6 +6,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 
 @Repository
@@ -20,4 +22,46 @@ public interface StockTransferItemRepository extends JpaRepository<StockTransfer
     @Query("SELECT i FROM StockTransferItem i WHERE i.transfer.orderId = :orderId "
         + "AND i.transfer.status = com.warehouse.enums.TransferStatus.COMPLETED ORDER BY i.id")
     List<StockTransferItem> findCompletedByOrderId(@Param("orderId") Long orderId);
+
+    /*
+     * Aşağıdakiler nesne değil yalnızca gereken sütunları okur: kalemin fotoğrafı ters taraftan
+     * eşlendiği için Hibernate onu her kalemde ayrı sorguyla yüklüyor.
+     */
+
+    /** Yoldaki sevkiyatların siparişlerden sahiplendiği adetler. */
+    @Query("SELECT t.orderId AS orderId, i.product.id AS productId, i.stockId AS stockId, "
+        + "i.orderQuantity AS units FROM StockTransferItem i JOIN i.transfer t "
+        + "WHERE t.orderId IN :orderIds AND t.status = com.warehouse.enums.TransferStatus.IN_TRANSIT")
+    List<ShippedForOrder> findClaimsOnTheRoad(@Param("orderIds") Collection<Long> orderIds);
+
+    /** Tamamlanmış sevkiyatlarla siparişten çıkmış, geri gelmemiş adetler. */
+    @Query("SELECT t.orderId AS orderId, i.product.id AS productId, i.stockId AS stockId, "
+        + "i.orderQuantity - i.returnedQuantity AS units FROM StockTransferItem i JOIN i.transfer t "
+        + "WHERE t.orderId IN :orderIds AND t.status = com.warehouse.enums.TransferStatus.COMPLETED "
+        + "AND i.orderQuantity > i.returnedQuantity")
+    List<ShippedForOrder> findDeliveredByShipments(@Param("orderIds") Collection<Long> orderIds);
+
+    interface ShippedForOrder {
+        Long getOrderId();
+        Long getProductId();
+        /** Satır silindiyse {@code null}. */
+        Long getStockId();
+        Integer getUnits();
+    }
+
+    /** Bu satırlarda yoldaki sevkiyatların kendi ayırdığı adetler; siparişin payı sayılmaz. */
+    @Query("SELECT i.stockId AS stockId, t.id AS transferId, t.customerFullName AS customerName, "
+        + "t.scheduledDeliveryAt AS scheduledDeliveryAt, i.quantity - i.orderQuantity AS units "
+        + "FROM StockTransferItem i JOIN i.transfer t WHERE i.stockId IN :stockIds "
+        + "AND t.status = com.warehouse.enums.TransferStatus.IN_TRANSIT AND i.quantity > i.orderQuantity "
+        + "ORDER BY t.id, i.id")
+    List<HeldByShipment> findReservationsOnTheRoad(@Param("stockIds") Collection<Long> stockIds);
+
+    interface HeldByShipment {
+        Long getStockId();
+        Long getTransferId();
+        String getCustomerName();
+        LocalDateTime getScheduledDeliveryAt();
+        Integer getUnits();
+    }
 }

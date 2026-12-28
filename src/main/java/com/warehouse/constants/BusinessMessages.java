@@ -24,6 +24,8 @@ public final class BusinessMessages {
 
     public static final String USERNAME_ALREADY_EXISTS = "Username already exists";
     public static final String USER_NOT_FOUND = "User not found";
+
+    public static final String CONFIRM_PAYMENT_FIRST = "Önce ödemeyi onaylayın";
 }
 
 

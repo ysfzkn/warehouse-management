@@ -1,0 +1,194 @@
+package com.warehouse.service;
+
+import com.warehouse.constants.BusinessMessages;
+import com.warehouse.dto.OrderLinkSuggestionDto;
+import com.warehouse.dto.OrderLinkSuggestionRequest;
+import com.warehouse.entity.Order;
+import com.warehouse.entity.OrderStockAllocation;
+import com.warehouse.entity.Product;
+import com.warehouse.entity.Warehouse;
+import com.warehouse.enums.OrderStatus;
+import com.warehouse.repository.OrderRepository;
+import com.warehouse.repository.ProductRepository;
+import com.warehouse.repository.WarehouseRepository;
+import com.warehouse.service.OrderAllocationService.LinkableUnits;
+import com.warehouse.util.TurkishText;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * Makbuz formuna, seçilen malı ayırmış siparişleri önerir.
+ *
+ * <p>Kalan adet, sunucunun bağlarken kullandığı kurala göre hesaplanır; başka sevkiyata söz
+ * verilmiş adet önerilmez.</p>
+ *
+ * <p>Bilerek tek bir işlemde koşmaz: teslim edilmiş eski siparişlerin payı parça parça yazılır ve
+ * her parçanın kilidi hemen bırakılır.</p>
+ */
+@Service
+public class OrderLinkSuggestionService {
+
+    private static final int MAX_SUGGESTIONS = 20;
+
+    /** Malını hâlâ bekleyen siparişler. Ödemesi beklenen de görünür ama bağlanamaz. */
+    private static final Set<OrderStatus> OPEN = EnumSet.of(
+        OrderStatus.PENDING_PAYMENT, OrderStatus.PAID, OrderStatus.PREPARING, OrderStatus.SHIPPED);
+
+    private static final Comparator<Candidate> MATCHING_THEN_OLDEST =
+        Comparator.comparing(Candidate::phoneMatches).reversed()
+            .thenComparing(Candidate::createdAt).thenComparing(Candidate::orderId);
+
+    private final OrderAllocationService orderAllocations;
+    private final OrderRepository orders;
+    private final ProductRepository products;
+    private final WarehouseRepository warehouses;
+
+    public OrderLinkSuggestionService(OrderAllocationService orderAllocations, OrderRepository orders,
+                                      ProductRepository products, WarehouseRepository warehouses) {
+        this.orderAllocations = orderAllocations;
+        this.orders = orders;
+        this.products = products;
+        this.warehouses = warehouses;
+    }
+
+    private record Candidate(Long orderId, boolean phoneMatches, LocalDateTime createdAt,
+                             List<LinkableUnits> units) {
+
+        private Candidate withUnits(List<LinkableUnits> found) {
+            return new Candidate(orderId, phoneMatches, createdAt, found);
+        }
+    }
+
+    /** Önce telefonu eşleşen, sonra eski siparişler; en çok {@value #MAX_SUGGESTIONS} tane. */
+    public List<OrderLinkSuggestionDto> suggest(OrderLinkSuggestionRequest request) {
+        String phone = request.getCustomerPhone();
+        List<Candidate> found;
+        if (request.getOrderId() != null) {
+            found = singleOrder(request.getOrderId(), phone, request.isIncludeDelivered());
+        } else {
+            Set<Long> productIds = withoutNulls(request.getProductIds());
+            found = new ArrayList<>(openCandidates(
+                orderAllocations.viewOpenSharesOfProducts(productIds), phone));
+            if (request.isIncludeDelivered()) found.addAll(deliveredCandidates(productIds, phone));
+        }
+        return toSuggestions(found.stream().sorted(MATCHING_THEN_OLDEST).limit(MAX_SUGGESTIONS).toList());
+    }
+
+    /**
+     * Bu telefonun, seçilen ürünleri ayırmış açık siparişi var mı? Ödemesi beklenen sipariş de
+     * sayılır: formun gösterdiği ile sunucunun karar istediği siparişler aynı olmalı.
+     */
+    public boolean hasPhoneMatch(Collection<Long> productIds, String phone) {
+        return openCandidates(orderAllocations.viewOpenSharesOfProducts(withoutNulls(productIds)), phone)
+            .stream().anyMatch(Candidate::phoneMatches);
+    }
+
+    private List<Candidate> singleOrder(Long orderId, String phone, boolean includeDelivered) {
+        List<Candidate> open = openCandidates(orderAllocations.viewOpenSharesOfOrder(orderId), phone);
+        if (!open.isEmpty() || !includeDelivered) return open;
+        return orders.findAllWithCustomerByIds(List.of(orderId)).stream()
+            .filter(order -> order.getStatus() == OrderStatus.DELIVERED)
+            .map(order -> candidate(order, phone, orderAllocations.deliveredUnits(List.of(orderId))))
+            .filter(candidate -> !candidate.units().isEmpty()).toList();
+    }
+
+    private List<Candidate> openCandidates(List<OrderStockAllocation> shares, String phone) {
+        List<OrderStockAllocation> open = shares.stream()
+            .filter(share -> OPEN.contains(orderOf(share).getStatus())).toList();
+        Map<Long, Order> byId = open.stream().map(OrderLinkSuggestionService::orderOf)
+            .collect(Collectors.toMap(Order::getId, Function.identity(), (first, same) -> first));
+        return byOrder(orderAllocations.claimableUnits(open)).entrySet().stream()
+            .map(entry -> candidate(byId.get(entry.getKey()), phone, entry.getValue())).toList();
+    }
+
+    /**
+     * Adetler sıraya göre parça parça okunur: teslim edilmiş siparişler birikir, çoğunun makbuzu
+     * da çoktan kesilmiştir.
+     */
+    private List<Candidate> deliveredCandidates(Set<Long> productIds, String phone) {
+        if (productIds.isEmpty()) return List.of();
+        List<Candidate> ranked = orders.findDeliveredWithProducts(productIds).stream()
+            .map(order -> new Candidate(order.getId(),
+                matches(phone, order.getCustomerPhone(), order.getShippingAddress()),
+                order.getCreatedAt(), List.of()))
+            .sorted(MATCHING_THEN_OLDEST).toList();
+        List<Candidate> found = new ArrayList<>();
+        for (int from = 0; from < ranked.size() && found.size() < MAX_SUGGESTIONS; from += MAX_SUGGESTIONS) {
+            List<Candidate> chunk = ranked.subList(from, Math.min(ranked.size(), from + MAX_SUGGESTIONS));
+            Map<Long, List<LinkableUnits>> units = byOrder(orderAllocations.deliveredUnits(
+                    chunk.stream().map(Candidate::orderId).toList()).stream()
+                .filter(line -> productIds.contains(line.productId())).toList());
+            chunk.stream().filter(candidate -> units.containsKey(candidate.orderId()))
+                .map(candidate -> candidate.withUnits(units.get(candidate.orderId()))).forEach(found::add);
+        }
+        return found;
+    }
+
+    private List<OrderLinkSuggestionDto> toSuggestions(List<Candidate> candidates) {
+        if (candidates.isEmpty()) return List.of();
+        List<LinkableUnits> units = candidates.stream().flatMap(candidate -> candidate.units().stream()).toList();
+        Map<Long, Order> ordersById = orders.findAllWithCustomerByIds(
+                candidates.stream().map(Candidate::orderId).toList()).stream()
+            .collect(Collectors.toMap(Order::getId, Function.identity()));
+        Map<Long, String> productNames = products.findAllById(
+                units.stream().map(LinkableUnits::productId).distinct().toList()).stream()
+            .collect(Collectors.toMap(Product::getId, Product::getName));
+        Map<Long, String> warehouseNames = warehouses.findAllById(
+                units.stream().map(LinkableUnits::warehouseId).distinct().toList()).stream()
+            .collect(Collectors.toMap(Warehouse::getId, Warehouse::getName));
+        return candidates.stream().filter(candidate -> ordersById.containsKey(candidate.orderId()))
+            .map(candidate -> toSuggestion(ordersById.get(candidate.orderId()), candidate,
+                candidate.units().stream().map(line -> new OrderLinkSuggestionDto.Line(line.productId(),
+                    productNames.get(line.productId()), line.units(),
+                    warehouseNames.get(line.warehouseId()))).toList()))
+            .toList();
+    }
+
+    private static OrderLinkSuggestionDto toSuggestion(Order order, Candidate candidate,
+                                                       List<OrderLinkSuggestionDto.Line> lines) {
+        boolean unpaid = order.getStatus() == OrderStatus.PENDING_PAYMENT;
+        return new OrderLinkSuggestionDto(order.getId(), order.getOrderNumber(),
+            order.getCustomer().getFirstName() + " " + order.getCustomer().getLastName(), order.getStatus(),
+            candidate.phoneMatches(), !unpaid, unpaid ? BusinessMessages.CONFIRM_PAYMENT_FIRST : null, lines);
+    }
+
+    private static Candidate candidate(Order order, String phone, List<LinkableUnits> units) {
+        return new Candidate(order.getId(),
+            matches(phone, order.getCustomer().getPhone(), order.getShippingAddressSnapshot()),
+            order.getCreatedAt(), units);
+    }
+
+    /** Malı alan kişi hesabın sahibi olmayabilir; teslimat adresindeki telefon da sayılır. */
+    private static boolean matches(String phone, String customerPhone, Map<String, Object> shippingAddress) {
+        return TurkishText.phonesMatch(phone, customerPhone)
+            || (shippingAddress != null && shippingAddress.get("phone") instanceof String shippingPhone
+                && TurkishText.phonesMatch(phone, shippingPhone));
+    }
+
+    private static Map<Long, List<LinkableUnits>> byOrder(List<LinkableUnits> units) {
+        return units.stream().collect(Collectors.groupingBy(
+            LinkableUnits::orderId, LinkedHashMap::new, Collectors.toList()));
+    }
+
+    private static Order orderOf(OrderStockAllocation share) {
+        return share.getOrderItem().getOrder();
+    }
+
+    private static Set<Long> withoutNulls(Collection<Long> ids) {
+        return ids == null ? Set.of()
+            : ids.stream().filter(Objects::nonNull).collect(Collectors.toCollection(HashSet::new));
+    }
+}

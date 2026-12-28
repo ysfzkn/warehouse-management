@@ -2,6 +2,8 @@ package com.warehouse.controller;
 
 import com.warehouse.dto.BulkDeleteResponse;
 import com.warehouse.dto.CarrierAssignmentRequest;
+import com.warehouse.dto.OrderLinkSuggestionDto;
+import com.warehouse.dto.OrderLinkSuggestionRequest;
 import com.warehouse.dto.ScheduledDeliveryCompleteRequest;
 import com.warehouse.dto.ScheduledDeliveryRescheduleRequest;
 import com.warehouse.dto.ServiceHandoverRequest;
@@ -23,6 +25,7 @@ import com.warehouse.enums.TransferApprovalStatus;
 import com.warehouse.mapper.StockTransferMapper;
 import com.warehouse.service.StockTransferService;
 import com.warehouse.service.AdminSecurityService;
+import com.warehouse.service.OrderLinkSuggestionService;
 import com.warehouse.service.ServiceHandoverService;
 import com.warehouse.util.CurrentUser;
 import jakarta.validation.Valid;
@@ -52,16 +55,19 @@ public class StockTransferController {
     private final StockTransferMapper transferMapper;
     private final AdminSecurityService adminSecurityService;
     private final ServiceHandoverService serviceHandoverService;
+    private final OrderLinkSuggestionService orderLinkSuggestionService;
 
     @Autowired
     public StockTransferController(StockTransferService stockTransferService,
                                    StockTransferMapper transferMapper,
                                    AdminSecurityService adminSecurityService,
-                                   ServiceHandoverService serviceHandoverService) {
+                                   ServiceHandoverService serviceHandoverService,
+                                   OrderLinkSuggestionService orderLinkSuggestionService) {
         this.stockTransferService = stockTransferService;
         this.transferMapper = transferMapper;
         this.adminSecurityService = adminSecurityService;
         this.serviceHandoverService = serviceHandoverService;
+        this.orderLinkSuggestionService = orderLinkSuggestionService;
     }
 
     @GetMapping
@@ -214,6 +220,17 @@ public class StockTransferController {
             @Valid @RequestBody ServiceHandoverRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(serviceHandoverService.handOver(request, CurrentUser.usernameOrSystem()));
+    }
+
+    /**
+     * Makbuzun bağlanabileceği siparişler. Okuma işi olduğu hâlde POST: müşterinin telefonu
+     * adres çubuğunda, vekil sunucu günlüğünde ve tarayıcı geçmişinde kalmasın.
+     */
+    @PostMapping("/order-suggestions")
+    @PreAuthorize("hasAnyRole('ADMIN', 'STOCK_OUT')")
+    public ResponseEntity<List<OrderLinkSuggestionDto>> suggestOrders(
+            @Valid @RequestBody OrderLinkSuggestionRequest request) {
+        return ResponseEntity.ok(orderLinkSuggestionService.suggest(request));
     }
 
     /**

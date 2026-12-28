@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 
 @Repository
@@ -20,4 +21,22 @@ public interface OrderStockAllocationRepository extends JpaRepository<OrderStock
         + "AND NOT EXISTS (SELECT a.id FROM OrderStockAllocation a WHERE a.orderItem = oi) "
         + "ORDER BY oi.id")
     List<OrderItem> findItemsWithoutAllocations(@Param("orderId") Long orderId);
+
+    String WITH_ORDER = "SELECT a FROM OrderStockAllocation a JOIN FETCH a.orderItem i "
+        + "JOIN FETCH i.order o JOIN FETCH o.customer ";
+    String OPEN = "AND a.quantity > a.shippedQuantity + a.releasedQuantity ORDER BY a.id";
+
+    @Query(WITH_ORDER + "WHERE o.id IN :orderIds ORDER BY a.id")
+    List<OrderStockAllocation> findByOrderIds(@Param("orderIds") Collection<Long> orderIds);
+
+    @Query(WITH_ORDER + "WHERE a.productId IN :productIds " + OPEN)
+    List<OrderStockAllocation> findOpenByProductIds(@Param("productIds") Collection<Long> productIds);
+
+    @Query(WITH_ORDER + "WHERE a.stockId IN :stockIds " + OPEN)
+    List<OrderStockAllocation> findOpenByStockIds(@Param("stockIds") Collection<Long> stockIds);
+
+    /** Bu siparişlerden payı hiç yazılmamış ama stok satırı bilinen kalemi olanlar. */
+    @Query("SELECT DISTINCT i.order.id FROM OrderItem i WHERE i.order.id IN :orderIds AND i.stockId IS NOT NULL "
+        + "AND NOT EXISTS (SELECT a.id FROM OrderStockAllocation a WHERE a.orderItem = i)")
+    List<Long> findOrderIdsWithUnrecordedItems(@Param("orderIds") Collection<Long> orderIds);
 }

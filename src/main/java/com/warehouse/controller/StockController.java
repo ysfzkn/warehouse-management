@@ -4,9 +4,11 @@ import com.warehouse.dto.BulkDeleteResponse;
 import com.warehouse.dto.PagedResponse;
 import com.warehouse.dto.StockDto;
 import com.warehouse.dto.StockFilter;
+import com.warehouse.dto.StockReservationBreakdownDto;
 import com.warehouse.entity.Stock;
 import com.warehouse.service.StockService;
 import com.warehouse.service.StockRequestService;
+import com.warehouse.service.StockReservationService;
 import com.warehouse.service.AdminSecurityService;
 import com.warehouse.service.StockExportService;
 import com.warehouse.enums.StockRequestType;
@@ -45,16 +47,18 @@ public class StockController {
     private final StockRequestService stockRequestService;
     private final AdminSecurityService adminSecurityService;
     private final StockExportService stockExportService;
+    private final StockReservationService stockReservationService;
     private static final Logger logger = LoggerFactory.getLogger(StockController.class);
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss", Locale.forLanguageTag("tr-TR"));
 
     @Autowired
-    public StockController(StockService stockService, SsePushService ssePushService, StockRequestService stockRequestService, AdminSecurityService adminSecurityService, StockExportService stockExportService) {
+    public StockController(StockService stockService, SsePushService ssePushService, StockRequestService stockRequestService, AdminSecurityService adminSecurityService, StockExportService stockExportService, StockReservationService stockReservationService) {
         this.stockService = stockService;
         this.ssePushService = ssePushService;
         this.stockRequestService = stockRequestService;
         this.adminSecurityService = adminSecurityService;
         this.stockExportService = stockExportService;
+        this.stockReservationService = stockReservationService;
     }
 
     @GetMapping
@@ -121,6 +125,13 @@ public class StockController {
         return stockService.getStockById(id)
                 .map(stock -> ResponseEntity.ok(toDto(stock)))
                 .orElse(ResponseEntity.notFound().build());
+    }
+
+    /** Satırın rezervesini kimin tuttuğu; stok ekranını gören herkese açık. */
+    @GetMapping("/{id}/reservations")
+    @PreAuthorize("hasAnyRole('ADMIN', 'STOCK_IN', 'STOCK_OUT')")
+    public ResponseEntity<StockReservationBreakdownDto> getReservations(@PathVariable Long id) {
+        return ResponseEntity.ok(stockReservationService.breakdown(id));
     }
 
     @GetMapping("/product/{productId}")

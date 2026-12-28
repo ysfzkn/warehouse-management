@@ -16,6 +16,19 @@ public interface OrderItemRepository extends JpaRepository<OrderItem, Long> {
     List<OrderItem> findByOrderId(Long orderId);
 
     /**
+     * Rezervesi duran ama payı hiç yazılmamış kalemler: pay kaydından önce açılmış siparişler.
+     * Kargodayken iade istenmiş sipariş de rezervesini tutar; teslim edildiyse tutmaz.
+     */
+    @Query("SELECT i FROM OrderItem i JOIN FETCH i.order o JOIN FETCH o.customer "
+        + "WHERE NOT EXISTS (SELECT a.id FROM OrderStockAllocation a WHERE a.orderItem = i) "
+        + "AND (o.status IN :holdingStatuses "
+        + "OR (o.status = com.warehouse.enums.OrderStatus.RETURN_REQUESTED AND NOT EXISTS ("
+        + "SELECT h.id FROM OrderStatusHistory h WHERE h.order = o AND h.newStatus = 'DELIVERED'))) "
+        + "ORDER BY i.id")
+    List<OrderItem> findHoldingStockWithoutAllocations(
+        @Param("holdingStatuses") Collection<OrderStatus> holdingStatuses);
+
+    /**
      * "Customers also bought": for orders that contained {@code productId}, the
      * other products in those same orders, ranked by how often they co-occur.
      * Only counts orders in a real (non-cancelled) state. Returns rows of

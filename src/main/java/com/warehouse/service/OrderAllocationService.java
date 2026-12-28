@@ -16,6 +16,7 @@ import com.warehouse.repository.OrderStockAllocationRepository;
 import com.warehouse.repository.StockEventRepository;
 import com.warehouse.repository.StockRepository;
 import com.warehouse.repository.StockTransferItemRepository;
+import com.warehouse.repository.StockTransferItemRepository.ShippedForOrder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -26,6 +27,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +35,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 
 /**
@@ -90,6 +94,11 @@ public class OrderAllocationService {
     /** Bir stok satırından ayrılan adet. */
     public record AllocationLine(Long productId, Long stockId, Long warehouseId, int quantity) {}
 
+    /** Bir siparişten makbuza bağlanabilecek adet, depo başına. */
+    public record LinkableUnits(Long orderId, Long productId, Long warehouseId, int units) {}
+
+    private record OrderProduct(Long orderId, Long productId) {}
+
     /** Kalemin yeniden ayrılması gereken adetleri, ürün numarasıyla. */
     private record MissingUnits(OrderItem item, Map<Long, Integer> byProduct) {}
 
@@ -118,6 +127,154 @@ public class OrderAllocationService {
         return allocations.findByOrderId(orderId).stream()
             .filter(share -> share.remaining() > 0)
             .toList();
+    }
+
+    /**
+     * Bu ürünleri ayırmış bütün siparişlerin açık payları.
+     *
+     * <p>{@link #openAllocations} yönteminden farkı yalnızca okumasıdır: payı henüz yazılmamış
+     * eski siparişin payı hesaplanır ama kaydedilmez. Böylece bir ekranı açmak ne siparişi
+     * kilitler ne de satışı bekletir.</p>
+     */
+    @Transactional(readOnly = true)
+    public List<OrderStockAllocation> viewOpenSharesOfProducts(Collection<Long> productIds) {
+        if (productIds.isEmpty()) return List.of();
+        Set<Long> wanted = new HashSet<>(productIds);
+        return withUnrecorded(allocations.findOpenByProductIds(wanted),
+            share -> wanted.contains(share.getProductId()));
+    }
+
+    /** {@link #viewOpenSharesOfProducts} gibi, bu stok satırlarında duran paylar. */
+    @Transactional(readOnly = true)
+    public List<OrderStockAllocation> viewOpenSharesOnRows(Collection<Long> stockIds) {
+        if (stockIds.isEmpty()) return List.of();
+        Set<Long> wanted = new HashSet<>(stockIds);
+        return withUnrecorded(allocations.findOpenByStockIds(wanted),
+            share -> wanted.contains(share.getStockId()));
+    }
+
+    /** {@link #viewOpenSharesOfProducts} gibi, tek siparişin bütün ürünleri. */
+    @Transactional(readOnly = true)
+    public List<OrderStockAllocation> viewOpenSharesOfOrder(Long orderId) {
+        List<OrderStockAllocation> recorded = allocations.findByOrderIds(List.of(orderId)).stream()
+            .filter(share -> share.remaining() > 0).toList();
+        return withUnrecorded(recorded, share -> orderIdOf(share).equals(orderId));
+    }
+
+    private List<OrderStockAllocation> withUnrecorded(List<OrderStockAllocation> recorded,
+                                                      Predicate<OrderStockAllocation> wanted) {
+        List<OrderStockAllocation> result = new ArrayList<>(recorded);
+        for (OrderItem item : orderItems.findHoldingStockWithoutAllocations(HOLDS_STOCK)) {
+            List<AllocationLine> fromSnapshot = snapshotLines(item);
+            (fromSnapshot.isEmpty() ? singleRowLine(item) : fromSnapshot).stream()
+                .map(line -> newShare(item, line)).filter(wanted).forEach(result::add);
+        }
+        return result;
+    }
+
+    /**
+     * {@link #claimable} kuralının toplu hâli: açık paylardan, yoldaki sevkiyatlara söz verilmiş
+     * adetler düşülür. Paylar siparişin o üründeki bütün açık payları olmalıdır.
+     */
+    @Transactional(readOnly = true)
+    public List<LinkableUnits> claimableUnits(List<OrderStockAllocation> openShares) {
+        if (openShares.isEmpty()) return List.of();
+        Map<OrderProduct, List<ShippedForOrder>> claims =
+            byOrderProduct(shipmentItems.findClaimsOnTheRoad(orderIdsOf(openShares)));
+        List<LinkableUnits> result = new ArrayList<>();
+        sharesByOrderProduct(openShares).forEach((key, shares) -> {
+            List<ShippedForOrder> claimed = claims.getOrDefault(key, List.of());
+            Map<Long, Integer> freeByRow = unitsByRow(shares, OrderStockAllocation::remaining);
+            claimed.stream().filter(claim -> claim.getStockId() != null)
+                .forEach(claim -> freeByRow.merge(claim.getStockId(), -claim.getUnits(), Integer::sum));
+            result.addAll(perWarehouse(key, shares, freeByRow, unitsOf(shares) - shippedUnits(claimed)));
+        });
+        return result;
+    }
+
+    /**
+     * Teslim edilmiş siparişlere sonradan bağlanabilecek adet: siparişin tesliminde stoktan
+     * düşmüş ama hiçbir sevkiyata yazılmamış olan ({@link #deliveredWithoutShipment}) ve varsa
+     * hâlâ açık duran pay.
+     *
+     * <p>Pay kaydından önce teslim edilmiş siparişin payı burada bir kez yazılır; bunun için
+     * yalnızca o sipariş kilitlenir, stok satırları kilitlenmez.</p>
+     */
+    @Transactional
+    public List<LinkableUnits> deliveredUnits(Collection<Long> orderIds) {
+        if (orderIds.isEmpty()) return List.of();
+        for (Long orderId : new TreeSet<>(allocations.findOrderIdsWithUnrecordedItems(orderIds))) {
+            if (orders.findByIdForUpdate(orderId).isPresent()) recordPastShipments(orderId);
+        }
+        List<OrderStockAllocation> shares = allocations.findByOrderIds(orderIds);
+        List<LinkableUnits> result = new ArrayList<>(
+            claimableUnits(shares.stream().filter(share -> share.remaining() > 0).toList()));
+        Map<OrderProduct, List<ShippedForOrder>> onShipments =
+            byOrderProduct(shipmentItems.findDeliveredByShipments(orderIds));
+        sharesByOrderProduct(shares).forEach((key, ofProduct) -> {
+            Map<Long, Integer> shipped = unitsByRow(ofProduct, OrderStockAllocation::getShippedQuantity);
+            int total = shipped.values().stream().mapToInt(Integer::intValue).sum();
+            result.addAll(perWarehouse(key, ofProduct, shipped,
+                total - shippedUnits(onShipments.getOrDefault(key, List.of()))));
+        });
+        return mergedPerWarehouse(result);
+    }
+
+    /** Aynı deponun açık ve teslimle çıkmış adetleri tek satır olur. */
+    private static List<LinkableUnits> mergedPerWarehouse(List<LinkableUnits> units) {
+        Map<LinkableUnits, Integer> merged = new LinkedHashMap<>();
+        units.forEach(line -> merged.merge(
+            new LinkableUnits(line.orderId(), line.productId(), line.warehouseId(), 0), line.units(), Integer::sum));
+        return merged.entrySet().stream().map(entry -> new LinkableUnits(entry.getKey().orderId(),
+            entry.getKey().productId(), entry.getKey().warehouseId(), entry.getValue())).toList();
+    }
+
+    /** {@code total} adedi satırlardaki sınırları aşmadan dağıtır ve depo başına toplar. */
+    private static List<LinkableUnits> perWarehouse(OrderProduct key, List<OrderStockAllocation> shares,
+                                                    Map<Long, Integer> unitsByRow, int total) {
+        Map<Long, Long> warehouseByRow = new LinkedHashMap<>();
+        shares.forEach(share -> warehouseByRow.putIfAbsent(share.getStockId(), share.getWarehouseId()));
+        Map<Long, Integer> byWarehouse = new LinkedHashMap<>();
+        int left = total;
+        for (Map.Entry<Long, Long> row : warehouseByRow.entrySet()) {
+            int units = Math.min(left, unitsByRow.get(row.getKey()));
+            if (units <= 0) continue;
+            byWarehouse.merge(row.getValue(), units, Integer::sum);
+            left -= units;
+        }
+        return byWarehouse.entrySet().stream().map(entry ->
+            new LinkableUnits(key.orderId(), key.productId(), entry.getKey(), entry.getValue())).toList();
+    }
+
+    private static Map<Long, Integer> unitsByRow(List<OrderStockAllocation> shares,
+                                                 ToIntFunction<OrderStockAllocation> units) {
+        Map<Long, Integer> byRow = new HashMap<>();
+        shares.forEach(share -> byRow.merge(share.getStockId(), units.applyAsInt(share), Integer::sum));
+        return byRow;
+    }
+
+    private static Map<OrderProduct, List<OrderStockAllocation>> sharesByOrderProduct(
+            List<OrderStockAllocation> shares) {
+        return shares.stream().collect(Collectors.groupingBy(
+            share -> new OrderProduct(orderIdOf(share), share.getProductId()),
+            LinkedHashMap::new, Collectors.toList()));
+    }
+
+    private static Map<OrderProduct, List<ShippedForOrder>> byOrderProduct(List<ShippedForOrder> shipped) {
+        return shipped.stream().collect(Collectors.groupingBy(
+            line -> new OrderProduct(line.getOrderId(), line.getProductId())));
+    }
+
+    private static int shippedUnits(List<ShippedForOrder> shipped) {
+        return shipped.stream().mapToInt(ShippedForOrder::getUnits).sum();
+    }
+
+    private static Set<Long> orderIdsOf(List<OrderStockAllocation> shares) {
+        return shares.stream().map(OrderAllocationService::orderIdOf).collect(Collectors.toSet());
+    }
+
+    private static Long orderIdOf(OrderStockAllocation share) {
+        return share.getOrderItem().getOrder().getId();
     }
 
     /**
@@ -363,12 +520,7 @@ public class OrderAllocationService {
     }
 
     private void savePastShare(OrderItem item, AllocationLine line, PastUse use) {
-        OrderStockAllocation share = new OrderStockAllocation();
-        share.setOrderItem(item);
-        share.setProductId(line.productId());
-        share.setStockId(line.stockId());
-        share.setWarehouseId(line.warehouseId());
-        share.setQuantity(line.quantity());
+        OrderStockAllocation share = newShare(item, line);
         share.setShippedQuantity(use.shipped());
         share.setReleasedQuantity(line.quantity() - use.shipped() - use.waiting());
         share.setLegacy(true);
@@ -688,16 +840,21 @@ public class OrderAllocationService {
     private void save(OrderItem item, List<AllocationLine> lines, boolean legacy) {
         List<OrderStockAllocation> shares = new ArrayList<>();
         for (AllocationLine line : lines) {
-            OrderStockAllocation share = new OrderStockAllocation();
-            share.setOrderItem(item);
-            share.setProductId(line.productId());
-            share.setStockId(line.stockId());
-            share.setWarehouseId(line.warehouseId());
-            share.setQuantity(line.quantity());
+            OrderStockAllocation share = newShare(item, line);
             share.setLegacy(legacy);
             shares.add(share);
         }
         allocations.saveAll(shares);
+    }
+
+    private static OrderStockAllocation newShare(OrderItem item, AllocationLine line) {
+        OrderStockAllocation share = new OrderStockAllocation();
+        share.setOrderItem(item);
+        share.setProductId(line.productId());
+        share.setStockId(line.stockId());
+        share.setWarehouseId(line.warehouseId());
+        share.setQuantity(line.quantity());
+        return share;
     }
 
     private List<AllocationLine> snapshotLines(OrderItem item) {
