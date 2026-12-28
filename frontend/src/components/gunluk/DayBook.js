@@ -1,0 +1,151 @@
+import React, { useId } from 'react';
+import { formatTRY } from '../../utils/money';
+import EntryRow from './EntryRow';
+import PaymentSplitBar from './PaymentSplitBar';
+import RegisterPanel from './RegisterPanel';
+
+const BANK_TYPES = ['BANK_SETTLEMENT', 'BANK_DEPOSIT'];
+
+function EntryRows({ entries, onOpen, children }) {
+  return (
+    <ul className="gunluk-rows">
+      {entries.map((entry) => (
+        <li key={entry.id}>
+          <EntryRow entry={entry} onOpen={onOpen} />
+        </li>
+      ))}
+      {children}
+    </ul>
+  );
+}
+
+function Summary({ totals }) {
+  return (
+    <section className="gunluk-card gunluk-sum" aria-label="Günün özeti">
+      <div>
+        <span className="gunluk-muted">Satış</span>
+        <strong className="gunluk-num gunluk-in">{formatTRY(totals.sales)}</strong>
+      </div>
+      <div>
+        <span className="gunluk-muted">Gider</span>
+        <strong className="gunluk-num gunluk-out">{formatTRY(totals.expenses)}</strong>
+      </div>
+      <div>
+        <span className="gunluk-muted">Günün farkı</span>
+        <strong className="gunluk-num">{formatTRY(totals.net)}</strong>
+      </div>
+      <div className="gunluk-where">
+        <b>Satış nasıl ödendi</b>
+        <PaymentSplitBar totals={totals} />
+      </div>
+    </section>
+  );
+}
+
+function Column({ title, entries, total, tone, emptyText, onOpen, extraRow, note }) {
+  const titleId = useId();
+  return (
+    <section aria-labelledby={titleId}>
+      <div className="gunluk-column-head">
+        <h2 id={titleId}>{title}</h2>
+        <span className="gunluk-tag">{entries.length} kayıt</span>
+        <span className={`gunluk-num ${tone}`}>{formatTRY(total)}</span>
+      </div>
+      {entries.length > 0 || extraRow ? (
+        <EntryRows entries={entries} onOpen={onOpen}>
+          {extraRow}
+        </EntryRows>
+      ) : (
+        <p className="gunluk-empty">{emptyText}</p>
+      )}
+      {note && <p className="gunluk-muted gunluk-column-note">{note}</p>}
+    </section>
+  );
+}
+
+function Card({ title, note, children }) {
+  const titleId = useId();
+  return (
+    <section className="gunluk-card" aria-labelledby={titleId}>
+      <h2 id={titleId}>{title}</h2>
+      <p className="gunluk-muted">{note}</p>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * Bir günün defteri. day: DayViewDto. oneBranch: tek mağaza seçili; o zaman sunucu banka ödemesini
+ * ve kesintisini vermez, ekran bunu söyler. canAdd: güne kayıt girilebilen açık kasa var.
+ * onDeposit, kasası seçilmemiş bankaya yatırmadır; kalan kasa işlemleri registerPanel'dedir.
+ */
+export default function DayBook({ day, oneBranch, canAdd, onOpen, onDeposit, registerPanel }) {
+  const { totals, income, expenses, transfers } = day;
+  const toBank = transfers.filter(({ type }) => BANK_TYPES.includes(type));
+  const inCash = transfers.filter(({ type }) => !BANK_TYPES.includes(type));
+  return (
+    <>
+      <Summary totals={totals} />
+      <div className="gunluk-card gunluk-book">
+        <Column
+          title="Gelir"
+          entries={income}
+          total={totals.sales}
+          tone="gunluk-in"
+          emptyText={`Bu gün için satış girilmemiş.${canAdd ? ' “Satış ekle” ile başlayın.' : ''}`}
+          onOpen={onOpen}
+        />
+        <Column
+          title="Gider"
+          entries={expenses}
+          total={totals.expenses}
+          tone="gunluk-out"
+          emptyText="Bu gün için gider girilmemiş."
+          onOpen={onOpen}
+          extraRow={
+            totals.commission > 0 && (
+              <li className="gunluk-row">
+                <span />
+                <span>
+                  <b>Banka kesintisi</b>{' '}
+                  <span className="gunluk-muted">Kart ödemelerinden bankanın kestiği</span>
+                </span>{' '}
+                <b className="gunluk-num">{formatTRY(totals.commission)}</b>
+              </li>
+            )
+          }
+          note={
+            oneBranch && 'Banka kesintisi mağazalara bölünmez, yalnızca “Tüm mağazalar” görünümünde yer alır.'
+          }
+        />
+      </div>
+      <div className="gunluk-two">
+        <Card title="Kasalar" note="Gün sonunda kasada olması gereken nakit">
+          <RegisterPanel registers={day.registers} {...registerPanel} />
+        </Card>
+        <div className="gunluk-stack">
+          <Card title="Bankaya yatanlar" note="Satış toplamına eklenmez, para yer değiştirir">
+            {toBank.length > 0 ? (
+              <EntryRows entries={toBank} onOpen={onOpen} />
+            ) : (
+              <p className="gunluk-empty">Bu gün bankaya yatan yok.</p>
+            )}
+            {oneBranch && (
+              <p className="gunluk-muted">Bankaların ödemeleri “Tüm mağazalar” görünümündedir.</p>
+            )}
+            {canAdd && (
+              <button type="button" className="btn btn-outline-secondary gunluk-row-btn" onClick={onDeposit}>
+                Kasadan bankaya yatır
+              </button>
+            )}
+          </Card>
+          {inCash.length > 0 && (
+            <Card title="Kasa hareketleri" note="Satış ya da gider sayılmaz">
+              <EntryRows entries={inCash} onOpen={onOpen} />
+            </Card>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

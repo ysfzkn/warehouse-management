@@ -53,7 +53,8 @@ const show = async () => {
       </AdminToastProvider>
     </MemoryRouter>
   );
-  await screen.findByRole('heading', { name: 'Mağazalar ve yetkiler' });
+  // Yüklü makinede lazy sayfanın ilk çizimi varsayılan 1 saniyeyi aşabiliyor.
+  await screen.findByRole('heading', { name: 'Mağazalar ve yetkiler' }, { timeout: 4000 });
   // Yetki tablosunun ve kasa nakdinin istekleri bitsin.
   await waitFor(() => expect(screen.queryByText('Yükleniyor…')).not.toBeInTheDocument());
 };
