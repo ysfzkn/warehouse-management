@@ -42,6 +42,8 @@ test.each([
 ])('%s gelince güncel hâlini yükleme çağrıları: %j', async (code, calls) => {
   const form = open();
   const onStale = jest.fn();
-  await act(async () => void (await form.current.save(() => Promise.reject(failure(409, code)), onStale)));
+  await act(
+    async () => void (await form.current.save(() => Promise.reject(failure(409, code)), { onStale }))
+  );
   expect(onStale.mock.calls).toEqual(calls);
 });

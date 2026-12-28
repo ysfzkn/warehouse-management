@@ -134,7 +134,9 @@ describe('yanıtı kaybolan ekleme', () => {
     write('Tutar (₺)', '100');
     ledgerApi.createEntry.mockRejectedValueOnce(lost());
     await press('Kaydet');
-    expect(screen.getByRole('alert')).toHaveTextContent('Sunucuya ulaşılamadı');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Yapılmış olabilir; bu pencerede yeniden “Kaydet”e basmanız güvenlidir, ikinci kayıt oluşmaz.'
+    );
     expect(onSaved).not.toHaveBeenCalled();
   };
 
@@ -181,9 +183,32 @@ describe('yanıtı kaybolan ekleme', () => {
     expect(screen.queryByRole('button', { name: 'Kaydet' })).not.toBeInTheDocument();
   });
 
-  test('pencere kapatılırsa sayfa verisi yenilenir', async () => {
+  test('sonraki deneme açıkça reddedilirse sunucunun sebebi görünür', async () => {
+    await sendAndLose();
+    ledgerApi.createEntry.mockRejectedValueOnce(answered(400, 'VALIDATION_002', 'Pasif banka seçilemez.'));
+    await press('Kaydet');
+    expect(screen.getByRole('alert')).toHaveTextContent(/^Pasif banka seçilemez\.$/);
+  });
+
+  test('ilk denemenin kaydedildiği anlaşıldıysa kapatmak "olabilir" uyarısı vermez', async () => {
+    await sendAndLose();
+    write('Tutar (₺)', '1000');
+    ledgerApi.createEntry.mockResolvedValue({ ...ENTRY, amount: 100 });
+    await press('Kaydet');
+    await press('Vazgeç');
+    expect(screen.queryByText(/kaydedilmiş olabilir/)).not.toBeInTheDocument();
+    expect(onReload).toHaveBeenCalledTimes(1);
+  });
+
+  // Yeniden açılan pencerenin requestId'si yenidir; uyarılmayan kişi aynı alacağı ikinci kez girer.
+  test('pencere kapatılırsa nereye bakılacağı söylenir ve sayfa verisi yenilenir', async () => {
     await sendAndLose();
     await press('Vazgeç');
+    expect(
+      screen.getByText(
+        'Devreden alacak kaydedilmiş olabilir. Yeniden girmeden önce Banka takibi ekranında bankanın bekleyen listesine bakın.'
+      )
+    ).toBeInTheDocument();
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onReload).toHaveBeenCalledTimes(1);
   });
@@ -195,6 +220,7 @@ describe('yanıtı kaybolan ekleme', () => {
     await press('Kaydet');
     expect(screen.getByRole('alert')).toHaveTextContent('Pasif banka seçilemez.');
     await press('Vazgeç');
+    expect(screen.queryByText(/kaydedilmiş olabilir/)).not.toBeInTheDocument();
     expect(onReload).not.toHaveBeenCalled();
   });
 });

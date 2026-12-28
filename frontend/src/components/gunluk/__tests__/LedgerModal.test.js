@@ -43,6 +43,78 @@ test('Tab ve Shift+Tab pencerenin uçlarında başa ve sona sarar', () => {
   expect(fireEvent.keyDown(button('Pasife al'), { key: 'Tab' })).toBe(true);
 });
 
+describe('odak pencereden çıkmışsa', () => {
+  const withPage = (modal) => (
+    <>
+      <button>Arkadaki düğme</button>
+      {modal}
+    </>
+  );
+
+  test('arka plana basmak alandaki odağı bozmaz', () => {
+    render(windowOf());
+    expect(fireEvent.mouseDown(screen.getByRole('presentation'))).toBe(false);
+    // Pencerenin içindeki basışlar (imleç, metin seçme) engellenmez.
+    expect(fireEvent.mouseDown(nameField())).toBe(true);
+  });
+
+  test('odak sayfadayken Esc kapatır, Tab pencereye döndürür', () => {
+    render(windowOf());
+    nameField().blur();
+    expect(document.body).toHaveFocus();
+    expect(fireEvent.keyDown(document.body, { key: 'Tab' })).toBe(false);
+    expect(nameField()).toHaveFocus();
+    nameField().blur();
+    fireEvent.keyDown(document.body, { key: 'Tab', shiftKey: true });
+    expect(button('Kaydet')).toHaveFocus();
+    button('Kaydet').blur();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test('arkadaki düğme odağı alamaz', () => {
+    render(withPage(windowOf()));
+    button('Arkadaki düğme').focus();
+    expect(screen.getByRole('dialog')).toHaveFocus();
+  });
+
+  test('üst üste iki pencerede yalnızca üstteki tepki verir', () => {
+    const closeTop = jest.fn();
+    const both = (topOpen) => (
+      <>
+        {windowOf()}
+        {topOpen && <LedgerModal title="Üstteki" onClose={closeTop} />}
+      </>
+    );
+    const { rerender } = render(both(false));
+    rerender(both(true));
+    const top = screen.getByRole('dialog', { name: 'Üstteki' });
+    expect(top).toHaveFocus();
+    fireEvent.keyDown(top, { key: 'Escape' });
+    expect(closeTop).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    rerender(both(false));
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  // Oturum uyarısı pencerenin üstünde açılır; Esc altındaki yazıyı silmemeli.
+  test('Günlük dışı bir pencere açıkken tepki vermez', () => {
+    render(
+      <>
+        {windowOf()}
+        <div role="dialog" aria-modal="true" aria-label="Oturum">
+          <button>Devam et</button>
+        </div>
+      </>
+    );
+    button('Devam et').focus();
+    expect(button('Devam et')).toHaveFocus();
+    fireEvent.keyDown(button('Devam et'), { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
 test('Esc ve Vazgeç kapatır, arka plana tıklamak kapatmaz', () => {
   render(windowOf());
   fireEvent.click(screen.getByRole('presentation'));

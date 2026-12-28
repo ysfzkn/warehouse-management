@@ -4,7 +4,8 @@ import { errorMessage, isStale, isUnanswered } from '../utils/ledgerApi';
 /**
  * Bir Günlük penceresinin gönderimi: aynı anda tek istek, sebebi pencerede gösterilen hata.
  * save, isteğin sonucuyla ya da hata olduysa null ile biter. Kayıt bu arada değişmişse
- * onStale(mesaj) çağrılır; güncel hâli yüklemek pencerenin işidir.
+ * onStale(mesaj) çağrılır; güncel hâli yüklemek pencerenin işidir. unansweredMessage, yapılıp
+ * yapılmadığı bilinmeyen gönderimde genel bağlantı hatasının yerine geçer.
  * mayBeSaved(): bir gönderimin yanıtı alınamadı, sunucuda yapılmış olabilir. close bu durumda
  * sayfa verisini de yeniler.
  */
@@ -14,7 +15,7 @@ export function useLedgerSave({ onClose, onReload }) {
   const running = useRef(false);
   const unanswered = useRef(false);
 
-  const save = async (request, onStale) => {
+  const save = async (request, { onStale, unansweredMessage } = {}) => {
     if (running.current) return null;
     running.current = true;
     setBusy(true);
@@ -22,9 +23,10 @@ export function useLedgerSave({ onClose, onReload }) {
     try {
       return await request();
     } catch (err) {
-      const message = errorMessage(err);
+      const lost = isUnanswered(err);
+      const message = (lost && unansweredMessage) || errorMessage(err);
       setError(message);
-      if (isUnanswered(err)) unanswered.current = true;
+      if (lost) unanswered.current = true;
       if (isStale(err) && onStale) await onStale(message);
       return null;
     } finally {

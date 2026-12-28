@@ -44,7 +44,7 @@ export default function RegisterModal({ branch, register, onSaved, onClose }) {
     setError(`${message} Güncel hâli yüklendi, kontrol edip yeniden kaydedin.`);
   };
   const store = async (body, message) => {
-    if (!(await save(() => ledgerApi.saveRegister(body), loadFresh))) return;
+    if (!(await save(() => ledgerApi.saveRegister(body), { onStale: loadFresh }))) return;
     toast.success(message);
     onSaved();
   };

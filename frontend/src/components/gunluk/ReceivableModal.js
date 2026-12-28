@@ -13,6 +13,9 @@ import LedgerField from './LedgerField';
 import LedgerModal from './LedgerModal';
 
 const TYPE = 'OPENING_RECEIVABLE';
+const MAY_BE_SAVED =
+  'Kaydın yapılıp yapılmadığı öğrenilemedi. Yapılmış olabilir; bu pencerede yeniden “Kaydet”e basmanız ' +
+  'güvenlidir, ikinci kayıt oluşmaz.';
 
 const formOf = ({ amount, date, bankId, description }) => ({
   amount: amountText(amount),
@@ -110,22 +113,37 @@ export default function ReceivableModal({ entry, bankId, onSaved, onClose, onRel
     };
     if (current) {
       const { id, version } = current;
-      if (await save(() => ledgerApi.updateEntry(id, { ...body, version }), loadFresh)) {
+      if (await save(() => ledgerApi.updateEntry(id, { ...body, version }), { onStale: loadFresh })) {
         finish('Kayıt düzeltildi.');
       }
       return;
     }
-    const saved = await save(() => ledgerApi.createEntry({ requestId, ...body }));
+    const saved = await save(() => ledgerApi.createEntry({ requestId, ...body }), {
+      unansweredMessage: MAY_BE_SAVED,
+    });
     if (!saved) return;
     if (mayBeSaved() && !sameValues(saved, body)) continueFromFirstAttempt(saved);
     else finish('Devreden alacak eklendi.');
+  };
+
+  /** Yeniden açılan pencere yeni requestId alır; uyarılmayan kişi aynı alacağı ikinci kez girebilir. */
+  const closeWindow = () => {
+    if (!current && mayBeSaved()) {
+      toast.warning(
+        'Devreden alacak kaydedilmiş olabilir. Yeniden girmeden önce Banka takibi ekranında bankanın ' +
+          'bekleyen listesine bakın.'
+      );
+    }
+    close();
   };
 
   const cancelEntry = async () => {
     setTried(true);
     if (!reason.trim()) return;
     const { id, version } = current;
-    if (await save(() => ledgerApi.cancelEntry(id, { reason: reason.trim(), version }), loadFresh)) {
+    if (
+      await save(() => ledgerApi.cancelEntry(id, { reason: reason.trim(), version }), { onStale: loadFresh })
+    ) {
       finish('Kayıt iptal edildi.');
     }
   };
@@ -160,7 +178,7 @@ export default function ReceivableModal({ entry, bankId, onSaved, onClose, onRel
   return (
     <LedgerModal
       title={current ? 'Devreden alacağı düzelt' : 'Devreden alacak ekle'}
-      onClose={close}
+      onClose={closeWindow}
       onSubmit={locked ? undefined : submit}
       busy={busy}
       error={error}

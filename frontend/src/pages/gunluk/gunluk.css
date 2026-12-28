@@ -163,6 +163,8 @@
 }
 
 .gunluk-lines li {
+  /* Gizli yazıların konum kutusu; yoksa sayfayı yana kaydırabilirler. */
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -175,6 +177,10 @@
   flex: 1 1 160px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.gunluk-cash {
+  font-weight: var(--font-semibold);
 }
 
 .gunluk-lines + .btn,

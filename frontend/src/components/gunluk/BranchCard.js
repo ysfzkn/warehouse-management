@@ -4,8 +4,26 @@ import { activeFirst, itemName } from '../../utils/ledgerItems';
 import { formatTRY } from '../../utils/money';
 import NamedButton from './NamedButton';
 
-/** Mağaza ve kasaları. onEdit ve onEditRegister verilmezse (yönetici değilse) yalnızca kasa eklenir. */
-export default function BranchCard({ branch, onEdit, onAddRegister, onEditRegister }) {
+const cashText = ({ id, openingDate }, { failed, balanceOf }) => {
+  if (failed) return 'alınamadı';
+  const balance = balanceOf(id);
+  if (balance === undefined) return 'yükleniyor…';
+  return balance === null ? `Açılış ${formatIsoDateTr(openingDate)}` : formatTRY(balance);
+};
+
+function RegisterCash({ register, cash }) {
+  const known = !cash.failed && typeof cash.balanceOf(register.id) === 'number';
+  return (
+    <span>
+      <span className="visually-hidden">Bugünkü nakit: </span>
+      <span className={known ? 'gunluk-num gunluk-cash' : 'gunluk-muted'}>{cashText(register, cash)}</span>
+    </span>
+  );
+}
+
+/** Mağaza ve kasaları. onEdit ve onEditRegister verilmezse (yönetici değilse) yalnızca kasa eklenir.
+ * cash: useTodayCash sonucu. */
+export default function BranchCard({ branch, cash, onEdit, onAddRegister, onEditRegister }) {
   const titleId = useId();
   return (
     <section className="gunluk-card" aria-labelledby={titleId}>
@@ -19,14 +37,8 @@ export default function BranchCard({ branch, onEdit, onAddRegister, onEditRegist
         <ul className="gunluk-lines">
           {activeFirst(branch.registers).map((register) => (
             <li key={register.id}>
-              <span>
-                <b className={register.active ? undefined : 'gunluk-muted'}>{itemName(register)}</b>
-                <br />
-                <span className="gunluk-muted">
-                  Açılış nakdi <span className="gunluk-num">{formatTRY(register.openingCash)}</span>,{' '}
-                  {formatIsoDateTr(register.openingDate)}
-                </span>
-              </span>
+              <b className={register.active ? undefined : 'gunluk-muted'}>{itemName(register)}</b>
+              {register.active && <RegisterCash register={register} cash={cash} />}
               {onEditRegister && (
                 <NamedButton action="Düzenle" name={register.name} onClick={() => onEditRegister(register)} />
               )}

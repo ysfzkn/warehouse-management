@@ -9,6 +9,13 @@ const enabled = (root, selector) =>
 
 const focusFirstField = (dialog) => (enabled(dialog, FIELDS)[0] ?? dialog).focus();
 
+/** Açık pencereler, açılış sırasıyla; klavyeye yalnızca sonuncusu tepki verir. */
+const openWindows = [];
+
+/** Oturum uyarısı gibi başka bir pencere açıkken klavye ve odak onundur. */
+const isBehindAnother = () =>
+  [...document.querySelectorAll('[aria-modal="true"]')].some((other) => !openWindows.includes(other));
+
 /**
  * Günlük'ün bütün pencereleri. Açılınca ilk alana odaklanır, odağı içeride tutar, kapanınca açan
  * düğmeye döndürür. busy iken her şey kilitlidir ve pencere kapanmaz. onSubmit verilmezse yalnızca
@@ -32,6 +39,8 @@ export default function LedgerModal({
 
   useEffect(() => {
     const openedBy = opener.current;
+    const box = dialog.current;
+    openWindows.push(box);
     focusFirstField(dialog.current);
     const warnBeforeLeaving = (event) => {
       if (!typed.current) return;
@@ -41,6 +50,7 @@ export default function LedgerModal({
     window.addEventListener('beforeunload', warnBeforeLeaving);
     return () => {
       window.removeEventListener('beforeunload', warnBeforeLeaving);
+      openWindows.splice(openWindows.indexOf(box), 1);
       openedBy?.focus?.();
     };
   }, []);
@@ -65,21 +75,34 @@ export default function LedgerModal({
     if (submits) dialog.current.querySelector('[aria-invalid="true"]')?.focus();
   }, [submits]);
 
-  const onKeyDown = (event) => {
-    if (event.key === 'Escape') {
-      event.stopPropagation();
-      if (!busy) onClose();
-    }
-    if (event.key !== 'Tab') return;
-    const stops = enabled(dialog.current, FOCUSABLE);
-    const [first, last] = [stops[0], stops[stops.length - 1]];
-    const active = document.activeElement;
-    const atEdge = event.shiftKey ? active === first || active === dialog.current : active === last;
-    if (!stops.length || atEdge) {
+  // Belgeden dinlenir: odak bir şekilde sayfaya düşse de Esc kapatır, Tab pencereye döndürür.
+  useEffect(() => {
+    const box = dialog.current;
+    const reacts = () => openWindows[openWindows.length - 1] === box && !isBehindAnother();
+    const onKeyDown = (event) => {
+      if (!['Escape', 'Tab'].includes(event.key) || !reacts()) return;
+      if (event.key === 'Escape') {
+        if (!busy) onClose();
+        return;
+      }
+      const stops = enabled(box, FOCUSABLE);
+      const [first, last] = [stops[0], stops[stops.length - 1]];
+      const active = document.activeElement;
+      const edges = event.shiftKey ? [first, box] : [last];
+      if (stops.length && box.contains(active) && !edges.includes(active)) return;
       event.preventDefault();
-      (event.shiftKey ? last : first)?.focus();
-    }
-  };
+      ((event.shiftKey ? last : first) ?? box).focus();
+    };
+    const onFocusIn = ({ target }) => {
+      if (reacts() && !box.contains(target)) box.focus();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('focusin', onFocusIn);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('focusin', onFocusIn);
+    };
+  }, [busy, onClose]);
 
   const submit = (event) => {
     event.preventDefault();
@@ -89,7 +112,14 @@ export default function LedgerModal({
   };
 
   return createPortal(
-    <div className="gunluk gunluk-overlay" role="presentation">
+    <div
+      className="gunluk gunluk-overlay"
+      role="presentation"
+      onMouseDown={(event) => {
+        // Arka plana basmak alandaki odağı ve imleci bozmasın.
+        if (event.target === event.currentTarget) event.preventDefault();
+      }}
+    >
       <div
         ref={dialog}
         className="gunluk-window"
@@ -97,7 +127,6 @@ export default function LedgerModal({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        onKeyDown={onKeyDown}
       >
         <form noValidate onSubmit={submit} onInput={() => (typed.current = true)}>
           <fieldset disabled={busy}>

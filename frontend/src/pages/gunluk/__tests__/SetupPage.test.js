@@ -54,9 +54,10 @@ const show = async () => {
     </MemoryRouter>
   );
   await screen.findByRole('heading', { name: 'Mağazalar ve yetkiler' });
-  // Yetki tablosunun isteği bitsin.
+  // Yetki tablosunun ve kasa nakdinin istekleri bitsin.
   await waitFor(() => expect(screen.queryByText('Yükleniyor…')).not.toBeInTheDocument());
 };
+const cashOf = (...registers) => ({ date: '2026-12-28', registers });
 const button = (name) => screen.getByRole('button', { name });
 const noButton = (name) => expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
 const press = (name) => act(async () => void fireEvent.click(button(name)));
@@ -67,11 +68,14 @@ const refused = (status, errorCode, message) =>
   Object.assign(new Error(message), { response: { status, data: { errorCode, message } } });
 
 beforeEach(() => {
-  ['me', 'setup', 'grants', 'saveBranch', 'saveRegister', 'saveBank', 'saveCategory'].forEach((name) =>
+  ['me', 'setup', 'day', 'grants', 'saveBranch', 'saveRegister', 'saveBank', 'saveCategory'].forEach((name) =>
     jest.spyOn(ledgerApi, name).mockResolvedValue({})
   );
   as({ admin: true });
   ledgerApi.setup.mockResolvedValue(SETUP);
+  ledgerApi.day.mockResolvedValue(
+    cashOf({ registerId: 12, balance: 12000 }, { registerId: 21, balance: 777 })
+  );
   ledgerApi.grants.mockResolvedValue([{ userId: 10, username: 'ayse', levels: { 2: 'VIEW' } }]);
 });
 
@@ -82,10 +86,7 @@ describe('yönetici', () => {
       within(region(name))
         .getAllByRole('listitem')
         .map((li) => li.textContent);
-    expect(lines('Merkez')).toEqual([
-      'Ana KasaAçılış nakdi ₺3.500,00, 01.12.2026Düzenle',
-      'Eski Kasa (pasif)Açılış nakdi ₺3.500,00, 01.12.2026Düzenle',
-    ]);
+    expect(lines('Merkez')).toEqual(['Ana KasaBugünkü nakit: ₺12.000,00Düzenle', 'Eski Kasa (pasif)Düzenle']);
     expect(lines('Bankalar')).toEqual([
       'Ziraat BankasıDevreden alacak ekleDüzenle',
       'Eski Banka (pasif)Düzenle',
@@ -105,6 +106,31 @@ describe('yönetici', () => {
     expect(ledgerApi.saveBranch).toHaveBeenCalledWith({ name: 'Merkez' });
     expect(within(region('Merkez')).getByText(/Henüz kasa yok/)).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  // İlk mağaza arkada gelince ekran değişir; açık pencere aynı kalmalı.
+  test('ilk mağaza yüklenirken açık pencere, yazılanlar ve hatası yerinde kalır', async () => {
+    ledgerApi.setup.mockResolvedValue({ ...SETUP, branches: [] });
+    await show();
+    await press('Mağaza ekle');
+    write('Mağaza adı', 'Çarşı');
+    ledgerApi.saveBranch.mockRejectedValue(new Error('Network Error'));
+    await press('Kaydet');
+    const dialog = screen.getByRole('dialog');
+    ledgerApi.setup.mockResolvedValue({ ...SETUP, branches: [MERKEZ] });
+    await act(async () => void window.dispatchEvent(new Event('focus')));
+    expect(region('Merkez')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(field('Mağaza adı')).toHaveValue('Çarşı');
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Sunucuya ulaşılamadı');
+  });
+
+  test('arkadan başka bir pencere açılırsa yazılanlar ona taşınmaz', async () => {
+    await show();
+    await press('Banka ekle');
+    write('Banka adı', 'Garanti');
+    await press('Gider türü ekle');
+    expect(field('Gider türü adı')).toHaveValue('');
   });
 
   test('adı boş bırakılan kaydedilmez, sunucunun reddi pencerede görünür', async () => {
@@ -203,8 +229,96 @@ describe('mağazayı yöneten kişi', () => {
     as({ levels: { 1: 'MANAGE', 2: 'VIEW' } });
     await show();
     expect(screen.getAllByRole('region')).toEqual([region('Merkez')]);
+    // Yanıt, yalnızca görebildiği Çarşı'nın kasasını da taşır; bu ekranda yeri yoktur.
+    expect(await within(region('Merkez')).findByText('₺12.000,00')).toBeInTheDocument();
+    expect(screen.queryByText('₺777,00')).not.toBeInTheDocument();
     expect(screen.getAllByRole('button')).toEqual([button('Kasa ekle: Merkez')]);
     expect(ledgerApi.grants).not.toHaveBeenCalled();
+  });
+});
+
+describe('kasalardaki bugünkü nakit', () => {
+  const merkez = () => within(region('Merkez'));
+  const refresh = async () => {
+    ledgerApi.setup.mockResolvedValue({ ...SETUP });
+    await act(async () => void window.dispatchEvent(new Event('focus')));
+  };
+
+  test('bütün kasalar için tek istekle, sunucunun bugünüyle sorulur', async () => {
+    await show();
+    expect(await merkez().findByText('₺12.000,00')).toBeInTheDocument();
+    expect(ledgerApi.day.mock.calls).toEqual([[{ date: '2026-12-28' }]]);
+  });
+
+  test('beklerken sıfır gösterilmez, sayfa kullanılır', async () => {
+    ledgerApi.day.mockReturnValue(new Promise(() => {}));
+    await show();
+    expect(merkez().getByText('yükleniyor…')).toBeInTheDocument();
+    expect(screen.queryByText(/₺/)).not.toBeInTheDocument();
+    await press('Kasa ekle: Merkez');
+    expect(field('Kasa adı')).toBeEnabled();
+  });
+
+  test('alınamazsa sessizce söylenir ve yeniden denenir', async () => {
+    ledgerApi.day.mockRejectedValueOnce(new Error('Network Error'));
+    await show();
+    expect(await merkez().findByText('alınamadı')).toBeInTheDocument();
+    expect(screen.queryByText(/₺/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await press('Yeniden dene');
+    expect(await merkez().findByText('₺12.000,00')).toBeInTheDocument();
+    noButton('Yeniden dene');
+  });
+
+  test('yanıtta olmayan kasanın açılış tarihi görünür', async () => {
+    ledgerApi.day.mockResolvedValue(cashOf());
+    await show();
+    expect(await merkez().findByText('Açılış 01.12.2026')).toBeInTheDocument();
+  });
+
+  test('kayıttan sonra yenilenir', async () => {
+    await show();
+    await press('Düzenle: Ana Kasa');
+    ledgerApi.setup.mockResolvedValue({ ...SETUP });
+    ledgerApi.day.mockResolvedValue(cashOf({ registerId: 12, balance: 12500 }));
+    await press('Kaydet');
+    expect(await merkez().findByText('₺12.500,00')).toBeInTheDocument();
+  });
+
+  test('yeni kasa, kendi nakdi gelene kadar açılış tarihiyle değil beklemede görünür', async () => {
+    await show();
+    expect(await merkez().findByText('₺12.000,00')).toBeInTheDocument();
+    ledgerApi.day.mockReturnValue(new Promise(() => {}));
+    const registers = [...MERKEZ.registers, register(13, 1, 'Yeni Kasa')];
+    ledgerApi.setup.mockResolvedValue({ ...SETUP, branches: [{ ...MERKEZ, registers }] });
+    await act(async () => void window.dispatchEvent(new Event('focus')));
+    expect(merkez().getByText('yükleniyor…')).toBeInTheDocument();
+    expect(merkez().getByText('₺12.000,00')).toBeInTheDocument();
+  });
+
+  test('yenileme başarısızsa eskimiş tutar doğruymuş gibi durmaz', async () => {
+    await show();
+    expect(await merkez().findByText('₺12.000,00')).toBeInTheDocument();
+    ledgerApi.day.mockRejectedValue(new Error('Network Error'));
+    await refresh();
+    expect(await merkez().findByText('alınamadı')).toBeInTheDocument();
+    expect(screen.queryByText('₺12.000,00')).not.toBeInTheDocument();
+  });
+
+  test('geç gelen eski yanıt yenisinin üstüne yazmaz', async () => {
+    let old;
+    ledgerApi.day.mockReturnValueOnce(new Promise((resolve) => (old = resolve)));
+    await show();
+    await refresh();
+    expect(await merkez().findByText('₺12.000,00')).toBeInTheDocument();
+    await act(async () => old(cashOf({ registerId: 12, balance: 1 })));
+    expect(merkez().getByText('₺12.000,00')).toBeInTheDocument();
+  });
+
+  test('etkin kasa yoksa sorulmaz', async () => {
+    ledgerApi.setup.mockResolvedValue({ ...SETUP, branches: [{ ...MERKEZ, registers: [] }] });
+    await show();
+    expect(ledgerApi.day).not.toHaveBeenCalled();
   });
 });
 

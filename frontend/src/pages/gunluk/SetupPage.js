@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useAdminToast } from '../../components/AdminToast';
 import EmptyState from '../../components/EmptyState';
 import BranchCard from '../../components/gunluk/BranchCard';
@@ -9,6 +9,7 @@ import NameModal from '../../components/gunluk/NameModal';
 import ReceivableModal from '../../components/gunluk/ReceivableModal';
 import RegisterModal from '../../components/gunluk/RegisterModal';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
+import { useTodayCash } from '../../hooks/useTodayCash';
 import { activeFirst } from '../../utils/ledgerItems';
 
 /**
@@ -18,45 +19,48 @@ import { activeFirst } from '../../utils/ledgerItems';
 export default function SetupPage() {
   const { me, setup, reload } = useLedgerSetup();
   const toast = useAdminToast();
-  // Açık pencere: { Modal, ...props }
+  // Açık pencere: { Modal, props, key }
   const [open, setOpen] = useState(null);
+  const opened = useRef(0);
   const branches = activeFirst(
     me.admin ? setup.branches : setup.branches.filter(({ level }) => level === 'MANAGE')
   );
 
+  const cash = useTodayCash({
+    enabled: branches.some(({ registers }) => registers.some(({ active }) => active)),
+  });
+
+  // Her açılış yeni pencere: arkadan açılan bir başkası öncekinin yazılarını devralmasın.
+  const show = (Modal, props) => {
+    opened.current += 1;
+    setOpen({ Modal, props, key: opened.current });
+  };
   const close = () => setOpen(null);
   const saved = async () => {
     close();
     if (!(await reload())) toast.warning('Kaydedildi ama liste yenilenemedi. Sayfayı yenileyin.');
   };
-  const openName = (kind) => (item) => setOpen({ Modal: NameModal, kind, item, onSaved: saved });
-  const openRegister = (branch) => (register) =>
-    setOpen({ Modal: RegisterModal, branch, register, onSaved: saved });
+  const openName = (kind) => (item) => show(NameModal, { kind, item, onSaved: saved });
+  const openRegister = (branch) => (register) => show(RegisterModal, { branch, register, onSaved: saved });
   // Devreden alacak bu sayfada listelenmez; kayıttan sonra yenilenecek bir şey yoktur.
   const openReceivable = (bank) =>
-    setOpen({ Modal: ReceivableModal, bankId: bank.id, onSaved: close, onReload: reload });
+    show(ReceivableModal, { bankId: bank.id, onSaved: close, onReload: reload });
 
-  const { Modal, ...modalProps } = open ?? {};
-  const modal = Modal && <Modal {...modalProps} onClose={close} />;
-
-  if (me.admin && !branches.length) {
-    return (
-      <>
-        <h1>Mağazalar ve yetkiler</h1>
-        <div className="gunluk-card">
-          <EmptyState
-            icon="fas fa-store"
-            title="Önce mağazanızı ekleyin"
-            description="Satış ve gider girmek için bir mağaza ve o mağazada bir kasa gerekir."
-            actionLabel="Mağaza ekle"
-            onAction={() => openName('branch')()}
-          />
-        </div>
-        {modal}
-      </>
-    );
-  }
-  return (
+  const firstSetup = (
+    <>
+      <h1>Mağazalar ve yetkiler</h1>
+      <div className="gunluk-card">
+        <EmptyState
+          icon="fas fa-store"
+          title="Önce mağazanızı ekleyin"
+          description="Satış ve gider girmek için bir mağaza ve o mağazada bir kasa gerekir."
+          actionLabel="Mağaza ekle"
+          onAction={() => openName('branch')()}
+        />
+      </div>
+    </>
+  );
+  const definitions = (
     <>
       <div className="gunluk-bar">
         <h1 className="gunluk-grow">Mağazalar ve yetkiler</h1>
@@ -66,11 +70,20 @@ export default function SetupPage() {
           </button>
         )}
       </div>
+      {cash.failed && (
+        <div className="gunluk-bar gunluk-muted" role="status">
+          Kasalardaki bugünkü nakit alınamadı.
+          <button type="button" className="btn btn-outline-secondary" onClick={cash.retry}>
+            Yeniden dene
+          </button>
+        </div>
+      )}
       <div className="gunluk-two">
         {branches.map((branch) => (
           <BranchCard
             key={branch.id}
             branch={branch}
+            cash={cash}
             onAddRegister={() => openRegister(branch)()}
             onEdit={me.admin ? () => openName('branch')(branch) : undefined}
             onEditRegister={me.admin ? openRegister(branch) : undefined}
@@ -109,7 +122,13 @@ export default function SetupPage() {
           </div>
         </>
       )}
-      {modal}
+    </>
+  );
+  // Pencere tek yerde çizilir: ilk mağaza arkada gelip ekranı değiştirince sökülmesin.
+  return (
+    <>
+      {me.admin && !branches.length ? firstSetup : definitions}
+      {open && <open.Modal key={open.key} {...open.props} onClose={close} />}
     </>
   );
 }
