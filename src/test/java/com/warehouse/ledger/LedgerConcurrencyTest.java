@@ -1,6 +1,8 @@
 package com.warehouse.ledger;
 
 import com.warehouse.dto.ledger.CancelRequest;
+import com.warehouse.dto.ledger.DayClosingDto;
+import com.warehouse.dto.ledger.DayClosingRequest;
 import com.warehouse.dto.ledger.LedgerEntryDto;
 import com.warehouse.entity.ledger.Bank;
 import com.warehouse.entity.ledger.Branch;
@@ -17,6 +19,7 @@ import com.warehouse.repository.ledger.DayClosingRepository;
 import com.warehouse.repository.ledger.LedgerEntryRepository;
 import com.warehouse.repository.ledger.LedgerHistoryRepository;
 import com.warehouse.service.ledger.CashBalanceService;
+import com.warehouse.service.ledger.DayClosingService;
 import com.warehouse.service.ledger.LedgerEntryService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -67,6 +70,8 @@ class LedgerConcurrencyTest extends LedgerTestBase {
 
     @Autowired
     private LedgerEntryService entryService;
+    @Autowired
+    private DayClosingService closingService;
     @SpyBean
     private CashBalanceService cashBalanceService;
     @Autowired
@@ -209,6 +214,45 @@ class LedgerConcurrencyTest extends LedgerTestBase {
                 () -> branchGrantRepository.findById(grant.getId()).orElseThrow().setLevel(LedgerLevel.VIEW));
 
         assertThat(outcome).isEqualTo(ErrorCode.UNAUTHORIZED_ACTION);
+    }
+
+    /**
+     * Eski günü kapatan beklerken daha yeni gün kapanmış olabilir; fark kaydı kilitli günün
+     * bakiyesini değiştirirdi.
+     */
+    @Test
+    void waitingCloseSeesTheLaterDayClosedMeanwhile() {
+        Object outcome = whileHolding(() -> cashBalanceService.lock(kasa.getId()),
+                () -> closingService.close(new DayClosingRequest(kasa.getId(), TODAY.minusDays(1),
+                        new BigDecimal("950"), new BigDecimal("1000"))),
+                () -> close(kasa));
+
+        assertThat(outcome).isEqualTo(ErrorCode.LEDGER_DAY_LOCKED);
+        assertThat(entries()).isEmpty();
+        assertThat(dayClosingRepository.findAll())
+                .filteredOn(closing -> closing.getClosedBy().equals(USER))
+                .singleElement()
+                .satisfies(closing -> assertThat(closing.getClosingDate()).isEqualTo(TODAY));
+    }
+
+    /** Gün yeniden kapandığı için tarih denetimi yetmez; eldeki eski satır hâlâ "açılmamış" görünür. */
+    @Test
+    void waitingReopenSeesTheDayReopenedAndClosedAgainMeanwhile() {
+        DayClosingDto closed = closingService.close(new DayClosingRequest(kasa.getId(), TODAY,
+                new BigDecimal("1000"), new BigDecimal("1000")));
+
+        Object outcome = whileHolding(() -> cashBalanceService.lock(kasa.getId()),
+                () -> closingService.reopen(closed.id(), new CancelRequest("İkinci", null)),
+                () -> {
+                    DayClosing first = dayClosingRepository.findById(closed.id()).orElseThrow();
+                    first.setReopenedAt(TODAY.atTime(13, 0));
+                    // Yenisinden önce yazılmalı: kasada günde tek geçerli kapanış olabilir.
+                    dayClosingRepository.saveAndFlush(first);
+                    close(kasa);
+                });
+
+        assertThat(outcome).isEqualTo(ErrorCode.INVALID_VALUE);
+        assertThat(historyRepository.findAll()).noneMatch(change -> change.getChangedBy().equals(USER));
     }
 
     /** Beklerken başka kasaya taşınan kaydın yeni kasası kilitli değildir. */

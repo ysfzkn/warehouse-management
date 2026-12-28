@@ -24,6 +24,9 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long> 
 
     Optional<LedgerEntry> findByCreatedByAndRequestId(String createdBy, UUID requestId);
 
+    /** Bir gün kapanışının geçerli kasa farkı hareketi; sayım tuttuysa yoktur. */
+    Optional<LedgerEntry> findByClosingIdAndCancelledAtIsNull(Long closingId);
+
     /**
      * Kasanın nakdinde her günün net değişimi, eskiden yeniye. İptaller ile kartla ve havaleyle
      * yapılanlar sayılmaz; kasaya giren aktarım artı, diğerleri türün yönündedir.

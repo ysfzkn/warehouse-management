@@ -39,6 +39,11 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import static com.warehouse.service.ledger.LedgerChecks.MAX_TEXT_LENGTH;
+import static com.warehouse.service.ledger.LedgerChecks.found;
+import static com.warehouse.service.ledger.LedgerChecks.invalid;
+import static com.warehouse.service.ledger.LedgerChecks.required;
+import static com.warehouse.service.ledger.LedgerChecks.validReason;
 import static com.warehouse.service.ledger.LedgerEntryLocks.registersOf;
 
 /**
@@ -55,7 +60,6 @@ import static com.warehouse.service.ledger.LedgerEntryLocks.registersOf;
 @Service
 public class LedgerEntryService {
 
-    private static final int MAX_DESCRIPTION_LENGTH = 300;
     private static final String STALE = "Bu kayıt siz açtıktan sonra değişti. Yenileyip tekrar deneyin.";
 
     private final LedgerAccess access;
@@ -415,36 +419,13 @@ public class LedgerEntryService {
         if (type == LedgerEntryType.CASH_IN || type == LedgerEntryType.CASH_OUT) {
             required(description, "Açıklama");
         }
-        if (description != null && description.length() > MAX_DESCRIPTION_LENGTH) {
-            throw invalid("Açıklama en fazla " + MAX_DESCRIPTION_LENGTH + " karakter olabilir. Kısaltın.");
+        if (description != null && description.length() > MAX_TEXT_LENGTH) {
+            throw invalid("Açıklama en fazla " + MAX_TEXT_LENGTH + " karakter olabilir. Kısaltın.");
         }
         return description;
     }
 
-    private static String validReason(String raw) {
-        String reason = required(raw == null || raw.isBlank() ? null : raw.strip(), "Sebep");
-        if (reason.length() > MAX_DESCRIPTION_LENGTH) {
-            throw invalid("Sebep en fazla " + MAX_DESCRIPTION_LENGTH + " karakter olabilir. Kısaltın.");
-        }
-        return reason;
-    }
-
     private static WarehouseManagementException stale() {
         return new WarehouseManagementException(ErrorCode.LEDGER_STALE, STALE);
-    }
-
-    private static <T> T required(T value, String field) {
-        if (value == null) {
-            throw new WarehouseManagementException(ErrorCode.REQUIRED_FIELD_MISSING, field);
-        }
-        return value;
-    }
-
-    private static <T> T found(Optional<T> record) {
-        return record.orElseThrow(() -> new WarehouseManagementException(ErrorCode.RESOURCE_NOT_FOUND));
-    }
-
-    private static WarehouseManagementException invalid(String message) {
-        return new WarehouseManagementException(ErrorCode.INVALID_VALUE, message);
     }
 }
