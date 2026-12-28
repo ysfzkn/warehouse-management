@@ -195,7 +195,7 @@ public class LedgerEntryService {
         if (!registersOf(entry).stream().map(CashRegister::getId).allMatch(locked::contains)) {
             throw stale();
         }
-        locks.lockOf(entry, locks.currentFacts()).ifPresent(lock -> {
+        locks.lockOf(entry, locks.factsFor(List.of(entry))).ifPresent(lock -> {
             throw new WarehouseManagementException(lock.code(), lock.message());
         });
         if (!entry.getVersion().equals(version)) {

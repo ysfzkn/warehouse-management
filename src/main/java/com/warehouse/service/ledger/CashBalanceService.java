@@ -8,6 +8,7 @@ import com.warehouse.exception.ErrorCode;
 import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.repository.ledger.CashRegisterRepository;
 import com.warehouse.repository.ledger.DayClosingRepository;
+import com.warehouse.repository.ledger.DayClosingRepository.LastClosing;
 import com.warehouse.repository.ledger.LedgerEntryRepository;
 import com.warehouse.repository.ledger.LedgerEntryRepository.DailyNet;
 import jakarta.persistence.EntityManager;
@@ -21,8 +22,10 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -95,11 +98,25 @@ public class CashBalanceService {
 
     /** Geri açılmamış en son kapanışın günü; o gün ve öncesi kilitlidir. */
     public Optional<LocalDate> lockedThrough(Long registerId) {
-        return closingRepository.findLockedThrough(registerId);
+        return Optional.ofNullable(lockedThrough(List.of(registerId)).get(registerId));
+    }
+
+    /** {@link #lockedThrough(Long)}, birçok kasa için tek sorguda. Hiç kapanmamış kasa haritada yoktur. */
+    public Map<Long, LocalDate> lockedThrough(Collection<Long> registerIds) {
+        if (registerIds.isEmpty()) {
+            return Map.of();
+        }
+        return closingRepository.findLockedThrough(registerIds).stream()
+                .collect(Collectors.toUnmodifiableMap(LastClosing::getRegisterId, LastClosing::getClosingDate));
     }
 
     public boolean isLocked(Long registerId, LocalDate date) {
-        return lockedThrough(registerId).filter(closed -> !date.isAfter(closed)).isPresent();
+        return isLocked(lockedThrough(registerId).orElse(null), date);
+    }
+
+    /** @param lockedThrough kasanın en son kapanışının günü; hiç kapanmadıysa {@code null} */
+    static boolean isLocked(LocalDate lockedThrough, LocalDate date) {
+        return lockedThrough != null && !date.isAfter(lockedThrough);
     }
 
     public void assertUnlocked(Long registerId, LocalDate date) {

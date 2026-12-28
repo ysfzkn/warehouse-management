@@ -84,14 +84,14 @@ class LedgerSetupServiceTest extends LedgerTestBase {
         assertThat(setup.branches().get(0).level()).isEqualTo(RECORD);
         assertThat(setup.branches().get(0).registers()).extracting(RegisterDto::name).containsExactly("Merkez kasa");
         assertThat(setup.branches().get(0).registers().get(0).openingEditable()).isFalse();
-        assertThat(setupService.me()).isEqualTo(new LedgerMeDto(false, true, Map.of(merkez.getId(), RECORD)));
+        assertThat(setupService.me()).isEqualTo(new LedgerMeDto(false, true, Map.of(merkez.getId(), RECORD), TODAY));
     }
 
     @Test
     void personWithoutGrantsGetsNothingButCanAskWhoTheyAre() {
         login("yabanci", "STOCK_IN");
 
-        assertThat(setupService.me()).isEqualTo(new LedgerMeDto(false, false, Map.of()));
+        assertThat(setupService.me()).isEqualTo(new LedgerMeDto(false, false, Map.of(), TODAY));
         assertThat(setupService.setup()).isEqualTo(new LedgerSetupDto(List.of(), List.of(), List.of()));
     }
 

@@ -136,20 +136,36 @@ public class DayClosingService {
     }
 
     /**
-     * İsteyen kişiye göre; görünürlüğü çağıran denetler. Lazy alanlar okunduğu için bir işlemin
-     * içinden çağrılır.
+     * Kişi bu günü şimdi kapatabilir mi; {@link #close} aynı koşulları ayrı ayrı sebep söyleyerek
+     * denetler. Kasanın kilidi ve kişinin mağazadaki seviyesi listeler için toplu okunup verilir.
      */
+    boolean isClosable(CashRegister register, LocalDate date, LocalDate lockedThrough, LedgerLevel level) {
+        return level == LedgerLevel.MANAGE && isActive(register)
+                && !date.isAfter(clock.today()) && !date.isBefore(register.getOpeningDate())
+                && !CashBalanceService.isLocked(lockedThrough, date);
+    }
+
+    /**
+     * Görünürlüğü çağıran denetler. Lazy alanlar okunduğu için bir işlemin içinden çağrılır.
+     *
+     * @param lockedThrough kasanın geri açılmamış en son kapanışının günü, yoksa {@code null}
+     * @param level         isteyen kişinin kasanın mağazasındaki seviyesi, yoksa {@code null}
+     */
+    static DayClosingDto toDto(DayClosing closing, LocalDate lockedThrough, LedgerLevel level) {
+        boolean reopenable = closing.getReopenedAt() == null && closing.getClosingDate().equals(lockedThrough)
+                && level == LedgerLevel.MANAGE;
+        BigDecimal expected = closing.getExpected().setScale(LedgerAmounts.DECIMALS);
+        BigDecimal counted = closing.getCounted().setScale(LedgerAmounts.DECIMALS);
+        return new DayClosingDto(closing.getId(), closing.getRegister().getId(), closing.getClosingDate(), expected,
+                counted, counted.subtract(expected), closing.getClosedBy(), closing.getClosedAt(), reopenable);
+    }
+
+    /** {@link #toDto(DayClosing, LocalDate, LedgerLevel)}, kilidi ve seviyeyi kendisi okuyarak. */
     @Transactional(readOnly = true)
     public DayClosingDto toDto(DayClosing closing) {
         CashRegister register = closing.getRegister();
-        boolean reopenable = closing.getReopenedAt() == null && isLatest(closing)
-                && access.levelFor(register.getBranch().getId())
-                .filter(level -> level.covers(LedgerLevel.MANAGE))
-                .isPresent();
-        BigDecimal expected = closing.getExpected().setScale(LedgerAmounts.DECIMALS);
-        BigDecimal counted = closing.getCounted().setScale(LedgerAmounts.DECIMALS);
-        return new DayClosingDto(closing.getId(), register.getId(), closing.getClosingDate(), expected, counted,
-                counted.subtract(expected), closing.getClosedBy(), closing.getClosedAt(), reopenable);
+        return toDto(closing, cashBalance.lockedThrough(register.getId()).orElse(null),
+                access.levelFor(register.getBranch().getId()).orElse(null));
     }
 
     /** Kilitten önce ve sonra sorulur: yetki, kilit beklenirken düşürülmüş olabilir. */
@@ -197,9 +213,13 @@ public class DayClosingService {
 
     /** Kapatırken çıkan fazla, pasif kasada hiçbir hareketle çıkarılamazdı. */
     private static void requireActive(CashRegister register) {
-        if (!register.isActive() || !register.getBranch().isActive()) {
+        if (!isActive(register)) {
             throw invalid("Pasif kasanın ya da mağazanın günü kapatılamaz. Önce yeniden etkinleştirin.");
         }
+    }
+
+    private static boolean isActive(CashRegister register) {
+        return register.isActive() && register.getBranch().isActive();
     }
 
     private static BigDecimal validCounted(BigDecimal counted) {

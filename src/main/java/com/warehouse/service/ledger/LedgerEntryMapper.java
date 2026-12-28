@@ -25,12 +25,12 @@ public class LedgerEntryMapper {
     }
 
     public LedgerEntryDto toDto(LedgerEntry entry) {
-        return toDto(entry, locks.currentFacts());
+        return toDto(entry, locks.factsFor(List.of(entry)));
     }
 
     /** Sırayı korur; yetki ve kilit bilgisi satır başına değil bir kez okunur. */
     public List<LedgerEntryDto> toDtos(List<LedgerEntry> entries) {
-        LedgerEntryLocks.Facts facts = locks.currentFacts();
+        LedgerEntryLocks.Facts facts = locks.factsFor(entries);
         return entries.stream().map(entry -> toDto(entry, facts)).toList();
     }
 

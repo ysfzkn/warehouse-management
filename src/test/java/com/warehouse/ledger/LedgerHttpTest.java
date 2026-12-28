@@ -31,13 +31,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Düzeltme, iptal, geçmiş, gün kapatma ve banka ödemesi uçları HTTP üzerinden: istek gövdesi
- * alanlara bağlanmalı ve reddin sebebi doğru durum koduyla dönmeli. Servis testleri ikisini de görmez.
+ * Düzeltme, iptal, geçmiş, gün kapatma, banka ödemesi ve okuma uçları HTTP üzerinden: istek gövdesi
+ * ve parametreler alanlara bağlanmalı ve reddin sebebi doğru durum koduyla dönmeli. Servis testleri ikisini de görmez.
  */
 @AutoConfigureMockMvc
 class LedgerHttpTest extends LedgerTestBase {
 
     private static final String ENTRIES = "/api/admin/gunluk/entries/";
+    private static final String LIST = "/api/admin/gunluk/entries";
+    private static final String DAY = "/api/admin/gunluk/day";
+    private static final String SUMMARY = "/api/admin/gunluk/expenses/summary";
     private static final String CLOSINGS = "/api/admin/gunluk/closings";
     private static final String PENDING = "/api/admin/gunluk/pending";
     private static final String SETTLEMENTS = "/api/admin/gunluk/settlements";
@@ -162,6 +165,49 @@ class LedgerHttpTest extends LedgerTestBase {
         send("ADMIN", "admin", post(settlement + "/cancel"), cancel)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.entry.cancelReason").value("Yanlış"));
+    }
+
+    @Test
+    void theDayTheListAndTheSummaryAreRead() throws Exception {
+        send("FINANCE", "kayitci", get(DAY).param("date", "2026-12-28"), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.date").value("2026-12-28"))
+                .andExpect(jsonPath("$.totals.cashSales").value(100.0))
+                .andExpect(jsonPath("$.income[0].id").value(sale.id()))
+                .andExpect(jsonPath("$.registers[0].registerId").value(kasa.getId()))
+                .andExpect(jsonPath("$.registers[0].closable").value(false))
+                .andExpect(jsonPath("$.registers[0].locked").value(false));
+        send("FINANCE", "kayitci", get(LIST).param("from", "2026-12-01").param("to", "2026-12-28")
+                .param("registerId", kasa.getId().toString()).param("type", "SALE").param("method", "CASH")
+                .param("createdBy", "admin").param("q", "").param("bankId", "")
+                .param("includeCancelled", "true").param("size", "1"), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].id").value(sale.id()))
+                .andExpect(jsonPath("$.size").value(1))
+                .andExpect(jsonPath("$.metadata.totals.sales").value(100.0));
+        send("FINANCE", "kayitci", get(LIST + "/creators"), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0]").value("admin"));
+        send("FINANCE", "kayitci", get(SUMMARY).param("from", "2026-12-01"), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(0.0))
+                .andExpect(jsonPath("$.lines").isEmpty());
+    }
+
+    @Test
+    void aReadAnswersMissingOrBadRequest() throws Exception {
+        String branchId = kasa.getBranch().getId().toString();
+
+        send("FINANCE", "yabanci", get(DAY).param("date", "2026-12-28").param("branchId", branchId), null)
+                .andExpect(status().isNotFound());
+        send("FINANCE", "yabanci", get(LIST).param("branchId", branchId), null).andExpect(status().isNotFound());
+        send("FINANCE", "yabanci", get(SUMMARY).param("branchId", branchId), null).andExpect(status().isNotFound());
+        send("ADMIN", "admin", get(DAY), null).andExpect(status().isBadRequest());
+        send("ADMIN", "admin", get(DAY).param("date", "28.12.2026"), null).andExpect(status().isBadRequest());
+        send("ADMIN", "admin", get(LIST).param("from", "28.12.2026"), null).andExpect(status().isBadRequest());
+        send("ADMIN", "admin", get(LIST).param("type", "YOK"), null).andExpect(status().isBadRequest());
+        send("ADMIN", "admin", get(LIST).param("from", "2026-12-28").param("to", "2026-12-01"), null)
+                .andExpect(status().isBadRequest());
     }
 
     private ResultActions send(String role, String username, MockHttpServletRequestBuilder request, String body)

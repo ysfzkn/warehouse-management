@@ -91,7 +91,7 @@ public class LedgerSetupService {
     }
 
     public LedgerMeDto me() {
-        return new LedgerMeDto(access.isAdmin(), access.hasAnyAccess(), access.levels());
+        return new LedgerMeDto(access.isAdmin(), access.hasAnyAccess(), access.levels(), clock.today());
     }
 
     /** Günlük yetkisi olmayan kişiye banka ve gider türü adları da verilmez. */

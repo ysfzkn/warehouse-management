@@ -11,13 +11,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.EnumSet;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.BiPredicate;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /** Bir hareketin isteyen kişi tarafından neden düzeltilemeyeceği ve iptal edilemeyeceği. */
@@ -45,15 +44,15 @@ public class LedgerEntryLocks {
     }
 
     /**
-     * Kuralın baktığı, kayıttan bağımsız bilgiler; şu an veritabanından okunur. Bir listenin
-     * bütün satırları için bir kez alınır: her kasanın kilidi yalnızca ilk satırında sorulur.
+     * Kuralın baktığı bilgiler; şu an veritabanından okunur. Bir listenin bütün satırları için
+     * bir kez alınır: sorgu sayısı satır sayısıyla artmaz.
      */
-    Facts currentFacts() {
-        Map<Long, Optional<LocalDate>> lockedThrough = new HashMap<>();
-        return new Facts(access.levels(), (registerId, date) -> lockedThrough
-                .computeIfAbsent(registerId, cashBalance::lockedThrough)
-                .filter(closed -> !date.isAfter(closed))
-                .isPresent());
+    Facts factsFor(List<LedgerEntry> entries) {
+        Set<Long> registerIds = entries.stream()
+                .flatMap(entry -> registersOf(entry).stream())
+                .map(CashRegister::getId)
+                .collect(Collectors.toSet());
+        return new Facts(access.levels(), cashBalance.lockedThrough(registerIds));
     }
 
     /**
@@ -68,7 +67,8 @@ public class LedgerEntryLocks {
             return Optional.of(new Lock(ErrorCode.LEDGER_ALREADY_SETTLED, SETTLED));
         }
         if (registersOf(entry).stream()
-                .anyMatch(register -> facts.dayLocked().test(register.getId(), entry.getEntryDate()))) {
+                .anyMatch(register -> CashBalanceService.isLocked(
+                        facts.lockedThrough().get(register.getId()), entry.getEntryDate()))) {
             return Optional.of(new Lock(ErrorCode.LEDGER_DAY_LOCKED, DAY_CLOSED));
         }
         if (SYSTEM_TYPES.contains(entry.getType())) {
@@ -114,9 +114,9 @@ public class LedgerEntryLocks {
     }
 
     /**
-     * @param levels    isteyen kişinin gördüğü mağazalar ve seviyesi
-     * @param dayLocked kasanın o günü kapalı mı
+     * @param levels        isteyen kişinin gördüğü mağazalar ve seviyesi
+     * @param lockedThrough kasaların en son kapanış günü; hiç kapanmamış kasa yoktur
      */
-    record Facts(Map<Long, LedgerLevel> levels, BiPredicate<Long, LocalDate> dayLocked) {
+    record Facts(Map<Long, LedgerLevel> levels, Map<Long, LocalDate> lockedThrough) {
     }
 }

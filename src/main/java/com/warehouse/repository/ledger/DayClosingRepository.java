@@ -6,7 +6,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
-import java.util.Optional;
+import java.util.Collection;
+import java.util.List;
 import java.util.Set;
 
 public interface DayClosingRepository extends JpaRepository<DayClosing, Long> {
@@ -17,7 +18,19 @@ public interface DayClosingRepository extends JpaRepository<DayClosing, Long> {
     @Query("SELECT DISTINCT c.register.id FROM DayClosing c")
     Set<Long> findClosedRegisterIds();
 
-    /** Geri açılmamış en son kapanışın günü. */
-    @Query("SELECT MAX(c.closingDate) FROM DayClosing c WHERE c.register.id = :registerId AND c.reopenedAt IS NULL")
-    Optional<LocalDate> findLockedThrough(@Param("registerId") Long registerId);
+    /** Kasa başına geri açılmamış en son kapanışın günü; hiç kapanışı olmayan kasa dönmez. */
+    @Query("SELECT c.register.id AS registerId, MAX(c.closingDate) AS closingDate FROM DayClosing c "
+            + "WHERE c.register.id IN :registerIds AND c.reopenedAt IS NULL GROUP BY c.register.id")
+    List<LastClosing> findLockedThrough(@Param("registerIds") Collection<Long> registerIds);
+
+    /** O günün geri açılmamış kapanışları; kasa başına en çok bir tane olur. */
+    @Query("SELECT c FROM DayClosing c "
+            + "WHERE c.register.id IN :registerIds AND c.closingDate = :date AND c.reopenedAt IS NULL")
+    List<DayClosing> findValidOn(@Param("registerIds") Collection<Long> registerIds, @Param("date") LocalDate date);
+
+    interface LastClosing {
+        Long getRegisterId();
+
+        LocalDate getClosingDate();
+    }
 }
