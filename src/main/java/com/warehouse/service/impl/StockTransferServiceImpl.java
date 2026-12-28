@@ -1480,28 +1480,40 @@ public class StockTransferServiceImpl implements StockTransferService {
                 ? loadRemainingSourceStocks(transfer, items)
                 : loadSourceStocks(transfer.getSourceWarehouse(), items);
         Map<Long, Integer> alreadyDeducted = deliveredWithoutShipment(order, transfer, items);
-        for (StockTransferItem item : items) {
+        Map<Long, Integer> unclaimed = unclaimedUnits(order, items);
+        List<HeldUnits> heldByLine = items.stream()
+                .map(item -> holdOf(item, onTheRoad ? sourceStocks.get(stockKey(item)) : null)).toList();
+        // Bütün satırların sahipliği önceden kalkar, kapanan adetler de döngüden sonra yazılır:
+        // sevkiyat hâlâ yolda sayıldığı için araya yazılan adet, öbür satıra kapanmamış bir
+        // sahiplik gibi görünür ve ona başka depodaki payı kapattırırdı.
+        items.forEach(item -> item.setOrderQuantity(0));
+        List<Integer> coveredByOrder = new ArrayList<>();
+        for (int i = 0; i < items.size(); i++) {
+            StockTransferItem item = items.get(i);
             Stock sourceStock = sourceStocks.get(stockKey(item));
             Long productId = item.getProduct().getId();
-            int own = onTheRoad ? ownReservationOn(sourceStock, item) : 0;
+            int own = heldByLine.get(i).own();
             int closed = 0;
             int deductedByOrder = 0;
             if (order != null) {
                 // Yola çıkarken sahiplenilmemiş ama hâlâ açık duran pay da bu malla kapanır.
-                int claim = Math.min(item.getQuantity(), item.getOrderQuantity()
-                        + orderAllocations.claimable(order.getId(), productId, null));
-                item.setOrderQuantity(0);
-                closed = orderAllocations.consume(order, productId, sourceStock, claim);
+                int claimed = heldByLine.get(i).claimed();
+                int extra = Math.min(item.getQuantity() - claimed, unclaimed.get(productId));
+                unclaimed.merge(productId, -extra, Integer::sum);
+                closed = orderAllocations.consume(order, productId, sourceStock, claimed + extra);
                 // Payı kalmayan kısım: sipariş arada kendi yolundan teslim edildiyse stoktan
                 // düşmüştür. İptal edildiyse sıradan mal gibi buradan düşer.
                 deductedByOrder = Math.min(item.getQuantity() - closed, alreadyDeducted.get(productId));
                 alreadyDeducted.merge(productId, -deductedByOrder, Integer::sum);
             }
-            item.setOrderQuantity(closed + deductedByOrder);
+            coveredByOrder.add(closed + deductedByOrder);
             if (sourceStock != null) {
                 deductStock(sourceStock, item.getQuantity() - deductedByOrder, own, own + closed > 0, transfer);
                 if (item.getStockId() == null) item.setStockId(sourceStock.getId());
             }
+        }
+        for (int i = 0; i < items.size(); i++) {
+            items.get(i).setOrderQuantity(coveredByOrder.get(i));
         }
 
         if (isWarehouseTransfer(transfer)) {
@@ -2045,6 +2057,24 @@ public class StockTransferServiceImpl implements StockTransferService {
 
     private static int returnedQuantityOf(StockTransferItem item) {
         return item.getReturnedQuantity() == null ? 0 : item.getReturnedQuantity();
+    }
+
+    /** Kalemin kapanıştan önce tuttuğu: siparişin payından sahiplendiği ve kendi ayırdığı adet. */
+    private record HeldUnits(int claimed, int own) {}
+
+    private static HeldUnits holdOf(StockTransferItem item, Stock reservedRow) {
+        return new HeldUnits(item.getOrderQuantity(), ownReservationOn(reservedRow, item));
+    }
+
+    /** Ürün başına, siparişin yoldaki hiçbir sevkiyatça sahiplenilmemiş açık payı. */
+    private Map<Long, Integer> unclaimedUnits(Order order, List<StockTransferItem> items) {
+        Map<Long, Integer> units = new HashMap<>();
+        if (order == null) return units;
+        for (StockTransferItem item : items) {
+            units.computeIfAbsent(item.getProduct().getId(), productId ->
+                    orderAllocations.claimable(order.getId(), productId, null));
+        }
+        return units;
     }
 
     /** Ürün başına, siparişin kendi tesliminde zaten stoktan düşmüş adet. */

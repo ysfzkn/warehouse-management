@@ -13,5 +13,8 @@ public interface OrderStatusHistoryRepository extends JpaRepository<OrderStatusH
     /** Siparişin bir duruma ilk gelişi. */
     Optional<OrderStatusHistory> findFirstByOrderIdAndNewStatusOrderByIdAsc(Long orderId, String newStatus);
 
+    /** Siparişin, verilen durum dışında geldiği son durum. */
+    Optional<OrderStatusHistory> findFirstByOrderIdAndNewStatusNotOrderByIdDesc(Long orderId, String newStatus);
+
     boolean existsByOrderIdAndNewStatus(Long orderId, String newStatus);
 }

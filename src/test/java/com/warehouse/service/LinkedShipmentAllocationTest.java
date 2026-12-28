@@ -324,6 +324,22 @@ class LinkedShipmentAllocationTest {
     }
 
     @Test
+    @DisplayName("İki satırlı plan kapanırken ikinci satır öbür depodaki payı kapatmaz")
+    void bothLinesOfACompletedPlanCloseTheSharesTheyClaimed() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 1, 1);
+        Stock inB = stock(fridge, warehouseB, 2, 2);
+        Order order = order(new Line(fridge, 3, List.of(allocation(fridge, inA, 1), allocation(fridge, inB, 2))));
+        StockTransfer planned = plan(order, warehouseB, line(fridge, 1), line(fridge, 1));
+
+        complete(planned);
+
+        assertStock(inB, 0, 0);
+        assertStock(inA, 1, 1);
+        assertThat(orderQuantities(planned)).containsExactly(1, 1);
+    }
+
+    @Test
     @DisplayName("Deposu düzeltilen makbuz da planlı çıkışın payına dokunmaz")
     void anEditedReceiptLeavesTheClaimOfAnOpenPlan() {
         Product fridge = product("Buzdolabı");
@@ -862,6 +878,80 @@ class LinkedShipmentAllocationTest {
         assertThat(openUnits(order)).isZero();
     }
 
+    @Test
+    @DisplayName("Eskiden başka depodan yola çıkmış iki satırlı sevkiyat siparişin bütün payını kapatır")
+    void bothLinesOfAnOldShipmentFromAnotherWarehouseCloseTheOrdersShare() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 5, 3);
+        Stock inB = stock(fridge, warehouseB, 5, 3);
+        Order order = oldOrder(OrderStatus.SHIPPED, fridge, 3, inA);
+        StockTransfer old = oldShipment(order, warehouseB, fridge, inB, 1, 0, TransferStatus.IN_TRANSIT);
+        jdbc.update("INSERT INTO stock_transfer_items (stock_transfer_id, product_id, stock_id, quantity, "
+                + "returned_quantity, order_quantity) VALUES (?, ?, ?, 2, 0, 0)",
+                old.getId(), fridge.getId(), inB.getId());
+        jdbc.update("UPDATE stock_transfers SET quantity = 3 WHERE id = ?", old.getId());
+
+        complete(old);
+
+        assertStock(inA, 5, 0);
+        assertStock(inB, 2, 0);
+        assertThat(openUnits(order)).isZero();
+    }
+
+    @Test
+    @DisplayName("Eskiden tamamı iade edilmiş siparişe bağlanan çıkış başka siparişin rezervesini düşürmez")
+    void anExitLinkedToAnOldReturnedOrderLeavesOtherOrdersReserved() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10, 3);
+        Order returned = oldOrder(OrderStatus.RETURNED, fridge, 3, inA);
+        deliveredBy(returned, "STOCK_TRANSFER");
+        StockTransfer old = oldShipment(returned, warehouseA, fridge, inA, 3, 0, TransferStatus.COMPLETED);
+        jdbc.update("UPDATE stock_transfers SET returned_quantity = 3 WHERE id = ?", old.getId());
+        jdbc.update("UPDATE stock_transfer_items SET returned_quantity = 3 WHERE stock_transfer_id = ?", old.getId());
+        Order other = order(share(fridge, inA, 3));
+
+        handOver(returned, warehouseA, line(fridge, 3));
+
+        assertStock(inA, 7, 3);
+        assertThat(openUnits(returned)).isZero();
+        assertThat(openUnits(other)).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("Eskiden iptal edilip parası iade edilen siparişin planı başka siparişin rezervesini düşürmez")
+    void anOldPlanOfACancelledThenRefundedOrderLeavesOtherOrdersReserved() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10, 3);
+        Order refunded = oldOrder(OrderStatus.REFUNDED, fridge, 3, inA);
+        movedTo(refunded, OrderStatus.CANCELLED);
+        movedTo(refunded, OrderStatus.REFUNDED);
+        StockTransfer planned = oldShipment(refunded, warehouseA, fridge, inA, 3, 3, TransferStatus.IN_TRANSIT);
+        Order other = order(share(fridge, inA, 3));
+
+        complete(planned);
+
+        assertStock(inA, 7, 3);
+        assertThat(openUnits(refunded)).isZero();
+        assertThat(openUnits(other)).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("Eskiden iptalden dönüp bir kısmı çıkmış siparişin kalanı ayrılmış sayılır")
+    void anOldOrderRevivedAfterItsCancellationKeepsTheUnshippedRest() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 2, 2);
+        Order order = oldOrder(OrderStatus.REFUNDED, fridge, 3, inA);
+        movedTo(order, OrderStatus.CANCELLED);
+        movedTo(order, OrderStatus.PAID);
+        deliveredBy(order, "STOCK_TRANSFER");
+        movedTo(order, OrderStatus.REFUNDED);
+        oldShipment(order, warehouseA, fridge, inA, 1, 0, TransferStatus.COMPLETED);
+
+        handOver(order, warehouseA, line(fridge, 2));
+
+        assertStock(inA, 0, 0);
+    }
+
     // ─── Eşzamanlılık ────────────────────────────────────────────────────────
 
     @Test
@@ -973,6 +1063,9 @@ class LinkedShipmentAllocationTest {
                 "SELECT MIN(id) FROM stock_transfer_items WHERE stock_transfer_id = ?", Long.class, shipped.getId()));
         line.setQuantity(quantity);
         TransferReturnRequest request = new TransferReturnRequest();
+        // Veritabanı çıkış saatini mikrosaniyeye yukarı yuvarlar; test aynı saat vuruşunda iade
+        // girince iade çıkıştan önce görünürdü.
+        request.setReturnedAt(LocalDateTime.now().plusSeconds(1));
         request.setReason(TransferReturnReason.UNDELIVERED);
         request.setOrderOutcome(outcome);
         request.setItems(List.of(line));
@@ -1171,6 +1264,12 @@ class LinkedShipmentAllocationTest {
     private void deliveredBy(Order order, String source) {
         historyRepository.save(OrderStatusHistoryFactory.create(
                 order, OrderStatus.SHIPPED, OrderStatus.DELIVERED, "admin", source, null));
+    }
+
+    /** Durum geçmişine satır ekler; siparişin kendisine dokunmaz. */
+    private void movedTo(Order order, OrderStatus status) {
+        historyRepository.save(OrderStatusHistoryFactory.create(
+                order, null, status, "admin", "PAYMENT", null));
     }
 
     private OrderItem orderItem(Order order, Product product, int quantity, Long stockId, Long warehouseId) {

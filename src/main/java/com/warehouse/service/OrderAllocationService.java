@@ -194,8 +194,9 @@ public class OrderAllocationService {
      * görünür ve satılabilirdi. Yalnızca rezerveyi düşürür; çıkan malı stoktan düşmek çağıranın
      * işidir.
      *
-     * <p>Yoldaki sevkiyatı kapatan çağıran, kalemin {@code orderQuantity} alanını önce sıfırlar;
-     * yoksa kendi sahiplendiği pay da başkasınınmış gibi sona kalır.</p>
+     * <p>Yoldaki sevkiyatı kapatan çağıran, bütün kalemlerin {@code orderQuantity} alanını önce
+     * sıfırlar ve sonucu en son yazar; yoksa kendi sahiplendiği ya da az önce kapattığı pay
+     * başkasınınmış gibi sona kalır.</p>
      *
      * @param preferredRow malın çıktığı satır; satır silinmişse {@code null}
      * @return kapatılan adet; açık pay yetmezse istenenden azdır
@@ -298,19 +299,33 @@ public class OrderAllocationService {
      *
      * <p>Böyle bir siparişin sevkiyatı, iadesi ya da silinmesi hâlâ onun rezervesine dokunur.
      * Eski kural kullanılır: pay, kalemin tek satırıdır.</p>
+     *
+     * <p>Pay, çıkmış ya da bekleyen adet kalmasa da serbest bırakılmış olarak yazılır. Yazılmasaydı
+     * sonraki çağrı, sevkiyat kalemlerine burada yazılan adetleri geçmiş sanıp baştan hesaplar ve
+     * hiçbir yerde ayrılmamış malı siparişin açık payı yapardı.</p>
      */
     private void recordPastShipments(Long orderId) {
         List<OrderItem> untracked = allocations.findItemsWithoutAllocations(orderId);
         OrderStatus status = orders.findStatusById(orderId).orElse(null);
         if (untracked.isEmpty() || status == null || !PAST_DELIVERY.contains(status)) return;
+        boolean cancelled = wasLeftCancelled(orderId);
         List<StockTransferItem> completed = shipmentItems.findCompletedByOrderId(orderId);
         boolean deductedByOrder = wasDeductedByOrder(orderId, status, completed);
         for (OrderItem item : untracked) {
             for (AllocationLine line : singleRowLine(item)) {
-                PastUse use = pastUse(line, completed, deductedByOrder, WAITS_FOR_NOTHING.contains(status));
-                if (use.shipped() + use.waiting() > 0) savePastShare(item, line, use);
+                savePastShare(item, line, cancelled ? new PastUse(0, 0)
+                    : pastUse(line, completed, deductedByOrder, WAITS_FOR_NOTHING.contains(status)));
             }
         }
+    }
+
+    /**
+     * Sipariş iptal edilmiş, sonra yalnızca parası mı iade edilmiş? İptal rezerveyi zaten
+     * bırakmıştır. Geç ödemeyle iptalden dönen siparişin geçmişinde iptalden sonra başka durum olur.
+     */
+    private boolean wasLeftCancelled(Long orderId) {
+        return statusHistory.findFirstByOrderIdAndNewStatusNotOrderByIdDesc(orderId, OrderStatus.REFUNDED.name())
+            .filter(last -> OrderStatus.CANCELLED.name().equals(last.getNewStatus())).isPresent();
     }
 
     /**
@@ -323,7 +338,7 @@ public class OrderAllocationService {
             .orElse(completed.isEmpty() && !WAITS_FOR_NOTHING.contains(status));
     }
 
-    /** Eski siparişin çıkmış ve hâlâ ayrılmış duran adedi. */
+    /** Eski siparişin çıkmış ve hâlâ ayrılmış duran adedi; kalemin kalanı serbest bırakılmıştır. */
     private record PastUse(int shipped, int waiting) {}
 
     private PastUse pastUse(AllocationLine line, List<StockTransferItem> completed,
@@ -353,8 +368,9 @@ public class OrderAllocationService {
         share.setProductId(line.productId());
         share.setStockId(line.stockId());
         share.setWarehouseId(line.warehouseId());
-        share.setQuantity(use.shipped() + use.waiting());
+        share.setQuantity(line.quantity());
         share.setShippedQuantity(use.shipped());
+        share.setReleasedQuantity(line.quantity() - use.shipped() - use.waiting());
         share.setLegacy(true);
         allocations.save(share);
     }
