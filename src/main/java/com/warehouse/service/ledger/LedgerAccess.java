@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -51,6 +52,16 @@ public class LedgerAccess {
         return currentGrants().stream()
                 .map(grant -> grant.getBranch().getId())
                 .collect(Collectors.toUnmodifiableSet());
+    }
+
+    /** Görünen her mağaza ve oradaki seviye, tek sorguda. */
+    public Map<Long, LedgerLevel> levels() {
+        if (isAdmin()) {
+            return branchRepository.findAllIds().stream()
+                    .collect(Collectors.toUnmodifiableMap(id -> id, id -> LedgerLevel.MANAGE));
+        }
+        return currentGrants().stream().collect(Collectors.toUnmodifiableMap(
+                grant -> grant.getBranch().getId(), BranchGrant::getLevel));
     }
 
     public Optional<LedgerLevel> levelFor(Long branchId) {

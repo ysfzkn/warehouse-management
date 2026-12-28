@@ -5,11 +5,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -31,10 +33,12 @@ class LedgerRoleTokenTest {
     void financeTokenReachesLedgerButNotStock() throws Exception {
         String bearer = "Bearer " + jwtService.generateToken("ayse", "FINANCE");
 
-        int ledger = mockMvc.perform(get("/api/admin/gunluk/yok").header(HttpHeaders.AUTHORIZATION, bearer))
-                .andReturn().getResponse().getStatus();
-
-        assertThat(ledger).isNotIn(401, 403);
+        mockMvc.perform(get("/api/admin/gunluk/me").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hasAccess").value(false));
+        mockMvc.perform(post("/api/admin/gunluk/banks").header(HttpHeaders.AUTHORIZATION, bearer)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Yeni\"}"))
+                .andExpect(status().isForbidden());
         mockMvc.perform(get("/api/admin/stocks").header(HttpHeaders.AUTHORIZATION, bearer))
                 .andExpect(status().isForbidden());
     }
