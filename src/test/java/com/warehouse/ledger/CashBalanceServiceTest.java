@@ -25,6 +25,8 @@ import java.time.LocalDate;
 import static com.warehouse.enums.ledger.LedgerEntryType.BANK_DEPOSIT;
 import static com.warehouse.enums.ledger.LedgerEntryType.CASH_IN;
 import static com.warehouse.enums.ledger.LedgerEntryType.CASH_OUT;
+import static com.warehouse.enums.ledger.LedgerEntryType.COUNT_SHORTAGE;
+import static com.warehouse.enums.ledger.LedgerEntryType.COUNT_SURPLUS;
 import static com.warehouse.enums.ledger.LedgerEntryType.EXPENSE;
 import static com.warehouse.enums.ledger.LedgerEntryType.REGISTER_TRANSFER;
 import static com.warehouse.enums.ledger.LedgerEntryType.SALE;
@@ -130,6 +132,16 @@ class CashBalanceServiceTest extends LedgerTestBase {
         ledgerEntryRepository.save(cancelled);
 
         assertThat(balanceToday(kasa)).isEqualByComparingTo("1000");
+    }
+
+    /** Sayım farkı yalnızca gün kapanışında yazılır; yönü yine türden gelir. */
+    @Test
+    void countSurplusAddsAndCountShortageSubtracts() {
+        stored(COUNT_SURPLUS, null, day(20), "200");
+        assertThat(balanceToday(kasa)).isEqualByComparingTo("1200");
+
+        stored(COUNT_SHORTAGE, null, day(21), "50");
+        assertThat(balanceToday(kasa)).isEqualByComparingTo("1150");
     }
 
     /** Aynı gün içindeki sıra değil gün sonu önemlidir. */

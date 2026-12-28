@@ -33,6 +33,7 @@ public class LedgerHistoryService {
     public static final String CREATE = "CREATE";
     public static final String UPDATE = "UPDATE";
     public static final String REMOVE = "REMOVE";
+    public static final String CANCEL = "CANCEL";
 
     private final LedgerHistoryRepository historyRepository;
     private final LedgerClock clock;

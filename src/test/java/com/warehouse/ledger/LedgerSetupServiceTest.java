@@ -23,7 +23,6 @@ import com.warehouse.repository.ledger.DayClosingRepository;
 import com.warehouse.repository.ledger.LedgerEntryRepository;
 import com.warehouse.service.ledger.LedgerHistoryService;
 import com.warehouse.service.ledger.LedgerSetupService;
-import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,6 +40,7 @@ import static com.warehouse.exception.ErrorCode.INVALID_VALUE;
 import static com.warehouse.exception.ErrorCode.LEDGER_STALE;
 import static com.warehouse.exception.ErrorCode.RESOURCE_NOT_FOUND;
 import static com.warehouse.exception.ErrorCode.UNAUTHORIZED_ACTION;
+import static com.warehouse.ledger.LedgerAssertions.assertRejected;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -396,12 +396,6 @@ class LedgerSetupServiceTest extends LedgerTestBase {
         login("admin", "ADMIN");
 
         assertRejected(() -> setupService.saveGrant(new GrantRequest(adminId, merkez.getId(), VIEW)), INVALID_VALUE);
-    }
-
-    private static void assertRejected(ThrowingCallable call, ErrorCode expected) {
-        assertThatThrownBy(call)
-                .isInstanceOfSatisfying(WarehouseManagementException.class,
-                        e -> assertThat(e.getErrorCode()).isEqualTo(expected));
     }
 
     private RegisterRequest newRegister(Branch branch, String name, String openingCash) {

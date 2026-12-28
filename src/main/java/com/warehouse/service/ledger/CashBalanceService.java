@@ -36,6 +36,11 @@ import java.util.stream.Stream;
  * Bu yüzden kasaya dokunan her yazma önce {@link #lock} çağırmalıdır: kilit alınmadan yapılan
  * denetim, henüz bitmemiş başka bir işlemin çıkışını göremez. İşlem {@code READ COMMITTED}
  * olmalıdır ki kilidi bekledikten sonraki sorgular o işlemin yazdığını görsün.</p>
+ *
+ * <p>Kilitten önce okunmuş bir hareket eskimiştir. Onu değiştirecek işlem, kasa kilitlerini
+ * aldıktan sonra hareketi {@code PESSIMISTIC_WRITE} ile yeniden okumalı ({@code refresh}) ve
+ * bütün denetimleri o hâliyle yinelemelidir. Kilit sırası her yerde aynıdır: önce kasalar
+ * (id sırasıyla), sonra hareketler (id sırasıyla).</p>
  */
 @Service
 @Transactional(readOnly = true)
@@ -93,8 +98,12 @@ public class CashBalanceService {
         return closingRepository.findLockedThrough(registerId);
     }
 
+    public boolean isLocked(Long registerId, LocalDate date) {
+        return lockedThrough(registerId).filter(closed -> !date.isAfter(closed)).isPresent();
+    }
+
     public void assertUnlocked(Long registerId, LocalDate date) {
-        if (lockedThrough(registerId).filter(closed -> !date.isAfter(closed)).isPresent()) {
+        if (isLocked(registerId, date)) {
             throw new WarehouseManagementException(ErrorCode.LEDGER_DAY_LOCKED);
         }
     }

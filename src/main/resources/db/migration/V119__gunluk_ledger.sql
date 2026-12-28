@@ -94,6 +94,9 @@ CREATE TABLE IF NOT EXISTS ledger_entries (
 );
 
 CREATE INDEX IF NOT EXISTS idx_ledger_entries_register_date ON ledger_entries (register_id, entry_date);
+-- Kasaya giren aktarımlar bakiye hesabında bu sütundan aranır.
+CREATE INDEX IF NOT EXISTS idx_ledger_entries_counter_register_date
+    ON ledger_entries (counter_register_id, entry_date) WHERE counter_register_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_ledger_entries_date ON ledger_entries (entry_date);
 CREATE INDEX IF NOT EXISTS idx_ledger_entries_settlement ON ledger_entries (settlement_id);
 CREATE INDEX IF NOT EXISTS idx_ledger_entries_pending_bank

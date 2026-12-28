@@ -52,9 +52,6 @@ import java.util.stream.Stream;
 public class LedgerSetupService {
 
     private static final int MAX_NAME_LENGTH = 100;
-    private static final int MAX_DECIMALS = 2;
-    /** NUMERIC(14,2) sütununa sığmayan ilk tutar. */
-    private static final BigDecimal AMOUNT_LIMIT = BigDecimal.TEN.pow(12);
     private static final Sort BY_ID = Sort.by("id");
 
     private final LedgerAccess access;
@@ -332,11 +329,10 @@ public class LedgerSetupService {
 
     private static BigDecimal openingCash(BigDecimal amount) {
         required(amount, "Açılış nakdi");
-        if (amount.signum() < 0 || amount.compareTo(AMOUNT_LIMIT) >= 0
-                || amount.stripTrailingZeros().scale() > MAX_DECIMALS) {
+        if (amount.signum() < 0 || !LedgerAmounts.isStorable(amount)) {
             throw invalid("Açılış nakdi eksi olamaz ve en fazla iki ondalıklı olabilir.");
         }
-        return amount.setScale(MAX_DECIMALS);
+        return amount.setScale(LedgerAmounts.DECIMALS);
     }
 
     private LocalDate openingDate(LocalDate date) {
@@ -397,7 +393,7 @@ public class LedgerSetupService {
     }
 
     private static RegisterSnapshot snapshot(CashRegister register) {
-        return new RegisterSnapshot(register.getName(), register.getOpeningCash().setScale(MAX_DECIMALS),
+        return new RegisterSnapshot(register.getName(), register.getOpeningCash().setScale(LedgerAmounts.DECIMALS),
                 register.getOpeningDate(), register.isActive());
     }
 

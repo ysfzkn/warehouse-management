@@ -21,6 +21,7 @@ final class LedgerRequests {
     private Long bankId;
     private Long categoryId;
     private String description;
+    private Long version;
 
     private LedgerRequests(LedgerEntryType type) {
         this.type = type;
@@ -75,8 +76,13 @@ final class LedgerRequests {
         return this;
     }
 
+    LedgerRequests version(Long value) {
+        version = value;
+        return this;
+    }
+
     LedgerEntryRequest build() {
         return new LedgerEntryRequest(requestId, type, date, amount, method, registerId, counterRegisterId,
-                bankId, categoryId, description, null);
+                bankId, categoryId, description, version);
     }
 }

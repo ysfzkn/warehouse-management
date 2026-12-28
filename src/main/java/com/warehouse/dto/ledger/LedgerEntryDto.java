@@ -7,7 +7,12 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
-/** Defterdeki bir satırın ekrana giden hâli. */
+/**
+ * Defterdeki bir satırın ekrana giden hâli.
+ *
+ * @param editable   isteyen kişi bu kaydı düzeltebilir ve iptal edebilir
+ * @param lockReason düzeltemiyorsa sebebi; düzeltebiliyorsa boş
+ */
 public record LedgerEntryDto(
         Long id,
         LedgerEntryType type,
@@ -34,5 +39,7 @@ public record LedgerEntryDto(
         LocalDateTime cancelledAt,
         String cancelledBy,
         String cancelReason,
+        boolean editable,
+        String lockReason,
         Long version) {
 }
