@@ -299,8 +299,11 @@ public class PaymentServiceImpl implements PaymentService {
             }
 
             // Handle late callback (after timeout cleanup). Checked after the amount: a rejected
-            // payment must not leave goods reserved for a cancelled order.
-            if (order.getStatus() == OrderStatus.CANCELLED) {
+            // payment must not leave goods reserved for a cancelled order. An order cancelled
+            // after it was paid stays cancelled: this money is an extra charge, not its payment.
+            boolean paidLate = order.getStatus() == OrderStatus.CANCELLED
+                    && !paymentRepo.existsByOrderIdAndStatusIn(order.getId(), COLLECTED);
+            if (paidLate) {
                 logger.warn("Late callback received for a cancelled order, txId={}, attempting re-reservation", tx.getId());
                 boolean canReReserve = orderAllocations.reserveAgain(order);
                 if (!canReReserve) {
@@ -323,7 +326,7 @@ public class PaymentServiceImpl implements PaymentService {
             tx.setCardFamily(result.getCardFamily());
             tx.setThreeDSecure(result.isThreeDSecure());
 
-            if (order.getStatus() == OrderStatus.PENDING_PAYMENT || order.getStatus() == OrderStatus.CANCELLED) {
+            if (paidLate || order.getStatus() == OrderStatus.PENDING_PAYMENT) {
                 tx.setStatus(PaymentStatus.SUCCESS);
                 markOrderPaid(order, tx, providerName);
             } else {
@@ -346,6 +349,10 @@ public class PaymentServiceImpl implements PaymentService {
 
         return result;
     }
+
+    /** Payments that paid for their order, whether or not the money was refunded later. */
+    private static final Set<PaymentStatus> COLLECTED =
+            Set.of(PaymentStatus.SUCCESS, PaymentStatus.PARTIAL_REFUNDED, PaymentStatus.REFUNDED);
 
     /** The answer for a payment that is already closed; empty while it can still be paid. */
     private Optional<PaymentCallbackResult> settledResult(PaymentTransaction tx) {
@@ -411,8 +418,9 @@ public class PaymentServiceImpl implements PaymentService {
 
     /**
      * The provider took money for an order that was not waiting for it, usually a second attempt
-     * for an order already paid. The order keeps its status. The payment is not SUCCESS: a refund
-     * of the order looks up its single successful payment.
+     * for an order already paid, even if it was cancelled since. The order keeps its
+     * status. The payment is not SUCCESS: a refund of the order looks up its single successful
+     * payment.
      */
     private void keepForRefundDecision(Order order, PaymentTransaction tx) {
         tx.setStatus(PaymentStatus.REFUND_PENDING);

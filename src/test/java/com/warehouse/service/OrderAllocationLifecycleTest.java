@@ -709,6 +709,34 @@ class OrderAllocationLifecycleTest {
                 .get().extracting(PaymentTransaction::getId).isEqualTo(first.getId());
     }
 
+    @ParameterizedTest(name = "ilk ödeme: {0}")
+    @EnumSource(value = PaymentStatus.class, names = {"SUCCESS", "PARTIAL_REFUNDED", "REFUNDED"})
+    @DisplayName("Ödendikten sonra iptal edilen sipariş, ikinci tahsilatla yeniden canlanmaz")
+    void aSecondPaymentDoesNotReviveAnOrderCancelledAfterBeingPaid(PaymentStatus firstPaymentNow) {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10);
+        Order order = placeSiteOrder(line(fridge, 3));
+        PaymentTransaction first = payment(order, PaymentProvider.IYZICO, PaymentStatus.PROCESSING);
+        PaymentTransaction second = payment(order, PaymentProvider.IYZICO, PaymentStatus.PROCESSING);
+        gatewayAnswers(first, true, order.getGrandTotal());
+        changeStatus(order, OrderStatus.CANCELLED);
+        jdbc.update("UPDATE payment_transactions SET status = ? WHERE id = ?", firstPaymentNow.name(), first.getId());
+
+        gatewayAnswers(second, true, order.getGrandTotal());
+
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.CANCELLED);
+        assertStock(inA, 10, 0);
+        verify(notificationDispatchService, times(1)).notifyOrderConfirmed(any(), eq(order.getOrderNumber()));
+        assertThat(historyCount(order, "PAID")).isEqualTo(1);
+        PaymentTransaction extra = reload(second);
+        assertThat(extra.getStatus()).isEqualTo(PaymentStatus.REFUND_PENDING);
+        assertThat(extra.getPaidAmount()).isEqualByComparingTo(order.getGrandTotal());
+        assertThat(extra.getPaidAt()).isNotNull();
+        assertThat(reload(first).getStatus())
+                .as("ilk ödemenin kaydı değişmez; iadesi tek başarılı ödemeyi bulur")
+                .isEqualTo(firstPaymentNow);
+    }
+
     @Test
     @DisplayName("Aynı ödemenin iki eşzamanlı başarı cevabı siparişi bir kez öder")
     void simultaneousAnswersForOnePaymentPayTheOrderOnce() {
