@@ -114,6 +114,12 @@ public enum ErrorCode {
     AI_COVER_GENERATION_TIMEOUT("AICOVER_007", "Yapay zeka kapak fotoğrafı üretimi zaman aşımına uğradı. Lütfen tekrar deneyin.", HttpStatus.GATEWAY_TIMEOUT),
     AI_COVER_UNSUPPORTED_FORMAT("AICOVER_008", "Seçilen fotoğrafın formatı desteklenmiyor (ör. AVIF/HEIC). Lütfen JPEG, PNG veya WebP formatında bir fotoğraf seçin veya yükleyin.", HttpStatus.BAD_REQUEST),
 
+    // Günlük (409)
+    LEDGER_DAY_LOCKED("LEDGER_001", "Bu gün kapatılmış. Değiştirmek için önce günü açmanız gerekir.", HttpStatus.CONFLICT),
+    LEDGER_CASH_NEGATIVE("LEDGER_002", "Bu işlem kasadaki nakdi eksiye düşürür.", HttpStatus.CONFLICT),
+    LEDGER_ALREADY_SETTLED("LEDGER_003", "Bu satışın parası bankaya yatmış. Değiştirmek için önce banka ödemesini geri alın.", HttpStatus.CONFLICT),
+    LEDGER_STALE("LEDGER_004", "Kayıt siz bakarken değiştirildi. Sayfayı yenileyip tekrar deneyin.", HttpStatus.CONFLICT),
+
     // General (500)
     INTERNAL_SERVER_ERROR("SYSTEM_001", "Beklenmeyen bir hata oluştu", HttpStatus.INTERNAL_SERVER_ERROR);
 

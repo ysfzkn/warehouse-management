@@ -49,6 +49,8 @@ public final class ApiPaths {
     public static final String ADMIN_VEHICLES = API_ADMIN_BASE + "/vehicles/**";
     /** Exact path of the vehicle create endpoint — a plate may be registered mid-transfer. */
     public static final String ADMIN_VEHICLES_CREATE = API_ADMIN_BASE + "/vehicles";
+    /** Günlük (daily cash book); which branch a person may touch is decided by LedgerAccess. */
+    public static final String ADMIN_LEDGER = API_ADMIN_BASE + "/gunluk/**";
     public static final String ADMIN_ANY = API_ADMIN_BASE + "/**";
 
     // ── Store paths (e-commerce) ─────────────────────

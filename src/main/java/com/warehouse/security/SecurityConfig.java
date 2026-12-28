@@ -216,6 +216,9 @@ public class SecurityConfig {
                         .requestMatchers(org.springframework.http.HttpMethod.POST,
                                 ApiPaths.ADMIN_VEHICLES_CREATE
                         ).hasAnyRole("ADMIN", "STOCK_IN", "STOCK_OUT")
+                        // Günlük: the URL rule only says who may knock; per-branch permission is
+                        // checked in the service layer (LedgerAccess) on every request.
+                        .requestMatchers(ApiPaths.ADMIN_LEDGER).hasAnyRole("ADMIN", "STOCK_IN", "STOCK_OUT", "FINANCE")
                         // Everything else admin-only
                         .requestMatchers(ApiPaths.ADMIN_ANY).hasRole("ADMIN")
                         .anyRequest().denyAll()

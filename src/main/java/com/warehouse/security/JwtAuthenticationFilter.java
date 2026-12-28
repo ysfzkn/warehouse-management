@@ -32,7 +32,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
      * arbitrary {@code role} claim would be translated into an arbitrary
      * {@code ROLE_*} authority; anything not in this set is rejected outright.
      */
-    private static final Set<String> ALLOWED_ROLES = Set.of("ADMIN", "STOCK_IN", "STOCK_OUT");
+    private static final Set<String> ALLOWED_ROLES = Set.of("ADMIN", "STOCK_IN", "STOCK_OUT", "FINANCE");
 
     private final JwtService jwtService;
     private final StreamTicketService streamTicketService;
