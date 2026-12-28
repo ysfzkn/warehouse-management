@@ -24,6 +24,7 @@ import static com.warehouse.enums.ledger.LedgerEntryType.SALE;
 import static com.warehouse.enums.ledger.LedgerLevel.RECORD;
 import static com.warehouse.enums.ledger.LedgerPaymentMethod.CARD;
 import static com.warehouse.enums.ledger.LedgerPaymentMethod.CASH;
+import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -203,9 +204,17 @@ class LedgerHttpTest extends LedgerTestBase {
         send("FINANCE", "yabanci", get(LIST).param("branchId", branchId), null).andExpect(status().isNotFound());
         send("FINANCE", "yabanci", get(SUMMARY).param("branchId", branchId), null).andExpect(status().isNotFound());
         send("ADMIN", "admin", get(DAY), null).andExpect(status().isBadRequest());
-        send("ADMIN", "admin", get(DAY).param("date", "28.12.2026"), null).andExpect(status().isBadRequest());
-        send("ADMIN", "admin", get(LIST).param("from", "28.12.2026"), null).andExpect(status().isBadRequest());
-        send("ADMIN", "admin", get(LIST).param("type", "YOK"), null).andExpect(status().isBadRequest());
+        send("ADMIN", "admin", get(DAY).param("date", "28.12.2026"), null)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("ECOM_002"));
+        for (String[] wrong : new String[][]{{"from", "28.12.2026"}, {"type", "YOK"}, {"branchId", "abc"},
+                {"includeCancelled", "belki"}, {"page", "abc"}}) {
+            send("ADMIN", "admin", get(LIST).param(wrong[0], wrong[1]), null)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("ECOM_002"))
+                    .andExpect(jsonPath("$.message").value(startsWith("İstek geçersiz.")))
+                    .andExpect(jsonPath("$.fieldErrors").doesNotExist());
+        }
         send("ADMIN", "admin", get(LIST).param("from", "2026-12-28").param("to", "2026-12-01"), null)
                 .andExpect(status().isBadRequest());
     }

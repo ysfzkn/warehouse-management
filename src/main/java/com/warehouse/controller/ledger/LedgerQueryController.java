@@ -6,9 +6,12 @@ import com.warehouse.dto.ledger.DayViewDto;
 import com.warehouse.dto.ledger.ExpenseSummaryDto;
 import com.warehouse.dto.ledger.LedgerEntryDto;
 import com.warehouse.dto.ledger.LedgerFilter;
+import com.warehouse.exception.ErrorCode;
+import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.service.ledger.LedgerQueryService;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.BindingResult;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -24,6 +27,9 @@ import java.util.List;
 @PreAuthorize("hasAnyRole('ADMIN', 'STOCK_IN', 'STOCK_OUT', 'FINANCE')")
 public class LedgerQueryController {
 
+    /** Yanlış türde parametreye öteki uçların verdiği cevabın metni. */
+    private static final String BAD_PARAMETER = "İstek geçersiz. Lütfen gönderilen parametreleri kontrol edin.";
+
     private final LedgerQueryService queryService;
 
     public LedgerQueryController(LedgerQueryService queryService) {
@@ -37,10 +43,14 @@ public class LedgerQueryController {
         return queryService.day(date, branchId);
     }
 
+    /** {@code binding} olmasaydı yanlış türdeki süzgeç hata kodsuz ve İngilizce bir cevapla dönerdi. */
     @GetMapping("/entries")
-    public PagedResponse<LedgerEntryDto> entries(@ModelAttribute LedgerFilter filter,
+    public PagedResponse<LedgerEntryDto> entries(@ModelAttribute LedgerFilter filter, BindingResult binding,
                                                  @RequestParam(required = false) Integer page,
                                                  @RequestParam(required = false) Integer size) {
+        if (binding.hasErrors()) {
+            throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR, BAD_PARAMETER);
+        }
         return queryService.entries(filter, page, size);
     }
 

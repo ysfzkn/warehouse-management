@@ -120,7 +120,7 @@ public class DayClosingService {
         if (closing.getReopenedAt() != null) {
             throw invalid("Bu gün zaten açılmış. Sayfayı yenileyin.");
         }
-        if (!isLatest(closing)) {
+        if (!isLatest(closing, cashBalance.lockedThrough(register.getId()).orElse(null))) {
             throw invalid("Yalnızca en son kapanış açılabilir. Önce daha yeni günü açın.");
         }
         ClosingSnapshot before = ClosingSnapshot.of(closing);
@@ -152,7 +152,7 @@ public class DayClosingService {
      * @param level         isteyen kişinin kasanın mağazasındaki seviyesi, yoksa {@code null}
      */
     static DayClosingDto toDto(DayClosing closing, LocalDate lockedThrough, LedgerLevel level) {
-        boolean reopenable = closing.getReopenedAt() == null && closing.getClosingDate().equals(lockedThrough)
+        boolean reopenable = closing.getReopenedAt() == null && isLatest(closing, lockedThrough)
                 && level == LedgerLevel.MANAGE;
         BigDecimal expected = closing.getExpected().setScale(LedgerAmounts.DECIMALS);
         BigDecimal counted = closing.getCounted().setScale(LedgerAmounts.DECIMALS);
@@ -174,10 +174,8 @@ public class DayClosingService {
     }
 
     /** Geçerli kapanışlar kasada günde tektir; günü kilit sınırı olan, en sonuncusudur. */
-    private boolean isLatest(DayClosing closing) {
-        return cashBalance.lockedThrough(closing.getRegister().getId())
-                .filter(closing.getClosingDate()::equals)
-                .isPresent();
+    private static boolean isLatest(DayClosing closing, LocalDate lockedThrough) {
+        return closing.getClosingDate().equals(lockedThrough);
     }
 
     /** Sayılan ile beklenen aynıysa hareket yazılmaz. */

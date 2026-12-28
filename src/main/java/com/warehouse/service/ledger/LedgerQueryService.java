@@ -99,17 +99,20 @@ public class LedgerQueryService {
                 Map.of(TOTALS, totals(entries)));
     }
 
+    /** Toplam satırlardan bulunur: iki sorgu arasında kaydedilen gider ikisini ayrı düşüremez. */
     public ExpenseSummaryDto expenseSummary(LocalDate from, LocalDate to, Long branchId) {
         Specification<LedgerEntry> entries = visibleMatching(LedgerFilter.period(from, to, branchId));
-        LedgerTotalsDto totals = totals(entries);
+        BigDecimal commissionTotal = totals(entries).commission();
         Stream<ExpenseSummaryDto.Line> categories = entryRepository.sumByCategory(counted(entries)).stream()
                 .map(sum -> new ExpenseSummaryDto.Line(sum.categoryId(), sum.name(), scaled(sum.amount())));
-        Stream<ExpenseSummaryDto.Line> commission = totals.commission().signum() == 0 ? Stream.empty()
-                : Stream.of(new ExpenseSummaryDto.Line(null, COMMISSION_NAME, totals.commission()));
-        return new ExpenseSummaryDto(totals.expenses(), Stream.concat(categories, commission)
+        Stream<ExpenseSummaryDto.Line> commission = commissionTotal.signum() == 0 ? Stream.empty()
+                : Stream.of(new ExpenseSummaryDto.Line(null, COMMISSION_NAME, commissionTotal));
+        List<ExpenseSummaryDto.Line> lines = Stream.concat(categories, commission)
                 .sorted(Comparator.comparing(ExpenseSummaryDto.Line::amount).reversed()
                         .thenComparing(ExpenseSummaryDto.Line::name))
-                .toList());
+                .toList();
+        BigDecimal total = lines.stream().map(ExpenseSummaryDto.Line::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return new ExpenseSummaryDto(scaled(total), lines);
     }
 
     /** "Giren kişi" süzgecinin seçenekleri: görünen kayıtları girenler, iptal edilenler dahil. */

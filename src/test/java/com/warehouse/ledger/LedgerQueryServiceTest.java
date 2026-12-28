@@ -101,9 +101,7 @@ class LedgerQueryServiceTest extends LedgerTestBase {
         sube = branch("Şube");
         kasa = register(merkez, new BigDecimal("1000.00"));
         subeKasa = register(sube, new BigDecimal("1000.00"));
-        bank = new Bank();
-        bank.setName("Deneme Bankası");
-        bankRepository.save(bank);
+        bank = bank("Deneme Bankası");
         category = category("Deneme gideri");
         grant("izleyen", merkez, VIEW);
         login("admin", "ADMIN");
@@ -393,6 +391,33 @@ class LedgerQueryServiceTest extends LedgerTestBase {
         }
     }
 
+    /** Kesinti satışın değil paranın yattığı günün gideridir ve yalnızca ödemenin kendisiyle süzülür. */
+    @Test
+    void commissionFollowsTheSettlementRowUnderEveryFilter() {
+        LedgerEntryDto sale = create(sale(kasa, CARD).bank(bank.getId()).amount("1000").on(EARLIER));
+        settle(SettlementRequests.of(sale).net("980").on(TODAY));
+
+        assertCommission("20", "980", LedgerFilters.all().bank(bank.getId()));
+        assertCommission("20", "980", LedgerFilters.all().type(BANK_SETTLEMENT));
+        assertCommission("20", "980", LedgerFilters.all().from(TODAY));
+        assertCommission("20", "980", LedgerFilters.all().createdBy("admin"));
+        assertCommission("20", "980", LedgerFilters.all().q("deneme bankası ödemesi"));
+        assertCommission("0", "0", LedgerFilters.all().to(EARLIER));
+        assertCommission("0", "0", LedgerFilters.all().type(SALE));
+        assertCommission("0", "0", LedgerFilters.all().method(CARD));
+        assertCommission("0", "0", LedgerFilters.all().bank(bank("Başka Banka").getId()));
+        assertThat(totals(LedgerFilters.all().from(TODAY)).sales()).isEqualTo(money("0"));
+        assertThat(totals(LedgerFilters.all().to(EARLIER)).sales()).isEqualTo(money("1000"));
+    }
+
+    private void assertCommission(String commission, String settled, LedgerFilters filter) {
+        assertThat(totals(filter)).as(filter.build().toString()).satisfies(totals -> {
+            assertThat(totals.commission()).isEqualTo(money(commission));
+            assertThat(totals.settled()).isEqualTo(money(settled));
+            assertThat(totals.expenses()).isEqualTo(money(commission));
+        });
+    }
+
     @Test
     void turkishSearchIgnoresCase() {
         LedgerEntryDto bill = create(expense("10").description("IŞIK faturası"));
@@ -466,14 +491,18 @@ class LedgerQueryServiceTest extends LedgerTestBase {
 
     @Test
     void theNumberOfQueriesDoesNotGrowWithTheRows() {
-        kasa.setName("Ana kasa");
-        cashRegisterRepository.saveAndFlush(kasa);
-        CashRegister otherRegister = register(merkez, BigDecimal.ZERO);
         oneOfEach(kasa, subeKasa);
         grant("izleyen", sube, VIEW);
         long few = queriesOf(this::readAsViewer);
 
-        IntStream.range(0, 4).forEach(i -> oneOfEach(otherRegister, kasa));
+        // Her turda her ilişki yenidir: birini ayrı sorguyla okuyan liste turla birlikte büyür.
+        for (int i = 0; i < 4; i++) {
+            bank = bank("Banka " + i);
+            category = category("Gider " + i);
+            Branch selling = branch("Satan " + i);
+            grant("izleyen", selling, VIEW);
+            oneOfEach(register(selling, BigDecimal.ZERO), register(branch("Alan " + i), BigDecimal.ZERO));
+        }
 
         assertThat(queriesOf(this::readAsViewer)).isEqualTo(few);
     }
@@ -755,6 +784,12 @@ class LedgerQueryServiceTest extends LedgerTestBase {
     private void deactivate(CashRegister register) {
         register.setActive(false);
         cashRegisterRepository.saveAndFlush(register);
+    }
+
+    private Bank bank(String name) {
+        Bank created = new Bank();
+        created.setName(name);
+        return bankRepository.save(created);
     }
 
     private ExpenseCategory category(String name) {
