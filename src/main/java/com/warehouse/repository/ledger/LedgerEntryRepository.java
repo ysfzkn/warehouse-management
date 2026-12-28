@@ -4,7 +4,11 @@ import com.warehouse.entity.ledger.LedgerEntry;
 import com.warehouse.enums.ledger.LedgerEntryType;
 import com.warehouse.enums.ledger.LedgerPaymentMethod;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -15,7 +19,17 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long> {
+public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long>,
+        JpaSpecificationExecutor<LedgerEntry> {
+
+    /** Ekrana giden adlar aynı sorguda gelir; satır başına sorgu atılmaz. */
+    @Override
+    @EntityGraph(attributePaths = {"register.branch", "bank"})
+    List<LedgerEntry> findAll(Specification<LedgerEntry> specification, Sort sort);
+
+    /** Banka ödemesinin kapattığı satışlar, eskiden yeniye. */
+    @EntityGraph(attributePaths = {"register.branch", "bank"})
+    List<LedgerEntry> findBySettlementIdOrderByEntryDateAscIdAsc(Long settlementId);
 
     /** İptaller dahil: hiçbir satır kasanın açılışından önceye düşmemeli. */
     @Query("SELECT MIN(e.entryDate) FROM LedgerEntry e "

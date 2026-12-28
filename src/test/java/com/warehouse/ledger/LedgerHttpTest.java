@@ -2,8 +2,10 @@ package com.warehouse.ledger;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.warehouse.dto.ledger.LedgerEntryDto;
+import com.warehouse.entity.ledger.Bank;
 import com.warehouse.entity.ledger.Branch;
 import com.warehouse.entity.ledger.CashRegister;
+import com.warehouse.repository.ledger.BankRepository;
 import com.warehouse.security.JwtService;
 import com.warehouse.service.ledger.LedgerEntryService;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,6 +22,7 @@ import java.math.BigDecimal;
 
 import static com.warehouse.enums.ledger.LedgerEntryType.SALE;
 import static com.warehouse.enums.ledger.LedgerLevel.RECORD;
+import static com.warehouse.enums.ledger.LedgerPaymentMethod.CARD;
 import static com.warehouse.enums.ledger.LedgerPaymentMethod.CASH;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -28,14 +31,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Düzeltme, iptal, geçmiş ve gün kapatma uçları HTTP üzerinden: istek gövdesi alanlara
- * bağlanmalı ve reddin sebebi doğru durum koduyla dönmeli. Servis testleri ikisini de görmez.
+ * Düzeltme, iptal, geçmiş, gün kapatma ve banka ödemesi uçları HTTP üzerinden: istek gövdesi
+ * alanlara bağlanmalı ve reddin sebebi doğru durum koduyla dönmeli. Servis testleri ikisini de görmez.
  */
 @AutoConfigureMockMvc
 class LedgerHttpTest extends LedgerTestBase {
 
     private static final String ENTRIES = "/api/admin/gunluk/entries/";
     private static final String CLOSINGS = "/api/admin/gunluk/closings";
+    private static final String PENDING = "/api/admin/gunluk/pending";
+    private static final String SETTLEMENTS = "/api/admin/gunluk/settlements";
 
     @Autowired
     private MockMvc mockMvc;
@@ -43,6 +48,8 @@ class LedgerHttpTest extends LedgerTestBase {
     private JwtService jwtService;
     @Autowired
     private LedgerEntryService entryService;
+    @Autowired
+    private BankRepository bankRepository;
     @Autowired
     private ObjectMapper objectMapper;
 
@@ -116,6 +123,45 @@ class LedgerHttpTest extends LedgerTestBase {
         send("ADMIN", "admin", post(reopen), "{\"reason\":\"Yanlış\"}")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reopenable").value(false));
+    }
+
+    @Test
+    void aBankPayoutIsSettledReadAndUndone() throws Exception {
+        Bank bank = new Bank();
+        bank.setName("Deneme Bankası");
+        bankRepository.save(bank);
+        LedgerEntryDto cardSale = entryService.create(LedgerRequests.of(SALE).register(kasa.getId())
+                .method(CARD).bank(bank.getId()).amount("10000").build());
+        String settle = """
+                {"requestId":"6f1c1f0e-3a52-4b8e-9d57-2f6b7a1c0d11","bankId":%d,"date":"2026-12-28",
+                 "netAmount":7850,"refundDeducted":2000,"expectedGross":10000,"entryIds":[%d]}
+                """.formatted(bank.getId(), cardSale.id());
+
+        send("ADMIN", "admin", get(PENDING), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].bankName").value("Deneme Bankası"))
+                .andExpect(jsonPath("$[0].total").value(10000.0))
+                .andExpect(jsonPath("$[0].entries[0].id").value(cardSale.id()));
+        send("FINANCE", "kayitci", post(SETTLEMENTS), settle).andExpect(status().isForbidden());
+        send("FINANCE", "yabanci", post(SETTLEMENTS), settle).andExpect(status().isNotFound());
+        String body = send("ADMIN", "admin", post(SETTLEMENTS), settle)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entry.commission").value(150.0))
+                .andExpect(jsonPath("$.gross").value(10000.0))
+                .andReturn().getResponse().getContentAsString();
+
+        String settlement = SETTLEMENTS + "/" + objectMapper.readTree(body).at("/entry/id").asLong();
+        String cancel = "{\"reason\":\"Yanlış\",\"version\":%d}"
+                .formatted(objectMapper.readTree(body).at("/entry/version").asLong());
+        send("FINANCE", "kayitci", get(settlement), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sales[0].id").value(cardSale.id()))
+                .andExpect(jsonPath("$.cancellable").value(false));
+        send("FINANCE", "yabanci", get(settlement), null).andExpect(status().isNotFound());
+        send("FINANCE", "kayitci", post(settlement + "/cancel"), cancel).andExpect(status().isForbidden());
+        send("ADMIN", "admin", post(settlement + "/cancel"), cancel)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entry.cancelReason").value("Yanlış"));
     }
 
     private ResultActions send(String role, String username, MockHttpServletRequestBuilder request, String body)

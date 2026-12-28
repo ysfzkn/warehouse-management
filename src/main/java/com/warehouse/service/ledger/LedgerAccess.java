@@ -2,6 +2,7 @@ package com.warehouse.service.ledger;
 
 import com.warehouse.entity.User;
 import com.warehouse.entity.ledger.BranchGrant;
+import com.warehouse.entity.ledger.LedgerEntry;
 import com.warehouse.enums.RoleName;
 import com.warehouse.enums.ledger.LedgerLevel;
 import com.warehouse.exception.ErrorCode;
@@ -10,7 +11,9 @@ import com.warehouse.repository.UserRepository;
 import com.warehouse.repository.ledger.BranchGrantRepository;
 import com.warehouse.repository.ledger.BranchGrantRepository.BranchLevel;
 import com.warehouse.repository.ledger.BranchRepository;
+import com.warehouse.repository.ledger.LedgerSpecifications;
 import com.warehouse.util.CurrentUser;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -53,6 +56,11 @@ public class LedgerAccess {
         return currentGrants().stream()
                 .map(grant -> grant.getBranch().getId())
                 .collect(Collectors.toUnmodifiableSet());
+    }
+
+    /** İsteyen kişinin şu anki yetkisiyle gördüğü hareketler. */
+    public Specification<LedgerEntry> visibleEntries() {
+        return LedgerSpecifications.visibleTo(visibleBranchIds(), isAdmin());
     }
 
     /** Görünen her mağaza ve oradaki seviye, tek sorguda. */

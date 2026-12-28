@@ -8,6 +8,7 @@ import com.warehouse.entity.ledger.ExpenseCategory;
 import com.warehouse.entity.ledger.LedgerEntry;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -25,6 +26,12 @@ public class LedgerEntryMapper {
 
     public LedgerEntryDto toDto(LedgerEntry entry) {
         return toDto(entry, locks.currentFacts());
+    }
+
+    /** Sırayı korur; yetki ve kilit bilgisi satır başına değil bir kez okunur. */
+    public List<LedgerEntryDto> toDtos(List<LedgerEntry> entries) {
+        LedgerEntryLocks.Facts facts = locks.currentFacts();
+        return entries.stream().map(entry -> toDto(entry, facts)).toList();
     }
 
     private LedgerEntryDto toDto(LedgerEntry entry, LedgerEntryLocks.Facts facts) {

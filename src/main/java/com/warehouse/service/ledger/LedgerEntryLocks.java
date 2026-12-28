@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -43,9 +44,16 @@ public class LedgerEntryLocks {
         this.clock = clock;
     }
 
-    /** Kuralın baktığı, kayıttan bağımsız bilgiler; şu an veritabanından okunur. */
+    /**
+     * Kuralın baktığı, kayıttan bağımsız bilgiler; şu an veritabanından okunur. Bir listenin
+     * bütün satırları için bir kez alınır: her kasanın kilidi yalnızca ilk satırında sorulur.
+     */
     Facts currentFacts() {
-        return new Facts(access.levels(), cashBalance::isLocked);
+        Map<Long, Optional<LocalDate>> lockedThrough = new HashMap<>();
+        return new Facts(access.levels(), (registerId, date) -> lockedThrough
+                .computeIfAbsent(registerId, cashBalance::lockedThrough)
+                .filter(closed -> !date.isAfter(closed))
+                .isPresent());
     }
 
     /**

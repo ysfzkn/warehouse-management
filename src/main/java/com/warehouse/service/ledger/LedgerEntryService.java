@@ -17,6 +17,7 @@ import com.warehouse.repository.ledger.BankRepository;
 import com.warehouse.repository.ledger.CashRegisterRepository;
 import com.warehouse.repository.ledger.ExpenseCategoryRepository;
 import com.warehouse.repository.ledger.LedgerEntryRepository;
+import com.warehouse.repository.ledger.LedgerSpecifications;
 import com.warehouse.util.CurrentUser;
 import com.warehouse.util.TurkishText;
 import jakarta.persistence.EntityManager;
@@ -203,14 +204,9 @@ public class LedgerEntryService {
         return entry;
     }
 
-    /**
-     * Kasalı kayıt, kasalarından birinin mağazası görünüyorsa görünür; kasasız kayıt yalnızca
-     * yöneticiye. Görünmeyen kayıt "bulunamadı" der.
-     */
+    /** Görünmeyen kayıt "bulunamadı" der; kural {@link LedgerSpecifications#visibleTo} içindedir. */
     private LedgerEntry visibleEntry(Long id) {
-        LedgerEntry entry = found(entryRepository.findById(id));
-        requireStillVisible(entry);
-        return entry;
+        return found(entryRepository.findOne(access.visibleEntries().and(LedgerSpecifications.withIds(Set.of(id)))));
     }
 
     /** Aktarımın girdiği kasa da azalabildiği için dokunulan her kasaya bakılır. */
@@ -219,12 +215,10 @@ public class LedgerEntryService {
                 .forEach(registerId -> cashBalance.assertNeverNegative(registerId, from));
     }
 
+    /** Yetkisi sonradan kaldırılan kişi, eski isteğini yineleyerek kaydı okuyamaz. */
     private Optional<LedgerEntryDto> replay(UUID requestId) {
         return entryRepository.findByCreatedByAndRequestId(CurrentUser.usernameOrSystem(), requestId)
-                .map(entry -> {
-                    requireStillVisible(entry);
-                    return mapper.toDto(entry);
-                });
+                .map(entry -> mapper.toDto(visibleEntry(entry.getId())));
     }
 
     private LedgerEntryDto insert(LedgerEntryRequest request) {
@@ -337,15 +331,6 @@ public class LedgerEntryService {
         return register;
     }
 
-    /** Yetkisi sonradan kaldırılan kişi, eski isteğini yineleyerek kaydı okuyamaz. */
-    private void requireStillVisible(LedgerEntry entry) {
-        boolean visible = access.isAdmin() || registersOf(entry).stream()
-                .anyMatch(register -> hasLevel(register, LedgerLevel.VIEW));
-        if (!visible) {
-            throw new WarehouseManagementException(ErrorCode.RESOURCE_NOT_FOUND);
-        }
-    }
-
     private LocalDate validDate(LocalDate requested, List<CashRegister> registers) {
         LocalDate date = required(requested, "Tarih");
         LocalDate today = clock.today();
@@ -363,12 +348,8 @@ public class LedgerEntryService {
     }
 
     private boolean isManaged(CashRegister register) {
-        return hasLevel(register, LedgerLevel.MANAGE);
-    }
-
-    private boolean hasLevel(CashRegister register, LedgerLevel required) {
         return access.levelFor(register.getBranch().getId())
-                .filter(level -> level.covers(required))
+                .filter(level -> level.covers(LedgerLevel.MANAGE))
                 .isPresent();
     }
 
