@@ -423,6 +423,29 @@ class SettlementServiceTest extends LedgerTestBase {
         assertThat(settlements()).isEmpty();
     }
 
+    @Test
+    void theRequestIdOfASettlementIsRejectedForAnOrdinaryEntry() {
+        UUID used = UUID.randomUUID();
+        settle(SettlementRequests.of(cardSale(kasa, "100")).requestId(used));
+
+        assertRejected(() -> create(sale(kasa, CASH).requestId(used)), INVALID_VALUE);
+        assertThat(ledgerEntryRepository.findAll()).hasSize(2);
+    }
+
+    /** Ödeme okunduktan sonra, satışları okunmadan geri alınmış olabilir. */
+    @Test
+    void aSettlementReadWithoutItsSalesIsNotCancellable() {
+        SettlementDto settled = settle(SettlementRequests.of(cardSale(kasa, "100")));
+        LedgerEntry sale = ledgerEntryRepository.findById(settled.sales().get(0).id()).orElseThrow();
+        sale.setSettlement(null);
+        ledgerEntryRepository.saveAndFlush(sale);
+
+        SettlementDto read = settlementService.detail(settled.entry().id());
+
+        assertThat(read.entry().cancelledAt()).isNull();
+        assertThat(read.cancellable()).isFalse();
+    }
+
     /** Banka bırakılsa da bekleyen parası yatar; yoksa satışlar sonsuza dek bekler görünürdü. */
     @Test
     void aDeactivatedBankIsStillListedAndSettled() {

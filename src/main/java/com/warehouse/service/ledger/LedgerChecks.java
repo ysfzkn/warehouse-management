@@ -29,6 +29,11 @@ final class LedgerChecks {
         return new WarehouseManagementException(ErrorCode.INVALID_VALUE, message);
     }
 
+    /** Aynı kişi bu {@code requestId} ile daha önce başka tür bir kayıt açmış. */
+    static WarehouseManagementException requestIdTaken() {
+        return invalid("Bu istek kimliği başka bir kayıtta kullanılmış. Pencereyi kapatıp yeniden açın.");
+    }
+
     /** İptal ve geri açmanın zorunlu sebebi, kenar boşlukları atılmış. */
     static String validReason(String raw) {
         String reason = required(raw == null || raw.isBlank() ? null : raw.strip(), "Sebep");

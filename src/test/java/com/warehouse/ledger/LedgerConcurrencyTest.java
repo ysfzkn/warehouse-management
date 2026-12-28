@@ -12,7 +12,6 @@ import com.warehouse.entity.ledger.DayClosing;
 import com.warehouse.entity.ledger.LedgerEntry;
 import com.warehouse.enums.ledger.LedgerLevel;
 import com.warehouse.exception.ErrorCode;
-import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.repository.ledger.BankRepository;
 import com.warehouse.repository.ledger.CashRegisterRepository;
 import com.warehouse.repository.ledger.DayClosingRepository;
@@ -32,16 +31,11 @@ import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 import static com.warehouse.enums.ledger.LedgerEntryType.BANK_SETTLEMENT;
@@ -49,6 +43,9 @@ import static com.warehouse.enums.ledger.LedgerEntryType.CASH_OUT;
 import static com.warehouse.enums.ledger.LedgerEntryType.REGISTER_TRANSFER;
 import static com.warehouse.enums.ledger.LedgerEntryType.SALE;
 import static com.warehouse.enums.ledger.LedgerPaymentMethod.CARD;
+import static com.warehouse.ledger.LedgerRaces.attempt;
+import static com.warehouse.ledger.LedgerRaces.meet;
+import static com.warehouse.ledger.LedgerRaces.race;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -66,10 +63,6 @@ class LedgerConcurrencyTest extends LedgerTestBase {
     private static final String USER = "bekleyen-yonetici";
     private static final String MANAGER = "yetkisi-inen";
     private static final Set<String> WRITERS = Set.of(USER, MANAGER);
-    private static final long RENDEZVOUS_MILLIS = 500;
-    /** Bekleyen iş parçacığının kilide dayanması için tanınan süre. */
-    private static final long BLOCKED_MILLIS = 300;
-
     @Autowired
     private LedgerEntryService entryService;
     @Autowired
@@ -143,17 +136,8 @@ class LedgerConcurrencyTest extends LedgerTestBase {
         LedgerRequests back = LedgerRequests.of(REGISTER_TRANSFER).register(ikinciKasa.getId())
                 .counter(kasa.getId());
 
-        ExecutorService pool = Executors.newFixedThreadPool(2);
-        try {
-            List<CompletableFuture<Object>> calls = List.of(there, back).stream()
-                    .map(request -> CompletableFuture.supplyAsync(
-                            () -> attempt(() -> entryService.create(request.build())), pool))
-                    .toList();
-            assertThat(calls.stream().map(CompletableFuture::join).toList())
-                    .allSatisfy(outcome -> assertThat(outcome).isInstanceOf(LedgerEntryDto.class));
-        } finally {
-            pool.shutdown();
-        }
+        assertThat(race(USER, () -> entryService.create(there.build()), () -> entryService.create(back.build())))
+                .allSatisfy(outcome -> assertThat(outcome).isInstanceOf(LedgerEntryDto.class));
     }
 
     @Test
@@ -317,31 +301,14 @@ class LedgerConcurrencyTest extends LedgerTestBase {
         assertThat(outcome).isEqualTo(ErrorCode.LEDGER_ALREADY_SETTLED);
     }
 
-    /**
-     * Bir işlem kilidi alır, {@code writer} kilide dayanınca değişikliği yapıp bitirir.
-     * Dönen değer yazanın sonucudur.
-     */
+    /** Yazan, kasa kilidini istediği anda gelmiş sayılır. */
     private Object whileHolding(Runnable lock, Supplier<Object> writer, Runnable change) {
-        ExecutorService pool = Executors.newSingleThreadExecutor();
-        try {
-            return new TransactionTemplate(transactionManager).execute(status -> {
-                lock.run();
-                CountDownLatch reachedTheLock = new CountDownLatch(1);
-                doAnswer(invocation -> {
-                    reachedTheLock.countDown();
+        return LedgerRaces.whileHolding(transactionManager, lock,
+                arrived -> doAnswer(invocation -> {
+                    arrived.run();
                     return invocation.callRealMethod();
-                }).when(cashBalanceService).lock(any(Long[].class));
-                CompletableFuture<Object> waiting =
-                        CompletableFuture.supplyAsync(() -> attempt(writer), pool);
-                await(reachedTheLock, TimeUnit.SECONDS.toMillis(5));
-                pause();
-                assertThat(waiting).as("yazan kilidi beklemeli").isNotDone();
-                change.run();
-                return waiting;
-            }).join();
-        } finally {
-            pool.shutdown();
-        }
+                }).when(cashBalanceService).lock(any(Long[].class)),
+                () -> attempt(USER, "ADMIN", writer), change);
     }
 
     /** Kilit her kasayı önce okur; bir iş parçacığının dördüncü okuması iki kilidin arasıdır. */
@@ -352,36 +319,10 @@ class LedgerConcurrencyTest extends LedgerTestBase {
         doAnswer(invocation -> {
             reads.set(reads.get() + 1);
             if (reads.get() == 4) {
-                await(bothHoldingOne, RENDEZVOUS_MILLIS);
+                meet(bothHoldingOne);
             }
             return real.answer(invocation);
         }).when(registerSpy).findById(any());
-    }
-
-    private static void await(CountDownLatch latch, long millis) {
-        latch.countDown();
-        try {
-            latch.await(millis, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(e);
-        }
-    }
-
-    private static void pause() {
-        await(new CountDownLatch(2), BLOCKED_MILLIS);
-    }
-
-    /** Sonuç ya dönen değerdir ya da reddin hata kodu. */
-    private Object attempt(Supplier<Object> call) {
-        login(USER, "ADMIN");
-        try {
-            return call.get();
-        } catch (WarehouseManagementException e) {
-            return e.getErrorCode();
-        } finally {
-            logout();
-        }
     }
 
     private void lower(BranchGrant grant) {

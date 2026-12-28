@@ -5,7 +5,6 @@ import com.warehouse.entity.ledger.Branch;
 import com.warehouse.entity.ledger.CashRegister;
 import com.warehouse.entity.ledger.LedgerEntry;
 import com.warehouse.exception.ErrorCode;
-import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.repository.ledger.BankRepository;
 import com.warehouse.repository.ledger.LedgerEntryRepository;
 import com.warehouse.service.ledger.CashBalanceService;
@@ -21,14 +20,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 
 import static com.warehouse.enums.ledger.LedgerEntryType.CASH_OUT;
 import static com.warehouse.enums.ledger.LedgerEntryType.OPENING_RECEIVABLE;
+import static com.warehouse.ledger.LedgerRaces.meet;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -43,9 +39,6 @@ import static org.mockito.Mockito.when;
 class LedgerIdempotencyTest extends LedgerTestBase {
 
     private static final String USER = "yarisan-yonetici";
-    /** Kilit varken ikinci iş parçacığı buluşmaya gelemez; birincisi bu kadar bekleyip devam eder. */
-    private static final long RENDEZVOUS_MILLIS = 500;
-
     @Autowired
     private LedgerEntryService entryService;
     @SpyBean
@@ -126,37 +119,14 @@ class LedgerIdempotencyTest extends LedgerTestBase {
         }).when(cashBalanceService).assertNeverNegative(any(), any());
     }
 
-    private static void meet(CountDownLatch latch) throws InterruptedException {
-        latch.countDown();
-        latch.await(RENDEZVOUS_MILLIS, TimeUnit.MILLISECONDS);
-    }
-
     private LedgerRequests cashOut(String amount) {
         return LedgerRequests.of(CASH_OUT).register(kasa.getId()).amount(amount).description("Patron aldı");
     }
 
     /** Her sonuç ya kaydın numarasıdır ya da reddin hata kodu. */
     private List<Object> race(LedgerRequests first, LedgerRequests second) {
-        ExecutorService pool = Executors.newFixedThreadPool(2);
-        try {
-            List<CompletableFuture<Object>> calls = List.of(first, second).stream()
-                    .map(request -> CompletableFuture.supplyAsync(() -> attempt(request), pool))
-                    .toList();
-            return calls.stream().map(CompletableFuture::join).toList();
-        } finally {
-            pool.shutdown();
-        }
-    }
-
-    private Object attempt(LedgerRequests request) {
-        login(USER, "ADMIN");
-        try {
-            return entryService.create(request.build()).id();
-        } catch (WarehouseManagementException e) {
-            return e.getErrorCode();
-        } finally {
-            logout();
-        }
+        return LedgerRaces.race(USER, () -> entryService.create(first.build()).id(),
+                () -> entryService.create(second.build()).id());
     }
 
     private List<LedgerEntry> entries() {

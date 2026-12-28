@@ -17,7 +17,6 @@ import com.warehouse.repository.ledger.BankRepository;
 import com.warehouse.repository.ledger.CashRegisterRepository;
 import com.warehouse.repository.ledger.ExpenseCategoryRepository;
 import com.warehouse.repository.ledger.LedgerEntryRepository;
-import com.warehouse.repository.ledger.LedgerSpecifications;
 import com.warehouse.util.CurrentUser;
 import com.warehouse.util.TurkishText;
 import jakarta.persistence.EntityManager;
@@ -43,6 +42,7 @@ import java.util.stream.Stream;
 import static com.warehouse.service.ledger.LedgerChecks.MAX_TEXT_LENGTH;
 import static com.warehouse.service.ledger.LedgerChecks.found;
 import static com.warehouse.service.ledger.LedgerChecks.invalid;
+import static com.warehouse.service.ledger.LedgerChecks.requestIdTaken;
 import static com.warehouse.service.ledger.LedgerChecks.required;
 import static com.warehouse.service.ledger.LedgerChecks.validReason;
 import static com.warehouse.service.ledger.LedgerEntryLocks.registersOf;
@@ -166,7 +166,7 @@ public class LedgerEntryService {
     /** Eskiden yeniye. Görünmeyen mağazanın kasa adı geçmişte de verilmez. */
     @Transactional(readOnly = true)
     public List<LedgerHistoryDto> history(Long id) {
-        visibleEntry(id);
+        access.visibleEntry(id);
         Set<Long> visible = access.levels().keySet();
         List<LedgerHistoryDto> changes = history.list(LedgerHistoryService.ENTRY, id);
         changes.forEach(change -> {
@@ -183,7 +183,7 @@ public class LedgerEntryService {
      * edilmiş, bankaya bağlanmış ya da başka kasaya taşınmış olabilir.
      */
     private LedgerEntry lockForChange(Long id, Long version, Long... requestedRegisterIds) {
-        LedgerEntry entry = visibleEntry(id);
+        LedgerEntry entry = access.visibleEntry(id);
         Set<Long> current = registersOf(entry).stream().map(CashRegister::getId).collect(Collectors.toSet());
         Set<Long> requested = Stream.of(requestedRegisterIds).filter(Objects::nonNull).collect(Collectors.toSet());
         // Sürümden önce: görünmeyen kasa, olmayan kasayla aynı cevabı vermeli. Kayıtta zaten duran
@@ -204,11 +204,6 @@ public class LedgerEntryService {
         return entry;
     }
 
-    /** Görünmeyen kayıt "bulunamadı" der; kural {@link LedgerSpecifications#visibleTo} içindedir. */
-    private LedgerEntry visibleEntry(Long id) {
-        return found(entryRepository.findOne(access.visibleEntries().and(LedgerSpecifications.withIds(Set.of(id)))));
-    }
-
     /** Aktarımın girdiği kasa da azalabildiği için dokunulan her kasaya bakılır. */
     private void assertNeverNegative(List<CashRegister> registers, LocalDate from) {
         registers.stream().map(CashRegister::getId).distinct()
@@ -218,7 +213,12 @@ public class LedgerEntryService {
     /** Yetkisi sonradan kaldırılan kişi, eski isteğini yineleyerek kaydı okuyamaz. */
     private Optional<LedgerEntryDto> replay(UUID requestId) {
         return entryRepository.findByCreatedByAndRequestId(CurrentUser.usernameOrSystem(), requestId)
-                .map(entry -> mapper.toDto(visibleEntry(entry.getId())));
+                .map(entry -> {
+                    if (entry.getType() == LedgerEntryType.BANK_SETTLEMENT) {
+                        throw requestIdTaken();
+                    }
+                    return mapper.toDto(access.visibleEntry(entry.getId()));
+                });
     }
 
     private LedgerEntryDto insert(LedgerEntryRequest request) {

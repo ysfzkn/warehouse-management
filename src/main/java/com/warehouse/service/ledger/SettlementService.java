@@ -42,6 +42,7 @@ import java.util.stream.Stream;
 
 import static com.warehouse.service.ledger.LedgerChecks.found;
 import static com.warehouse.service.ledger.LedgerChecks.invalid;
+import static com.warehouse.service.ledger.LedgerChecks.requestIdTaken;
 import static com.warehouse.service.ledger.LedgerChecks.required;
 import static com.warehouse.service.ledger.LedgerChecks.validReason;
 
@@ -134,10 +135,11 @@ public class SettlementService {
         lock(Stream.concat(sales.stream(), Stream.of(settlement)));
 
         visibleSettlement(id);
-        requireManagesAll(sales);
+        // Yetkiden önce: geri alınmış ödemenin yetki sorulacak satışı kalmamıştır.
         if (settlement.getCancelledAt() != null) {
             throw invalid("Bu banka ödemesi zaten geri alınmış. Sayfayı yenileyin.");
         }
+        requireManagesAll(sales);
         if (!settlement.getVersion().equals(request.version())) {
             throw new WarehouseManagementException(ErrorCode.LEDGER_STALE, SETTLEMENT_CHANGED);
         }
@@ -157,7 +159,7 @@ public class SettlementService {
         return entryRepository.findByCreatedByAndRequestId(CurrentUser.usernameOrSystem(), requestId)
                 .map(saved -> {
                     if (saved.getType() != LedgerEntryType.BANK_SETTLEMENT) {
-                        throw invalid("Bu istek kimliği başka bir kayıtta kullanılmış. Pencereyi kapatıp yeniden açın.");
+                        throw requestIdTaken();
                     }
                     return detail(saved.getId());
                 });
@@ -218,7 +220,7 @@ public class SettlementService {
     }
 
     private LedgerEntry visibleSettlement(Long id) {
-        return found(entryRepository.findOne(access.visibleEntries().and(LedgerSpecifications.withIds(Set.of(id))))
+        return found(Optional.of(access.visibleEntry(id))
                 .filter(entry -> entry.getType() == LedgerEntryType.BANK_SETTLEMENT));
     }
 
@@ -238,8 +240,14 @@ public class SettlementService {
         }
     }
 
-    /** Devreden alacağın mağazası yoktur; onu yalnızca yönetici yönetir. */
+    /**
+     * Devreden alacağın mağazası yoktur; onu yalnızca yönetici yönetir. Satışı olmayan ödeme,
+     * okunurken geri alınmıştır; kimse yönetmez.
+     */
     private boolean managesAll(List<LedgerEntry> sales) {
+        if (sales.isEmpty()) {
+            return false;
+        }
         if (access.isAdmin()) {
             return true;
         }

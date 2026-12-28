@@ -10,7 +10,6 @@ import com.warehouse.entity.ledger.CashRegister;
 import com.warehouse.entity.ledger.LedgerEntry;
 import com.warehouse.enums.ledger.LedgerLevel;
 import com.warehouse.exception.ErrorCode;
-import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.repository.ledger.BankRepository;
 import com.warehouse.repository.ledger.LedgerEntryRepository;
 import com.warehouse.repository.ledger.LedgerHistoryRepository;
@@ -27,22 +26,21 @@ import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 import static com.warehouse.enums.ledger.LedgerEntryType.BANK_SETTLEMENT;
 import static com.warehouse.enums.ledger.LedgerEntryType.SALE;
 import static com.warehouse.enums.ledger.LedgerPaymentMethod.CARD;
+import static com.warehouse.ledger.LedgerRaces.attempt;
+import static com.warehouse.ledger.LedgerRaces.meet;
+import static com.warehouse.ledger.LedgerRaces.race;
+import static com.warehouse.ledger.LedgerRaces.whileHolding;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
@@ -58,11 +56,6 @@ class SettlementConcurrencyTest extends LedgerTestBase {
     private static final String ADMIN = "odeme-yoneticisi";
     private static final String MANAGER = "odeme-muduru";
     private static final Set<String> WRITERS = Set.of(ADMIN, MANAGER);
-    /** Kilit varken ikinci iş parçacığı buluşmaya gelemez; birincisi bu kadar bekleyip devam eder. */
-    private static final long RENDEZVOUS_MILLIS = 500;
-    /** Bekleyen iş parçacığının kilide dayanması için tanınan süre. */
-    private static final long BLOCKED_MILLIS = 300;
-
     @Autowired
     private SettlementService settlementService;
     @Autowired
@@ -124,7 +117,7 @@ class SettlementConcurrencyTest extends LedgerTestBase {
     void oneSaleCannotEnterTwoSettlements() {
         meetWhileWriting();
 
-        List<Object> outcomes = race(() -> settle(SettlementRequests.of(sale)),
+        List<Object> outcomes = race(ADMIN, () -> settle(SettlementRequests.of(sale)),
                 () -> settle(SettlementRequests.of(sale)));
 
         assertThat(outcomes).filteredOn(SettlementDto.class::isInstance).hasSize(1);
@@ -138,7 +131,7 @@ class SettlementConcurrencyTest extends LedgerTestBase {
     void saleCannotBeEditedWhileBeingSettled() {
         meetWhileWriting();
 
-        List<Object> outcomes = race(() -> settle(SettlementRequests.of(sale).net("90")),
+        List<Object> outcomes = race(ADMIN, () -> settle(SettlementRequests.of(sale).net("90")),
                 () -> entryService.update(sale.id(),
                         saleRequest.amount("150").version(sale.version()).build()));
 
@@ -161,6 +154,21 @@ class SettlementConcurrencyTest extends LedgerTestBase {
 
         assertThat(outcome).isEqualTo(ErrorCode.LEDGER_STALE);
         assertNothingIsLinked();
+    }
+
+    /**
+     * Satışlar tarih sırasıyla okunur ama id sırasıyla kilitlenir. Bekleyen ödeme küçük id'de
+     * durduğu için ötekini henüz tutmaz; tutsaydı buradaki iki işlem birbirini kilitlerdi.
+     */
+    @Test
+    void salesAreLockedInIdOrderWhateverTheirDates() {
+        LedgerEntryDto older = entryService.create(cardSale().on(TODAY.minusDays(1)).build());
+        assertThat(older.id()).isGreaterThan(sale.id());
+
+        Object outcome = whileHoldingTheSale(ADMIN, "ADMIN", () -> settle(SettlementRequests.of(sale, older)),
+                () -> entityManager.refresh(stored(older), LockModeType.PESSIMISTIC_WRITE));
+
+        assertThat(outcome).isInstanceOf(SettlementDto.class);
     }
 
     /** Beklerken görünmeyen mağazaya taşınan satış, artık bu kişinin satışı değildir. */
@@ -193,7 +201,7 @@ class SettlementConcurrencyTest extends LedgerTestBase {
         SettlementDto settled = settle(SettlementRequests.of(sale));
         meetWhileWriting();
 
-        List<Object> outcomes = race(() -> undo(settled), () -> undo(settled));
+        List<Object> outcomes = race(ADMIN, () -> undo(settled), () -> undo(settled));
 
         assertThat(outcomes).filteredOn(SettlementDto.class::isInstance).hasSize(1);
         assertThat(outcomes).filteredOn(ErrorCode.class::isInstance).containsExactly(ErrorCode.INVALID_VALUE);
@@ -206,7 +214,7 @@ class SettlementConcurrencyTest extends LedgerTestBase {
         meetWhileWriting();
         SettlementRequests request = SettlementRequests.of(sale);
 
-        List<Object> outcomes = race(() -> settle(request), () -> settle(request));
+        List<Object> outcomes = race(ADMIN, () -> settle(request), () -> settle(request));
 
         assertOneSettlementReturnedTwice(outcomes);
     }
@@ -218,7 +226,7 @@ class SettlementConcurrencyTest extends LedgerTestBase {
         UUID requestId = UUID.randomUUID();
         meetWhileWriting();
 
-        List<Object> outcomes = race(() -> settle(SettlementRequests.of(sale).requestId(requestId)),
+        List<Object> outcomes = race(ADMIN, () -> settle(SettlementRequests.of(sale).requestId(requestId)),
                 () -> settle(SettlementRequests.of(other).requestId(requestId)));
 
         assertOneSettlementReturnedTwice(outcomes);
@@ -241,74 +249,20 @@ class SettlementConcurrencyTest extends LedgerTestBase {
     private void meetWhileWriting() {
         CountDownLatch bothChecked = new CountDownLatch(2);
         when(clock.now()).thenAnswer(invocation -> {
-            await(bothChecked, RENDEZVOUS_MILLIS);
+            meet(bothChecked);
             return TODAY.atTime(12, 0);
         });
     }
 
-    private List<Object> race(Supplier<Object> first, Supplier<Object> second) {
-        ExecutorService pool = Executors.newFixedThreadPool(2);
-        try {
-            List<CompletableFuture<Object>> calls = List.of(first, second).stream()
-                    .map(call -> CompletableFuture.supplyAsync(() -> attempt(ADMIN, "ADMIN", call), pool))
-                    .toList();
-            return calls.stream().map(CompletableFuture::join).toList();
-        } finally {
-            pool.shutdown();
-        }
-    }
-
-    /**
-     * Bir işlem satışı kilitler, {@code writer} kilide dayanınca değişikliği yapıp bitirir. Yazan,
-     * görünürlüğü sorarken satışı okur ve ardından kilide gelir.
-     */
+    /** Yazan, görünürlüğü sorarken satışı okur ve ardından kilide gelir. */
     private Object whileHoldingTheSale(String username, String role, Supplier<Object> writer, Runnable change) {
-        ExecutorService pool = Executors.newSingleThreadExecutor();
-        try {
-            return new TransactionTemplate(transactionManager).execute(status -> {
-                entityManager.refresh(stored(sale), LockModeType.PESSIMISTIC_WRITE);
-                CountDownLatch reading = new CountDownLatch(1);
-                doAnswer(invocation -> {
-                    reading.countDown();
+        return whileHolding(transactionManager,
+                () -> entityManager.refresh(stored(sale), LockModeType.PESSIMISTIC_WRITE),
+                arrived -> doAnswer(invocation -> {
+                    arrived.run();
                     return invocation.callRealMethod();
-                }).when(access).visibleEntries();
-                CompletableFuture<Object> waiting =
-                        CompletableFuture.supplyAsync(() -> attempt(username, role, writer), pool);
-                awaitQuietly(reading, TimeUnit.SECONDS.toMillis(5));
-                awaitQuietly(new CountDownLatch(1), BLOCKED_MILLIS);
-                assertThat(waiting).as("yazan kilidi beklemeli").isNotDone();
-                change.run();
-                return waiting;
-            }).join();
-        } finally {
-            pool.shutdown();
-        }
-    }
-
-    private static void await(CountDownLatch latch, long millis) {
-        latch.countDown();
-        awaitQuietly(latch, millis);
-    }
-
-    private static void awaitQuietly(CountDownLatch latch, long millis) {
-        try {
-            latch.await(millis, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(e);
-        }
-    }
-
-    /** Sonuç ya dönen değerdir ya da reddin hata kodu. */
-    private Object attempt(String username, String role, Supplier<Object> call) {
-        login(username, role);
-        try {
-            return call.get();
-        } catch (WarehouseManagementException e) {
-            return e.getErrorCode();
-        } finally {
-            logout();
-        }
+                }).when(access).visibleEntries(),
+                () -> attempt(username, role, writer), change);
     }
 
     private SettlementDto settle(SettlementRequests request) {

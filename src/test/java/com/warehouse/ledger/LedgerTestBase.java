@@ -63,7 +63,7 @@ public abstract class LedgerTestBase {
         SecurityContextHolder.clearContext();
     }
 
-    protected void login(String username, String role) {
+    protected static void login(String username, String role) {
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
                 username, null, List.of(new SimpleGrantedAuthority("ROLE_" + role))));
     }

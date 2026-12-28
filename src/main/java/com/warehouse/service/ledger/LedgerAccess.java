@@ -11,6 +11,7 @@ import com.warehouse.repository.UserRepository;
 import com.warehouse.repository.ledger.BranchGrantRepository;
 import com.warehouse.repository.ledger.BranchGrantRepository.BranchLevel;
 import com.warehouse.repository.ledger.BranchRepository;
+import com.warehouse.repository.ledger.LedgerEntryRepository;
 import com.warehouse.repository.ledger.LedgerSpecifications;
 import com.warehouse.util.CurrentUser;
 import org.springframework.data.jpa.domain.Specification;
@@ -22,6 +23,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+
+import static com.warehouse.service.ledger.LedgerChecks.found;
 
 /**
  * Kim hangi mağazada ne yapabilir.
@@ -37,12 +40,14 @@ public class LedgerAccess {
     private final UserRepository userRepository;
     private final BranchRepository branchRepository;
     private final BranchGrantRepository grantRepository;
+    private final LedgerEntryRepository entryRepository;
 
     public LedgerAccess(UserRepository userRepository, BranchRepository branchRepository,
-                        BranchGrantRepository grantRepository) {
+                        BranchGrantRepository grantRepository, LedgerEntryRepository entryRepository) {
         this.userRepository = userRepository;
         this.branchRepository = branchRepository;
         this.grantRepository = grantRepository;
+        this.entryRepository = entryRepository;
     }
 
     public boolean isAdmin() {
@@ -61,6 +66,11 @@ public class LedgerAccess {
     /** İsteyen kişinin şu anki yetkisiyle gördüğü hareketler. */
     public Specification<LedgerEntry> visibleEntries() {
         return LedgerSpecifications.visibleTo(visibleBranchIds(), isAdmin());
+    }
+
+    /** Görünmeyen hareket "bulunamadı" der; olmayan kayıtla aynı cevap. */
+    public LedgerEntry visibleEntry(Long id) {
+        return found(entryRepository.findOne(visibleEntries().and(LedgerSpecifications.withIds(Set.of(id)))));
     }
 
     /** Görünen her mağaza ve oradaki seviye, tek sorguda. */
