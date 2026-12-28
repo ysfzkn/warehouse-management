@@ -64,6 +64,13 @@ public class ServiceHandoverRequest {
     /** Optional link to the order this shipment fulfils. */
     private Long orderId;
 
+    /**
+     * "Siparişe bağlama" seçildi mi? Telefonu eşleşen açık sipariş varken ne bu ne de
+     * {@link #orderId} geldiyse makbuz kesilmez; sessizce kesilseydi aynı mal hem burada hem
+     * sipariş teslim edilince stoktan düşerdi. {@link #orderId} doluysa bakılmaz.
+     */
+    private Boolean orderLinkDeclined;
+
     /** Optional link to the recipient's e-commerce customer record. */
     private Long customerId;
 

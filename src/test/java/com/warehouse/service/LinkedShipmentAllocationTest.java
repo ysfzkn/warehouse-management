@@ -346,8 +346,8 @@ class LinkedShipmentAllocationTest {
         Stock inA = stock(fridge, warehouseA, 1, 1);
         Stock inB = stock(fridge, warehouseB, 2, 1);
         Order order = order(new Line(fridge, 2, List.of(allocation(fridge, inA, 1), allocation(fridge, inB, 1))));
-        StockTransfer receipt = handOver(order, warehouseA, line(fridge, 1));
         plan(order, warehouseB, line(fridge, 1));
+        StockTransfer receipt = handOver(order, warehouseA, line(fridge, 1));
 
         edit(receipt, warehouseB, line(fridge, 1));
 
@@ -641,7 +641,7 @@ class LinkedShipmentAllocationTest {
                 TransferReturnOrderOutcome.RETURN_ORDER);
         assertStock(inA, 10, 0);
 
-        handOver(order, warehouseA, line(fridge, 3));
+        ship(Route.DIRECT, order, warehouseA, line(fridge, 3));
 
         assertStock(inA, 7, 0);
     }
@@ -838,7 +838,7 @@ class LinkedShipmentAllocationTest {
         deliveredBy(order, "STOCK_TRANSFER");
         oldShipment(order, warehouseA, fridge, inA, 1, 0, TransferStatus.COMPLETED);
 
-        handOver(order, warehouseA, line(fridge, 2));
+        ship(Route.DIRECT, order, warehouseA, line(fridge, 2));
 
         assertStock(inA, 0, 0);
     }
@@ -910,7 +910,7 @@ class LinkedShipmentAllocationTest {
         jdbc.update("UPDATE stock_transfer_items SET returned_quantity = 3 WHERE stock_transfer_id = ?", old.getId());
         Order other = order(share(fridge, inA, 3));
 
-        handOver(returned, warehouseA, line(fridge, 3));
+        ship(Route.DIRECT, returned, warehouseA, line(fridge, 3));
 
         assertStock(inA, 7, 3);
         assertThat(openUnits(returned)).isZero();
@@ -947,7 +947,7 @@ class LinkedShipmentAllocationTest {
         movedTo(order, OrderStatus.REFUNDED);
         oldShipment(order, warehouseA, fridge, inA, 1, 0, TransferStatus.COMPLETED);
 
-        handOver(order, warehouseA, line(fridge, 2));
+        ship(Route.DIRECT, order, warehouseA, line(fridge, 2));
 
         assertStock(inA, 0, 0);
     }

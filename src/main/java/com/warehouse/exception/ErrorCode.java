@@ -49,6 +49,7 @@ public enum ErrorCode {
     CANNOT_DELETE_COMPLETED("TRANSFER_008", "Tamamlanan transfer silinemez", HttpStatus.BAD_REQUEST),
     ONLY_PENDING_CAN_BE_UPDATED("TRANSFER_009", "Sadece beklemedeki transferler güncellenebilir", HttpStatus.BAD_REQUEST),
     ONLY_PENDING_CAN_BE_STARTED("TRANSFER_010", "Sadece beklemedeki transferler başlatılabilir", HttpStatus.BAD_REQUEST),
+    ORDER_LINK_DECISION_REQUIRED("TRANSFER_011", "Bu müşterinin açık siparişi var. Siparişi seçin ya da bağlamadan devam edin.", HttpStatus.CONFLICT),
     
     // Stock Request Errors
     ONLY_PENDING_REQUESTS_CAN_BE_DELETED("REQUEST_001", "Sadece beklemedeki talepler silinebilir", HttpStatus.BAD_REQUEST),

@@ -1,5 +1,6 @@
 package com.warehouse.service.impl;
 
+import com.warehouse.constants.BusinessMessages;
 import com.warehouse.dto.AuditMetadata;
 import com.warehouse.dto.BulkDeleteResponse;
 import com.warehouse.dto.CarrierAssignmentRequest;
@@ -21,6 +22,7 @@ import com.warehouse.entity.TransferReturn;
 import com.warehouse.entity.TransferReturnItem;
 import com.warehouse.entity.Warehouse;
 import com.warehouse.enums.AuditAction;
+import com.warehouse.enums.OrderStatus;
 import com.warehouse.enums.TransferStatus;
 import com.warehouse.enums.TransferType;
 import com.warehouse.enums.TransferApprovalStatus;
@@ -38,6 +40,7 @@ import com.warehouse.repository.CustomerRepository;
 import com.warehouse.service.AuditService;
 import com.warehouse.service.NotificationService;
 import com.warehouse.service.OrderAllocationService;
+import com.warehouse.service.OrderLinkSuggestionService;
 import com.warehouse.service.StockTransferService;
 import com.warehouse.service.StockService;
 import com.warehouse.service.AdminSecurityService;
@@ -61,6 +64,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -68,6 +72,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -96,6 +101,10 @@ public class StockTransferServiceImpl implements StockTransferService {
     private static final DateTimeFormatter SCHEDULED_DATE_FORMAT =
             DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
 
+    /** Depo çıkış makbuzunun bağlanabildiği sipariş durumları. */
+    private static final Set<OrderStatus> LINKABLE_TO_HANDOVER =
+            EnumSet.of(OrderStatus.PAID, OrderStatus.PREPARING, OrderStatus.SHIPPED);
+
     private final StockTransferRepository stockTransferRepository;
     private final TransferReturnRepository transferReturnRepository;
     private final com.warehouse.repository.ReturnRequestRepository returnRequestRepository;
@@ -114,6 +123,7 @@ public class StockTransferServiceImpl implements StockTransferService {
     private final com.warehouse.service.DeliveryReceiptService deliveryReceiptService;
     private final ApplicationEventPublisher eventPublisher;
     private final OrderAllocationService orderAllocations;
+    private final OrderLinkSuggestionService orderLinkSuggestions;
     private final EntityManager entityManager;
 
     public StockTransferServiceImpl(StockTransferRepository stockTransferRepository,
@@ -134,6 +144,7 @@ public class StockTransferServiceImpl implements StockTransferService {
                                     com.warehouse.service.DeliveryReceiptService deliveryReceiptService,
                                     ApplicationEventPublisher eventPublisher,
                                     OrderAllocationService orderAllocations,
+                                    OrderLinkSuggestionService orderLinkSuggestions,
                                     EntityManager entityManager) {
         this.stockTransferRepository = stockTransferRepository;
         this.transferReturnRepository = transferReturnRepository;
@@ -153,6 +164,7 @@ public class StockTransferServiceImpl implements StockTransferService {
         this.deliveryReceiptService = deliveryReceiptService;
         this.eventPublisher = eventPublisher;
         this.orderAllocations = orderAllocations;
+        this.orderLinkSuggestions = orderLinkSuggestions;
         this.entityManager = entityManager;
     }
 
@@ -553,6 +565,7 @@ public class StockTransferServiceImpl implements StockTransferService {
                     "Planlanan teslim tarihi gelecekte olmalıdır. Mal şu anda çıkıyorsa "
                             + "planlı teslimat seçeneğini kapatın.");
         }
+        requireOrderDecision(request);
 
         StockTransfer transfer = new StockTransfer();
         Warehouse source = new Warehouse();
@@ -604,6 +617,37 @@ public class StockTransferServiceImpl implements StockTransferService {
 
         return completeTransfer(created.getId(),
                 "Servise teslim edildi — taşıyıcı sonradan belirlenecek");
+    }
+
+    /**
+     * Makbuzun siparişle ilişkisi belli olmadan stok oynamaz.
+     *
+     * <p>Bağlanan sipariş stok satırlarından önce kilitlenir ve durumu güncel satırdan okunur: form
+     * açıkken iptal ya da teslim edilmiş olabilir. Bağlanmadan kesilen makbuzda ise, telefonu
+     * eşleşen açık sipariş varken karar istenir; yoksa aynı mal sipariş teslim edilince ikinci kez
+     * düşerdi.</p>
+     */
+    private void requireOrderDecision(ServiceHandoverRequest request) {
+        if (request.getOrderId() != null) {
+            // Bulunamayan siparişi createTransfer kendi mesajıyla reddeder.
+            Order order = lockOrder(request.getOrderId());
+            if (order != null) requireLinkable(order.getStatus());
+            return;
+        }
+        if (Boolean.TRUE.equals(request.getOrderLinkDeclined())) return;
+        List<Long> productIds = request.getItems().stream()
+                .map(ServiceHandoverRequest.Item::getProductId).toList();
+        if (orderLinkSuggestions.hasPhoneMatch(productIds, request.getCustomerPhone())) {
+            throw new WarehouseManagementException(ErrorCode.ORDER_LINK_DECISION_REQUIRED);
+        }
+    }
+
+    private static void requireLinkable(OrderStatus status) {
+        if (LINKABLE_TO_HANDOVER.contains(status)) return;
+        throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
+                status == OrderStatus.PENDING_PAYMENT
+                        ? BusinessMessages.CONFIRM_PAYMENT_FIRST
+                        : BusinessMessages.ORDER_STATUS_CHANGED);
     }
 
     /**

@@ -26,6 +26,8 @@ public final class BusinessMessages {
     public static final String USER_NOT_FOUND = "User not found";
 
     public static final String CONFIRM_PAYMENT_FIRST = "Önce ödemeyi onaylayın";
+    public static final String ORDER_STATUS_CHANGED =
+            "Siparişin durumu değişti; makbuz artık bu siparişe bağlanamaz. Siparişi kontrol edip yeniden deneyin.";
 }
 
 
