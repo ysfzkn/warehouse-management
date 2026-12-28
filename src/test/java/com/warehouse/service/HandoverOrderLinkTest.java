@@ -2,12 +2,17 @@ package com.warehouse.service;
 
 import com.warehouse.constants.BusinessMessages;
 import com.warehouse.dto.HandoverContentsUpdateRequest;
+import com.warehouse.dto.OrderLinkSuggestionDto;
+import com.warehouse.dto.OrderLinkSuggestionRequest;
 import com.warehouse.dto.ServiceHandoverRequest;
+import com.warehouse.dto.TransferReturnRequest;
 import com.warehouse.entity.Order;
 import com.warehouse.entity.OrderStockAllocation;
 import com.warehouse.entity.Product;
 import com.warehouse.entity.Stock;
 import com.warehouse.enums.OrderStatus;
+import com.warehouse.enums.TransferReturnOrderOutcome;
+import com.warehouse.enums.TransferReturnReason;
 import com.warehouse.exception.ErrorCode;
 import com.warehouse.exception.WarehouseManagementException;
 import org.junit.jupiter.api.DisplayName;
@@ -32,6 +37,7 @@ import java.util.concurrent.TimeoutException;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -50,6 +56,7 @@ class HandoverOrderLinkTest extends OrderReservationFixture {
 
     @Autowired private TransactionTemplate transactions;
     @Autowired private MockMvc mockMvc;
+    @Autowired private OrderLinkSuggestionService suggestions;
 
     @Test
     @DisplayName("Müşterinin kendi siparişine ayrılmış son adet, siparişe bağlanınca çıkar")
@@ -170,7 +177,7 @@ class HandoverOrderLinkTest extends OrderReservationFixture {
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(value = OrderStatus.class, mode = EnumSource.Mode.EXCLUDE,
-            names = {"PENDING_PAYMENT", "PAID", "PREPARING", "SHIPPED"})
+            names = {"PENDING_PAYMENT", "PAID", "PREPARING", "SHIPPED", "DELIVERED"})
     @DisplayName("Form açıkken kapanan siparişe bağlanamaz, stok değişmez")
     void orderClosedWhileTheFormWasOpenIsRejected(OrderStatus closedAs) {
         Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 1);
@@ -216,6 +223,131 @@ class HandoverOrderLinkTest extends OrderReservationFixture {
                 .hasMessageContaining("Siparişin durumu değişti");
         assertStock(fridge, 5, 0);
         assertNoReceipt();
+    }
+
+    @Test
+    @DisplayName("Form açıkken panelden teslim edilen siparişe bağlanamaz, mal ikinci kez düşmez")
+    void orderDeliveredFromThePanelWhileTheFormWasOpenIsRejected() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 1);
+        Order order = order(ayse, OrderStatus.PAID, share(fridge, 1));
+        ServiceHandoverRequest openForm = linkedTo(order, fridge, 1);
+        allocationService.deliverRemaining(order);
+        jdbc.update("UPDATE orders SET status = 'DELIVERED' WHERE id = ?", order.getId());
+
+        assertThatThrownBy(() -> issue(openForm)).isInstanceOf(WarehouseManagementException.class)
+                .hasMessage(BusinessMessages.ORDER_STATUS_CHANGED);
+
+        assertStock(fridge, 4, 0);
+        assertNoReceipt();
+    }
+
+    // ─── Teslim edilmiş ama malı geri gelmiş sipariş ─────────────────────────
+
+    @Test
+    @DisplayName("Teslim edilemeyip dönen mal, siparişe bağlı ikinci makbuzla yeniden çıkar")
+    void goodsThatCameBackCanBeSentAgainOnALinkedReceipt() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 1, 1);
+        Order order = deliveredAndBroughtBack(fridge);
+
+        issue(linkedTo(order, fridge, 1));
+
+        assertStock(fridge, 0, 0);
+        assertThat(openUnits(order)).isZero();
+    }
+
+    @Test
+    @DisplayName("Malı dönmüş sipariş formda önerilir ve bağlanmadan kesilen makbuz karar ister")
+    void anOrderWhoseGoodsCameBackStillAsksForADecision() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 1);
+        Order order = deliveredAndBroughtBack(fridge);
+        OrderLinkSuggestionRequest form = new OrderLinkSuggestionRequest();
+        form.setProductIds(List.of(fridge.getProduct().getId()));
+
+        assertThat(suggestions.suggest(form))
+                .extracting(OrderLinkSuggestionDto::orderId, OrderLinkSuggestionDto::linkable)
+                .containsExactly(tuple(order.getId(), true));
+        assertThatThrownBy(() -> issue(request(PHONE, fridge, 1)))
+                .hasMessage(ErrorCode.ORDER_LINK_DECISION_REQUIRED.getMessage());
+        assertStock(fridge, 5, 1);
+    }
+
+    // ─── Siparişten hiçbir şey karşılamayan makbuz ───────────────────────────
+
+    @Test
+    @DisplayName("Payın tamamı bir plana söz verildiyse ikinci makbuz bağlanamaz, tek mal iki kez çıkmaz")
+    void aShareHeldByAPlanCannotBeLinkedAgain() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 1);
+        Order order = order(ayse, OrderStatus.PAID, share(fridge, 1));
+        ServiceHandoverRequest openForm = linkedTo(order, fridge, 1);
+        Long planId = plan(order, warehouseA, fridge.getProduct(), 1).transfer().getId();
+
+        assertThatThrownBy(() -> issue(openForm)).isInstanceOf(WarehouseManagementException.class)
+                .hasMessageContaining("ayrılmış mal kalmadı");
+
+        assertStock(fridge, 5, 1);
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.PAID);
+        transferService.completeTransfer(planId, null);
+        assertStock(fridge, 4, 0);
+    }
+
+    @Test
+    @DisplayName("Siparişin malı çıktıktan sonra ikinci makbuz bağlanamaz")
+    void anOrderAlreadySentCannotBeLinkedAgain() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 1);
+        Order order = order(ayse, OrderStatus.PAID, share(fridge, 1));
+        ServiceHandoverRequest secondForm = linkedTo(order, fridge, 1);
+        issue(linkedTo(order, fridge, 1));
+        jdbc.update("UPDATE orders SET status = 'SHIPPED' WHERE id = ?", order.getId());
+
+        assertThatThrownBy(() -> issue(secondForm)).isInstanceOf(WarehouseManagementException.class)
+                .hasMessageContaining("ayrılmış mal kalmadı");
+
+        assertStock(fridge, 4, 0);
+    }
+
+    @Test
+    @DisplayName("Siparişte olmayan ürünün makbuzu bağlanamaz, sipariş teslim edilmiş görünmez")
+    void aReceiptWithoutAnyOfTheOrdersGoodsCannotBeLinked() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 1);
+        Stock oven = stock(product("Fırın"), warehouseA, 5, 0);
+        Order order = order(ayse, OrderStatus.PAID, share(fridge, 1));
+
+        assertThatThrownBy(() -> issue(linkedTo(order, oven, 1)))
+                .isInstanceOf(WarehouseManagementException.class)
+                .hasMessageContaining("ayrılmış mal kalmadı");
+
+        assertStock(oven, 5, 0);
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.PAID);
+    }
+
+    // ─── Kısmi çıkış ─────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("Kısmi makbuz siparişi teslim edilmiş saymaz, kalanı ikinci makbuzla çıkar")
+    void theRestOfAPartlySentOrderLeavesOnASecondReceipt() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 3);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 3));
+
+        issue(linkedTo(order, fridge, 1));
+        assertStock(fridge, 4, 2);
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.PREPARING);
+
+        issue(linkedTo(order, fridge, 2));
+        assertStock(fridge, 2, 0);
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.DELIVERED);
+    }
+
+    @Test
+    @DisplayName("Siparişin bir kısmını taşıyan planın kapanması siparişi teslim edilmiş saymaz")
+    void closingAPartialPlanLeavesTheOrderWhereItWas() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 3);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 3));
+
+        transferService.completeTransfer(
+                plan(order, warehouseA, fridge.getProduct(), 1).transfer().getId(), null);
+
+        assertStock(fridge, 4, 2);
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.PREPARING);
     }
 
     @Test
@@ -280,6 +412,30 @@ class HandoverOrderLinkTest extends OrderReservationFixture {
     }
 
     // ─── Yardımcılar ─────────────────────────────────────────────────────────
+
+    /** Planı kapanmış, teslim edilemeyen malı "sipariş açık kalsın" diyerek geri alınmış sipariş. */
+    private Order deliveredAndBroughtBack(Stock stock) {
+        Order order = order(ayse, OrderStatus.PAID, share(stock, 1));
+        Long planId = plan(order, warehouseA, stock.getProduct(), 1).transfer().getId();
+        Long itemId = transferService.completeTransfer(planId, null).getItems().get(0).getId();
+        TransferReturnRequest.Item line = new TransferReturnRequest.Item();
+        line.setTransferItemId(itemId);
+        line.setQuantity(1);
+        TransferReturnRequest back = new TransferReturnRequest();
+        // Aynı saat vuruşunda girilen iade, yuvarlanan çıkış saatinden önce görünebilir.
+        back.setReturnedAt(LocalDateTime.now().plusSeconds(1));
+        back.setReason(TransferReturnReason.UNDELIVERED);
+        back.setOrderOutcome(TransferReturnOrderOutcome.KEEP_ORDER);
+        back.setItems(List.of(line));
+        transferService.recordReturn(planId, back);
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.DELIVERED);
+        assertThat(openUnits(order)).isEqualTo(1);
+        return order;
+    }
+
+    private OrderStatus statusOf(Order order) {
+        return orderRepository.findStatusById(order.getId()).orElseThrow();
+    }
 
     private ServiceHandoverService.Result issue(ServiceHandoverRequest request) {
         return handoverService.handOver(request, "admin");

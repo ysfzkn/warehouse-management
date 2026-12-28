@@ -35,6 +35,17 @@ public interface OrderStockAllocationRepository extends JpaRepository<OrderStock
     @Query(WITH_ORDER + "WHERE a.stockId IN :stockIds " + OPEN)
     List<OrderStockAllocation> findOpenByStockIds(@Param("stockIds") Collection<Long> stockIds);
 
+    /**
+     * Pay kaydından önce sevkiyatla teslim edilmiş siparişlerden, bu ürünler için payı hiç
+     * yazılmamış olanlar. Yalnızca bir kısmı çıkmışsa kalanı hâlâ ayrılmış duruyordur.
+     */
+    @Query("SELECT DISTINCT i.order.id FROM OrderItem i WHERE i.product.id IN :productIds "
+        + "AND i.order.status = com.warehouse.enums.OrderStatus.DELIVERED AND i.stockId IS NOT NULL "
+        + "AND NOT EXISTS (SELECT a.id FROM OrderStockAllocation a WHERE a.orderItem = i) "
+        + "AND EXISTS (SELECT t.id FROM StockTransfer t WHERE t.orderId = i.order.id "
+        + "AND t.status = com.warehouse.enums.TransferStatus.COMPLETED)")
+    List<Long> findUnrecordedOrdersDeliveredByShipment(@Param("productIds") Collection<Long> productIds);
+
     /** Bu siparişlerden payı hiç yazılmamış ama stok satırı bilinen kalemi olanlar. */
     @Query("SELECT DISTINCT i.order.id FROM OrderItem i WHERE i.order.id IN :orderIds AND i.stockId IS NOT NULL "
         + "AND NOT EXISTS (SELECT a.id FROM OrderStockAllocation a WHERE a.orderItem = i)")

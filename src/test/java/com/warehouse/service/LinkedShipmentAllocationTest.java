@@ -415,7 +415,7 @@ class LinkedShipmentAllocationTest {
         Stock inA = stock(fridge, warehouseA, 10, 3);
         Order order = order(share(fridge, inA, 3));
         StockTransfer first = plan(order, warehouseA, line(fridge, 3));
-        StockTransfer second = plan(order, warehouseA, line(fridge, 3));
+        StockTransfer second = start(create(order, warehouseA, line(fridge, 3)));
         deliverFromPanel(order);
         assertStock(inA, 7, 3);
 
@@ -721,7 +721,7 @@ class LinkedShipmentAllocationTest {
         Stock inA = stock(fridge, warehouseA, 10, 3);
         Order order = order(share(fridge, inA, 3));
         StockTransfer first = plan(order, warehouseA, line(fridge, 3));
-        StockTransfer second = plan(order, warehouseA, line(fridge, 3));
+        StockTransfer second = start(create(order, warehouseA, line(fridge, 3)));
         assertStock(inA, 10, 6);
 
         if (deleting) delete(first); else cancel(first);
@@ -838,7 +838,7 @@ class LinkedShipmentAllocationTest {
         deliveredBy(order, "STOCK_TRANSFER");
         oldShipment(order, warehouseA, fridge, inA, 1, 0, TransferStatus.COMPLETED);
 
-        ship(Route.DIRECT, order, warehouseA, line(fridge, 2));
+        handOver(order, warehouseA, line(fridge, 2));
 
         assertStock(inA, 0, 0);
     }
@@ -1039,6 +1039,10 @@ class LinkedShipmentAllocationTest {
                 }
             }
         }
+    }
+
+    private StockTransfer start(StockTransfer transfer) {
+        return transferService.startTransfer(transfer.getId());
     }
 
     private StockTransfer complete(StockTransfer transfer) {

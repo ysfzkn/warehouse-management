@@ -209,6 +209,35 @@ class OrderLinkSuggestionServiceTest extends OrderReservationFixture {
     }
 
     @Test
+    @DisplayName("Teslim edilmiş görünen ama bir kısmı hâlâ ayrılmış eski sipariş istenmeden de önerilir")
+    void anOldPartlyShippedOrderIsSuggestedWithItsWaitingUnits() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 9, 2);
+        Order order = oldOrder(ayse, OrderStatus.DELIVERED, fridge, 3);
+        historyRepository.save(OrderStatusHistoryFactory.create(order, OrderStatus.SHIPPED,
+                OrderStatus.DELIVERED, "admin", OrderAllocationService.SHIPMENT_SOURCE, null));
+        Long shipped = handOver(null, null, warehouseA, fridge.getProduct(), 1).transfer().getId();
+        jdbc.update("UPDATE stock_transfers SET order_id = ? WHERE id = ?", order.getId(), shipped);
+
+        assertThat(suggestions.hasPhoneMatch(List.of(fridge.getProduct().getId()), PHONE)).isTrue();
+        assertThat(remaining(order)).as("sipariş numarasıyla").containsExactly(2);
+        assertThat(suggestions.suggest(withDelivered(request(PHONE, fridge.getProduct()))))
+                .as("teslim edilmişler de istenince iki kez görünmez").hasSize(1);
+    }
+
+    @Test
+    @DisplayName("Eski kısmi sipariş numarasıyla ilk kez açılınca da kalan adedi görünür")
+    void anOldPartlyShippedOrderIsFoundByItsOwnNumber() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 9, 2);
+        Order order = oldOrder(ayse, OrderStatus.DELIVERED, fridge, 3);
+        historyRepository.save(OrderStatusHistoryFactory.create(order, OrderStatus.SHIPPED,
+                OrderStatus.DELIVERED, "admin", OrderAllocationService.SHIPMENT_SOURCE, null));
+        Long shipped = handOver(null, null, warehouseA, fridge.getProduct(), 1).transfer().getId();
+        jdbc.update("UPDATE stock_transfers SET order_id = ? WHERE id = ?", order.getId(), shipped);
+
+        assertThat(remaining(order)).containsExactly(2);
+    }
+
+    @Test
     @DisplayName("Teslim edilmiş siparişte açık kalan pay ile teslimde çıkan adet tek satırda toplanır")
     void openAndDeliveredUnitsOfOneWarehouseAreOneLine() {
         Stock fridge = stock(product("Buzdolabı"), warehouseA, 9, 1);

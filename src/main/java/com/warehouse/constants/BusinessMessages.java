@@ -28,6 +28,9 @@ public final class BusinessMessages {
     public static final String CONFIRM_PAYMENT_FIRST = "Önce ödemeyi onaylayın";
     public static final String ORDER_STATUS_CHANGED =
             "Siparişin durumu değişti; makbuz artık bu siparişe bağlanamaz. Siparişi kontrol edip yeniden deneyin.";
+    public static final String ORDER_HAS_NOTHING_LEFT =
+            "Siparişin durumu değişti; seçilen ürünlerden bu siparişe ayrılmış mal kalmadı. "
+                    + "Siparişi yeniden seçin ya da \"Siparişe bağlama\" seçeneğiyle devam edin.";
 }
 
 

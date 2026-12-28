@@ -198,14 +198,34 @@ public class OrderAllocationService {
     @Transactional
     public List<LinkableUnits> deliveredUnits(Collection<Long> orderIds) {
         if (orderIds.isEmpty()) return List.of();
-        for (Long orderId : new TreeSet<>(allocations.findOrderIdsWithUnrecordedItems(orderIds))) {
-            if (orders.findByIdForUpdate(orderId).isPresent()) recordPastShipments(orderId);
-        }
+        recordPastShares(orderIds);
         // Önce yoldakiler okunur: arada kapanan plan iki listede de görünür, ikisinden de kaçmaz.
         List<ShippedForOrder> covered = new ArrayList<>(shipmentItems.findClaimsOnTheRoad(orderIds));
         covered.addAll(shipmentItems.findDeliveredByShipments(orderIds));
         return uncoveredUnits(allocations.findByOrderIds(orderIds),
             share -> share.remaining() + share.getShippedQuantity(), covered);
+    }
+
+    /**
+     * Pay kaydından önce teslim edilmiş siparişlerin payını bir kez yazar. Yalnızca o siparişler,
+     * numara sırasıyla kilitlenir; stok satırları kilitlenmez.
+     */
+    @Transactional
+    public void recordPastShares(Collection<Long> orderIds) {
+        if (orderIds.isEmpty()) return;
+        for (Long orderId : new TreeSet<>(allocations.findOrderIdsWithUnrecordedItems(orderIds))) {
+            if (orders.findByIdForUpdate(orderId).isPresent()) recordPastShipments(orderId);
+        }
+    }
+
+    /**
+     * {@link #recordPastShares} gibi, bu ürünleri içeren ve sevkiyatla teslim edilmiş siparişler
+     * için. Panelden teslim edilenlere bakılmaz: onların bekleyen malı olmaz.
+     */
+    @Transactional
+    public void recordPastSharesOfProducts(Collection<Long> productIds) {
+        if (productIds.isEmpty()) return;
+        recordPastShares(allocations.findUnrecordedOrdersDeliveredByShipment(productIds));
     }
 
     /** Payların {@code units} ile sayılan adetlerinden sevkiyatlara yazılmış olanlar düşülünce kalan. */
@@ -303,6 +323,17 @@ public class OrderAllocationService {
         if (orders.findByIdForUpdate(orderId).isEmpty()) return 0;
         return Math.max(0, unitsOf(openShares(orderId, productId))
             - promisedUnits(onTheRoad(orderId, productId, excludingTransferId)));
+    }
+
+    /**
+     * Bu ürünlerden siparişe bağlanabilecek en az bir adet var mı? Pay kaydından önce teslim
+     * edilmiş siparişin payı önce yazılır. Siparişi kilitler, stok satırlarını kilitlemez.
+     */
+    @Transactional
+    public boolean hasClaimable(Long orderId, Collection<Long> productIds) {
+        if (orders.findByIdForUpdate(orderId).isEmpty()) return false;
+        recordPastShipments(orderId);
+        return productIds.stream().distinct().anyMatch(productId -> claimable(orderId, productId, null) > 0);
     }
 
     /** {@link #claimable} adedinin bu satırda ayrılmış duran kısmı; başka depodaki pay burada mal sayılmaz. */

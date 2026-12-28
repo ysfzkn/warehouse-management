@@ -48,6 +48,13 @@ public class OrderLinkSuggestionService {
     private static final Set<OrderStatus> OPEN = EnumSet.of(
         OrderStatus.PENDING_PAYMENT, OrderStatus.PAID, OrderStatus.PREPARING, OrderStatus.SHIPPED);
 
+    /**
+     * Ayrılmış malı duruyorsa teslim edilmiş sipariş de mal bekliyordur: teslim edilemeyip dönen
+     * mal siparişe yeniden ayrılır ama durumu değişmez.
+     */
+    private static final Set<OrderStatus> MAY_AWAIT_GOODS = EnumSet.of(OrderStatus.PENDING_PAYMENT,
+        OrderStatus.PAID, OrderStatus.PREPARING, OrderStatus.SHIPPED, OrderStatus.DELIVERED);
+
     private static final Comparator<Candidate> OLDEST_FIRST =
         Comparator.comparing(Candidate::createdAt).thenComparing(Candidate::orderId);
 
@@ -91,8 +98,11 @@ public class OrderLinkSuggestionService {
             return toSuggestions(singleOrder(request.getOrderId(), phone, request.isIncludeDelivered()));
         }
         Set<Long> productIds = withoutNulls(request.getProductIds());
-        List<Candidate> found = new ArrayList<>(openCandidates(
-                orderAllocations.viewOpenSharesOfProducts(productIds), phone).stream()
+        // Teslim edilmişler ayrıca istendiyse açık payları da o listede sayılır; burada yinelenmez.
+        List<Candidate> awaiting = request.isIncludeDelivered()
+            ? openCandidates(orderAllocations.viewOpenSharesOfProducts(productIds), phone, OPEN)
+            : awaitingGoods(productIds, phone);
+        List<Candidate> found = new ArrayList<>(awaiting.stream()
             .sorted(MATCHING_THEN_OLDEST).limit(MAX_SUGGESTIONS).toList());
         if (request.isIncludeDelivered()) found.addAll(deliveredCandidates(productIds, phone));
         // Sıralama kararlıdır: aynı grupta açık siparişler önde, iki listenin kendi sırası korunur.
@@ -100,26 +110,35 @@ public class OrderLinkSuggestionService {
     }
 
     /**
-     * Bu telefonun, seçilen ürünleri ayırmış açık siparişi var mı? Ödemesi beklenen sipariş de
-     * sayılır: formun gösterdiği ile sunucunun karar istediği siparişler aynı olmalı.
+     * Bu telefonun, seçilen ürünleri ayırmış ve hâlâ bekleyen siparişi var mı? Ödemesi beklenen ve
+     * malı geri dönmüş teslim edilmiş sipariş de sayılır: formun gösterdiği ile sunucunun karar
+     * istediği siparişler aynı olmalı.
      */
     public boolean hasPhoneMatch(Collection<Long> productIds, String phone) {
-        return openCandidates(orderAllocations.viewOpenSharesOfProducts(withoutNulls(productIds)), phone)
-            .stream().anyMatch(Candidate::phoneMatches);
+        return awaitingGoods(withoutNulls(productIds), phone).stream().anyMatch(Candidate::phoneMatches);
+    }
+
+    private List<Candidate> awaitingGoods(Set<Long> productIds, String phone) {
+        orderAllocations.recordPastSharesOfProducts(productIds);
+        return openCandidates(orderAllocations.viewOpenSharesOfProducts(productIds), phone, MAY_AWAIT_GOODS);
     }
 
     private List<Candidate> singleOrder(Long orderId, String phone, boolean includeDelivered) {
-        List<Candidate> open = openCandidates(orderAllocations.viewOpenSharesOfOrder(orderId), phone);
-        if (!open.isEmpty() || !includeDelivered) return open;
+        boolean delivered = orders.findStatusById(orderId).filter(OrderStatus.DELIVERED::equals).isPresent();
+        if (!delivered || !includeDelivered) {
+            if (delivered) orderAllocations.recordPastShares(List.of(orderId));
+            return openCandidates(orderAllocations.viewOpenSharesOfOrder(orderId), phone, MAY_AWAIT_GOODS);
+        }
         return orders.findAllWithCustomerByIds(List.of(orderId)).stream()
             .filter(order -> order.getStatus() == OrderStatus.DELIVERED)
             .map(order -> candidate(order, phone, orderAllocations.deliveredUnits(List.of(orderId))))
             .filter(candidate -> !candidate.units().isEmpty()).toList();
     }
 
-    private List<Candidate> openCandidates(List<OrderStockAllocation> shares, String phone) {
+    private List<Candidate> openCandidates(List<OrderStockAllocation> shares, String phone,
+                                           Set<OrderStatus> statuses) {
         List<OrderStockAllocation> open = shares.stream()
-            .filter(share -> OPEN.contains(orderOf(share).getStatus())).toList();
+            .filter(share -> statuses.contains(orderOf(share).getStatus())).toList();
         Map<Long, Order> byId = open.stream().map(OrderLinkSuggestionService::orderOf)
             .collect(Collectors.toMap(Order::getId, Function.identity(), (first, same) -> first));
         return byOrder(orderAllocations.claimableUnits(open)).entrySet().stream()

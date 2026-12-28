@@ -101,9 +101,12 @@ public class StockTransferServiceImpl implements StockTransferService {
     private static final DateTimeFormatter SCHEDULED_DATE_FORMAT =
             DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
 
-    /** Depo çıkış makbuzunun bağlanabildiği sipariş durumları. */
-    private static final Set<OrderStatus> LINKABLE_TO_HANDOVER =
-            EnumSet.of(OrderStatus.PAID, OrderStatus.PREPARING, OrderStatus.SHIPPED);
+    /**
+     * Depo çıkış makbuzunun bağlanabildiği sipariş durumları. Teslim edilmiş sipariş yalnızca
+     * ayrılmış malı duruyorsa bağlanır: geri dönen mal yeniden ayrılır ama durum değişmez.
+     */
+    private static final Set<OrderStatus> LINKABLE_TO_HANDOVER = EnumSet.of(
+            OrderStatus.PAID, OrderStatus.PREPARING, OrderStatus.SHIPPED, OrderStatus.DELIVERED);
 
     private final StockTransferRepository stockTransferRepository;
     private final TransferReturnRepository transferReturnRepository;
@@ -628,26 +631,36 @@ public class StockTransferServiceImpl implements StockTransferService {
      * düşerdi.</p>
      */
     private void requireOrderDecision(ServiceHandoverRequest request) {
+        List<Long> productIds = request.getItems().stream()
+                .map(ServiceHandoverRequest.Item::getProductId).toList();
         if (request.getOrderId() != null) {
             // Bulunamayan siparişi createTransfer kendi mesajıyla reddeder.
             Order order = lockOrder(request.getOrderId());
-            if (order != null) requireLinkable(order.getStatus());
+            if (order != null) requireLinkable(order, productIds);
             return;
         }
         if (Boolean.TRUE.equals(request.getOrderLinkDeclined())) return;
-        List<Long> productIds = request.getItems().stream()
-                .map(ServiceHandoverRequest.Item::getProductId).toList();
         if (orderLinkSuggestions.hasPhoneMatch(productIds, request.getCustomerPhone())) {
             throw new WarehouseManagementException(ErrorCode.ORDER_LINK_DECISION_REQUIRED);
         }
     }
 
-    private static void requireLinkable(OrderStatus status) {
-        if (LINKABLE_TO_HANDOVER.contains(status)) return;
+    /**
+     * Durum tek başına yetmez: form açıkken payın tamamı başka bir sevkiyata gitmiş olabilir.
+     * Hiçbir adedi karşılamayan makbuz bağlansaydı aynı sipariş için stoktan ikinci bir mal çıkardı.
+     */
+    private void requireLinkable(Order order, List<Long> productIds) {
+        OrderStatus status = order.getStatus();
+        if (status == OrderStatus.PENDING_PAYMENT) {
+            throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
+                    BusinessMessages.CONFIRM_PAYMENT_FIRST);
+        }
+        if (LINKABLE_TO_HANDOVER.contains(status)
+                && orderAllocations.hasClaimable(order.getId(), productIds)) return;
+        // Teslim edilmiş siparişte bağlamadan devam etmek önerilmez: malı teslimde düşmüş olabilir.
+        boolean stillOpen = LINKABLE_TO_HANDOVER.contains(status) && status != OrderStatus.DELIVERED;
         throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
-                status == OrderStatus.PENDING_PAYMENT
-                        ? BusinessMessages.CONFIRM_PAYMENT_FIRST
-                        : BusinessMessages.ORDER_STATUS_CHANGED);
+                stillOpen ? BusinessMessages.ORDER_HAS_NOTHING_LEFT : BusinessMessages.ORDER_STATUS_CHANGED);
     }
 
     /**
@@ -1566,8 +1579,10 @@ public class StockTransferServiceImpl implements StockTransferService {
 
         transfer.setStatus(TransferStatus.COMPLETED);
         transfer.setCompletedDate(LocalDateTime.now());
-        syncLinkedOrderStatus(transfer, com.warehouse.enums.OrderStatus.DELIVERED,
-                "Kendi aracımızla teslim edildi — transfer #" + transfer.getId());
+        if (!leavesPartOfTheOrder(transfer, order)) {
+            syncLinkedOrderStatus(transfer, com.warehouse.enums.OrderStatus.DELIVERED,
+                    "Kendi aracımızla teslim edildi — transfer #" + transfer.getId());
+        }
         if (completionNote != null && !completionNote.trim().isEmpty()) {
             transfer.setCompletionNote(completionNote.trim());
         } else if (transfer.getTransferType() == TransferType.CUSTOMER_DELIVERY) {
@@ -1593,6 +1608,15 @@ public class StockTransferServiceImpl implements StockTransferService {
         // Fetch with relations again to avoid LazyInitializationException in mapper
         return stockTransferRepository.findByIdWithRelations(saved.getId())
                 .orElse(saved);
+    }
+
+    /**
+     * Depo çıkış makbuzu siparişin yalnızca bir kısmını mı götürdü? Kalanı ayrılmış duran siparişin
+     * durumu değişmez. Makbuz, taşıyıcısı sonradan girilen ya da ileri tarihli çıkıştır.
+     */
+    private boolean leavesPartOfTheOrder(StockTransfer transfer, Order order) {
+        boolean handover = transfer.isCarrierPending() || transfer.getScheduledDeliveryAt() != null;
+        return order != null && handover && !orderAllocations.openAllocations(order).isEmpty();
     }
 
     @Override

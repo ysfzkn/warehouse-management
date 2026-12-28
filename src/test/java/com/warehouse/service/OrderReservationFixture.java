@@ -99,6 +99,9 @@ abstract class OrderReservationFixture {
         List.of("DELETE FROM delivery_receipt_revisions WHERE receipt_id IN "
                         + "(SELECT id FROM delivery_receipts WHERE stock_transfer_id IN " + transfers + ")",
                 "DELETE FROM delivery_receipts WHERE stock_transfer_id IN " + transfers,
+                "DELETE FROM transfer_return_items WHERE transfer_return_id IN "
+                        + "(SELECT id FROM transfer_returns WHERE stock_transfer_id IN " + transfers + ")",
+                "DELETE FROM transfer_returns WHERE stock_transfer_id IN " + transfers,
                 "DELETE FROM stock_transfer_items WHERE stock_transfer_id IN " + transfers,
                 "DELETE FROM stock_transfers WHERE source_warehouse_id IN " + warehouses,
                 "DELETE FROM stock_events WHERE product_id IN " + products,
