@@ -12,9 +12,11 @@ jest.mock('axios', () => ({ __esModule: true, default: {} }));
 const reload = jest.fn();
 const saved = {};
 const closed = {};
-const Fake = ({ name, onSaved, onClose }) => {
+const reloaded = {};
+const Fake = ({ name, onSaved, onClose, onReload }) => {
   saved[name] = onSaved;
   closed[name] = onClose;
+  reloaded[name] = onReload;
   return <p role="dialog">{name}</p>;
 };
 
@@ -45,6 +47,55 @@ describe('pencere yalnızca kendini kapatır', () => {
     expect(reload).toHaveBeenCalledTimes(1);
     act(() => closed.ikinci());
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+// Pencere açıkken sayfa başka güne ya da bankaya geçmiş olabilir; eski sayfanın verisi yenilenmemeli.
+describe('kayıttan sonra yenilenen veri', () => {
+  const Page = ({ onReload, afterSave }) => {
+    const { show, element } = useLedgerWindow(onReload);
+    return (
+      <>
+        <button type="button" onClick={() => show(Fake, { name: 'pencere' }, afterSave)}>
+          aç
+        </button>
+        {element}
+      </>
+    );
+  };
+  const openThenChangePage = (afterSave) => {
+    const [before, after] = [jest.fn(), jest.fn()];
+    const { rerender } = render(<Page onReload={before} afterSave={afterSave} />);
+    fireEvent.click(screen.getByRole('button', { name: 'aç' }));
+    // Kayıt isteği gönderilirken pencerenin elindeki onSaved budur; yanıt sayfa değiştikten sonra gelir.
+    const save = saved.pencere;
+    rerender(<Page onReload={after} afterSave={afterSave} />);
+    act(() => save());
+    return { before, after };
+  };
+
+  test('pencere açılırkenki değil, kayıt anındaki yenilemedir', () => {
+    const { before, after } = openThenChangePage();
+    expect(before).not.toHaveBeenCalled();
+    expect(after).toHaveBeenCalledTimes(1);
+  });
+
+  test('pencerenin kapanmadan istediği yenileme de güncel sayfanındır ve beklenebilir', async () => {
+    const [before, after] = [jest.fn(), jest.fn().mockResolvedValue('yenilendi')];
+    const { rerender } = render(<Page onReload={before} />);
+    fireEvent.click(screen.getByRole('button', { name: 'aç' }));
+    const askReload = reloaded.pencere;
+    rerender(<Page onReload={after} />);
+    await expect(askReload()).resolves.toBe('yenilendi');
+    expect(before).not.toHaveBeenCalled();
+  });
+
+  test('kendi afterSave işi verilen pencerede yenileme çağrılmaz', () => {
+    const afterSave = jest.fn();
+    const { before, after } = openThenChangePage(afterSave);
+    expect(afterSave).toHaveBeenCalledTimes(1);
+    expect(before).not.toHaveBeenCalled();
+    expect(after).not.toHaveBeenCalled();
   });
 });
 

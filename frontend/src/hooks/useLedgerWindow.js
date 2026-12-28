@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { windowFor } from '../components/gunluk/entryWindows';
 
 /**
@@ -7,7 +7,7 @@ import { windowFor } from '../components/gunluk/entryWindows';
  * açılmış başka pencereye dokunmaz.
  *
  * - show(Modal, props, afterSave): pencereyi açar; her açılış yeni pencere, yani yeni requestId'dir.
- *   afterSave verilmezse kayıttan sonra reload çağrılır
+ *   afterSave verilmezse kayıttan sonra reload çağrılır; pencere açılırkenki değil, o andaki
  * - pageProps: açık pencereye sayfanın güncel hâliyle geçen özellikler, örneğin useRegisterEntry'nin
  *   shownDate ve closedDay'i
  * - openEntry(entry): kaydın türüne uyan pencereyi açar; EntryRow'a onOpen olarak verilir
@@ -18,8 +18,13 @@ export function useLedgerWindow(reload, pageProps) {
   const [open, setOpen] = useState(null);
   const opened = useRef(0);
   const openKey = useRef(null);
+  const latestReload = useRef(reload);
+  useLayoutEffect(() => {
+    latestReload.current = reload;
+  }, [reload]);
+  const reloadNow = useCallback(() => latestReload.current(), []);
 
-  const show = (Modal, props, afterSave = reload) => {
+  const show = (Modal, props, afterSave = reloadNow) => {
     opened.current += 1;
     openKey.current = opened.current;
     setOpen({ Modal, props, afterSave, key: opened.current });
@@ -44,7 +49,7 @@ export function useLedgerWindow(reload, pageProps) {
           open.afterSave();
         }}
         onClose={() => close(open.key)}
-        onReload={reload}
+        onReload={reloadNow}
       />
     ),
   };
