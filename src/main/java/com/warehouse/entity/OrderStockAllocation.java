@@ -1,6 +1,7 @@
 package com.warehouse.entity;
 
 import jakarta.persistence.*;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Min;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -78,5 +79,11 @@ public class OrderStockAllocation {
     /** Siparişin bu stok satırında hâlâ ayrılmış duran adedi. */
     public int remaining() {
         return quantity - shippedQuantity - releasedQuantity;
+    }
+
+    /** Veritabanındaki kısıtın aynısı; testlerin H2 şemasında o kısıt yok. */
+    @AssertTrue(message = "Çıkan ve serbest kalan adet, ayrılan adedi aşamaz")
+    protected boolean isUsedWithinQuantity() {
+        return remaining() >= 0;
     }
 }

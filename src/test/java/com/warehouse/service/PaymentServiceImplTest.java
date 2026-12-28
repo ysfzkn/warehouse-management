@@ -31,14 +31,13 @@ class PaymentServiceImplTest {
     @Mock private PaymentTransactionRepository paymentRepo;
     @Mock private OrderRepository orderRepo;
     @Mock private OrderStatusHistoryRepository statusHistoryRepo;
-    @Mock private StockRepository stockRepo;
     @Mock private OrderItemRepository orderItemRepo;
     @Mock private PaymentGatewayFactory gatewayFactory;
     @Mock private PaymentProperties paymentProperties;
     @Mock private PaymentGateway mockGateway;
     @Mock private com.warehouse.repository.PaymentGatewayConfigRepository gatewayConfigRepo;
     @Mock private com.warehouse.service.CartService cartService;
-    @Mock private StockEventRepository stockEventRepo;
+    @Mock private OrderAllocationService orderAllocations;
     @Mock private com.warehouse.service.InvoiceService invoiceService;
     @Mock private com.warehouse.service.notification.NotificationDispatchService notificationDispatchService;
     @Mock private org.springframework.context.ApplicationEventPublisher eventPublisher;
@@ -49,7 +48,7 @@ class PaymentServiceImplTest {
     @BeforeEach
     void setUp() {
         paymentService = new PaymentServiceImpl(paymentRepo, orderRepo, statusHistoryRepo,
-            stockRepo, orderItemRepo, gatewayFactory, paymentProperties, gatewayConfigRepo, cartService, stockEventRepo,
+            orderItemRepo, gatewayFactory, paymentProperties, gatewayConfigRepo, cartService, orderAllocations,
             invoiceService, notificationDispatchService, eventPublisher, siteSettingService);
 
         // Payment methods are enabled by default; individual tests can override.
@@ -332,6 +331,7 @@ class PaymentServiceImplTest {
         tx.setPaymentProvider(PaymentProvider.IYZICO);
 
         when(paymentRepo.findByToken("callback-token")).thenReturn(Optional.of(tx));
+        when(orderRepo.findByIdForUpdate(order.getId())).thenReturn(Optional.of(order));
         when(gatewayFactory.getGateway(PaymentProvider.IYZICO)).thenReturn(mockGateway);
         when(mockGateway.handleCallback(any())).thenReturn(
             PaymentCallbackResult.builder().success(true).token("callback-token").paymentId("pay-123")
@@ -352,12 +352,6 @@ class PaymentServiceImplTest {
     void should_handle_failed_callback_and_release_stock() {
         Customer customer = TestDataFactory.createCustomer();
         Order order = TestDataFactory.createOrder(customer);
-        Product product = TestDataFactory.createProduct();
-        OrderItem oi = TestDataFactory.createOrderItem(order, product, 2);
-        Stock stock = TestDataFactory.createStock(product, 10);
-        stock.setReservedQuantity(2);
-        oi.setStockId(stock.getId());
-
         PaymentTransaction tx = TestDataFactory.createPaymentTransaction(order);
         tx.setStatus(PaymentStatus.PROCESSING);
         tx.setToken("fail-token");
@@ -368,14 +362,13 @@ class PaymentServiceImplTest {
         when(mockGateway.handleCallback(any())).thenReturn(
             PaymentCallbackResult.builder().success(false).errorMessage("Card declined").rawResponse(Map.of()).build()
         );
-        when(orderItemRepo.findByOrderId(order.getId())).thenReturn(List.of(oi));
-        when(stockRepo.findByIdForUpdate(stock.getId())).thenReturn(Optional.of(stock));
+        when(orderRepo.findByIdForUpdate(order.getId())).thenReturn(Optional.of(order));
         when(paymentRepo.save(any())).thenReturn(tx);
         when(orderRepo.save(any())).thenReturn(order);
 
         paymentService.handlePaymentCallback(Map.of("token", "fail-token"));
 
-        verify(stockRepo).save(argThat(s -> s.getReservedQuantity() == 0));
+        verify(orderAllocations).releaseRemaining(eq(order), anyString());
         verify(orderRepo).save(argThat(o -> o.getStatus() == OrderStatus.CANCELLED));
     }
 

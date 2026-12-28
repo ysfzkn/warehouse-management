@@ -27,6 +27,10 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     Optional<Order> findByIdForUpdate(@Param("id") Long id);
 
+    /** Siparişin veritabanındaki durumu; işlemde önceden okunmuş nesne bayat kalmış olabilir. */
+    @Query("SELECT o.status FROM Order o WHERE o.id = :id")
+    Optional<OrderStatus> findStatusById(@Param("id") Long id);
+
     /** Looks up an Order by the shipment id received via the cargo webhook. */
     Optional<Order> findByCargoProviderShipmentId(String cargoProviderShipmentId);
 

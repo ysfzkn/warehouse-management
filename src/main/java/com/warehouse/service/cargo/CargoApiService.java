@@ -541,15 +541,18 @@ public class CargoApiService {
             return false;
         }
 
+        // Reserved stock → actual sale, and door payments settled. Shared with the admin path.
+        // Runs before the status change, and takes the order lock only here: the event ledger
+        // above writes a row referencing this order from its own transaction and would wait
+        // forever on a lock held by this one.
+        orderDeliveryService.applyDeliveredEffects(order, "system", source);
+
         order.setStatus(OrderStatus.DELIVERED);
         orderRepository.save(order);
 
         statusHistoryRepository.save(OrderStatusHistoryFactory.create(
                 order, previous, OrderStatus.DELIVERED, "system", source,
                 "Kargo teslim bildirimi: " + KargonomiCargoProvider.statusLabel(status.getStatusText())));
-
-        // Reserved stock → actual sale, and door payments settled. Shared with the admin path.
-        orderDeliveryService.applyDeliveredEffects(order, "system", source);
 
         try {
             notificationDispatchService.notifyOrderStatusChange(

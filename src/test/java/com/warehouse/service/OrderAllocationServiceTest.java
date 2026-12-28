@@ -33,11 +33,15 @@ import com.warehouse.repository.ProductRepository;
 import com.warehouse.repository.StockRepository;
 import com.warehouse.repository.WarehouseRepository;
 import jakarta.persistence.EntityManager;
+import jakarta.validation.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -49,6 +53,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
 /**
@@ -59,6 +64,7 @@ import static org.assertj.core.api.Assertions.tuple;
  * rezervesi sahipsiz kalıyordu.</p>
  */
 @SpringBootTest
+@ExtendWith(OutputCaptureExtension.class)
 @ActiveProfiles("test")
 @Transactional
 class OrderAllocationServiceTest {
@@ -307,6 +313,47 @@ class OrderAllocationServiceTest {
         assertThat(allocationService.openAllocations(order))
                 .extracting(OrderStockAllocation::getStockId, OrderStockAllocation::getWarehouseId)
                 .containsExactly(tuple(inB.getId(), warehouseB.getId()));
+    }
+
+    @Test
+    @DisplayName("Çıkan ve serbest kalan adet, ayrılan adedi aşarsa kayıt reddedilir")
+    void aShareCannotBeUsedBeyondItsQuantity() {
+        Product fridge = product("Buzdolabı");
+        stock(fridge, warehouseA, 3);
+        Order order = placeSiteOrder(line(fridge, 3));
+        OrderStockAllocation share = allocationRepository.findByOrderId(order.getId()).get(0);
+        share.setShippedQuantity(2);
+        share.setReleasedQuantity(2);
+
+        assertThatThrownBy(() -> entityManager.flush())
+                .isInstanceOf(ConstraintViolationException.class)
+                .hasMessageContaining("ayrılan adedi aşamaz");
+    }
+
+    @Test
+    @DisplayName("Eksik okunan snapshot, kalem numarası ve bilinmeyen adetle log'lanır")
+    void aPartlyReadableSnapshotIsReported(CapturedOutput output) {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 5);
+        Order order = oldOrder(OrderStatus.PAID, fridge, 5, inA, Map.of("allocations", List.of(
+                Map.of("stockId", inA.getId(), "warehouseId", warehouseA.getId(), "quantity", 3), "bozuk")));
+        Long itemId = orderItemRepository.findByOrderId(order.getId()).get(0).getId();
+
+        allocationService.openAllocations(order);
+
+        assertThat(output).contains("Sipariş kalemi " + itemId + " snapshot'ı eksik okundu: 2 adedin");
+    }
+
+    @Test
+    @DisplayName("Stok satırı bulunamayan kalem log'lanır")
+    void anItemWithoutAnyStockRowIsReported(CapturedOutput output) {
+        Product fridge = product("Buzdolabı");
+        Order order = oldOrder(OrderStatus.PAID, fridge, 2, null, Map.of());
+        Long itemId = orderItemRepository.findByOrderId(order.getId()).get(0).getId();
+
+        assertThat(allocationService.openAllocations(order)).isEmpty();
+
+        assertThat(output).contains("Sipariş kalemi " + itemId + " için stok satırı bulunamadı");
     }
 
     // ─── Kurulum ─────────────────────────────────────────────────────────────

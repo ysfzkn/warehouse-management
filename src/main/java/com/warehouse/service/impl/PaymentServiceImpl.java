@@ -25,17 +25,17 @@ import java.util.*;
 public class PaymentServiceImpl implements PaymentService {
 
     private static final Logger logger = LoggerFactory.getLogger(PaymentServiceImpl.class);
+    private static final String RELEASE_PAYMENT_FAILED = "ödeme başarısız";
 
     private final PaymentTransactionRepository paymentRepo;
     private final OrderRepository orderRepo;
     private final OrderStatusHistoryRepository statusHistoryRepo;
-    private final StockRepository stockRepo;
     private final OrderItemRepository orderItemRepo;
     private final PaymentGatewayFactory gatewayFactory;
     private final PaymentProperties paymentProperties;
     private final PaymentGatewayConfigRepository gatewayConfigRepo;
     private final com.warehouse.service.CartService cartService;
-    private final StockEventRepository stockEventRepo;
+    private final com.warehouse.service.OrderAllocationService orderAllocations;
     private final com.warehouse.service.InvoiceService invoiceService;
     private final com.warehouse.service.notification.NotificationDispatchService notificationDispatchService;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
@@ -44,22 +44,20 @@ public class PaymentServiceImpl implements PaymentService {
     public PaymentServiceImpl(PaymentTransactionRepository paymentRepo,
                                OrderRepository orderRepo,
                                OrderStatusHistoryRepository statusHistoryRepo,
-                               StockRepository stockRepo,
                                OrderItemRepository orderItemRepo,
                                PaymentGatewayFactory gatewayFactory,
                                PaymentProperties paymentProperties,
                                PaymentGatewayConfigRepository gatewayConfigRepo,
                                com.warehouse.service.CartService cartService,
-                               StockEventRepository stockEventRepo,
+                               com.warehouse.service.OrderAllocationService orderAllocations,
                                com.warehouse.service.InvoiceService invoiceService,
                                com.warehouse.service.notification.NotificationDispatchService notificationDispatchService,
                                org.springframework.context.ApplicationEventPublisher eventPublisher,
                                com.warehouse.service.SiteSettingService siteSettingService) {
         this.paymentRepo = paymentRepo;
         this.orderRepo = orderRepo;
-        this.stockEventRepo = stockEventRepo;
+        this.orderAllocations = orderAllocations;
         this.statusHistoryRepo = statusHistoryRepo;
-        this.stockRepo = stockRepo;
         this.orderItemRepo = orderItemRepo;
         this.gatewayFactory = gatewayFactory;
         this.paymentProperties = paymentProperties;
@@ -139,7 +137,7 @@ public class PaymentServiceImpl implements PaymentService {
             tx.setStatus(PaymentStatus.FAILED);
             tx.setErrorMessage(e.getMessage());
             paymentRepo.save(tx);
-            try { releaseOrderStock(order); }
+            try { orderAllocations.releaseRemaining(order, RELEASE_PAYMENT_FAILED); }
             catch (Exception se) { logger.warn("Stock release failed: {}", se.getMessage()); }
             OrderStatus oldStatus = order.getStatus();
             order.setStatus(OrderStatus.CANCELLED);
@@ -202,11 +200,7 @@ public class PaymentServiceImpl implements PaymentService {
             tx.setErrorCode(result.getErrorCode());
             tx.setErrorMessage(result.getErrorMessage());
 
-            try {
-                releaseOrderStock(order);
-            } catch (Exception e) {
-                logger.warn("Stock release failed for order {} during init failure: {}", orderId, e.getMessage());
-            }
+            orderAllocations.releaseRemaining(order, RELEASE_PAYMENT_FAILED);
             OrderStatus oldStatus = order.getStatus();
             order.setStatus(OrderStatus.CANCELLED);
             orderRepo.save(order);
@@ -285,7 +279,10 @@ public class PaymentServiceImpl implements PaymentService {
         PaymentGateway gateway = gatewayFactory.getGateway(tx.getPaymentProvider());
         PaymentCallbackResult result = gateway.handleCallback(params);
 
-        Order order = tx.getOrder();
+        // Locked only after the gateway has answered, and read fresh: the timeout job may have
+        // cancelled the order while we were waiting.
+        Order order = orderRepo.findByIdForUpdate(tx.getOrder().getId())
+            .orElseThrow(() -> new WarehouseManagementException(ErrorCode.ORDER_NOT_FOUND));
 
         // Dynamic provider name — for logs + events (was previously hardcoded "iyzico")
         final String providerName = tx.getPaymentProvider() != null
@@ -293,20 +290,6 @@ public class PaymentServiceImpl implements PaymentService {
                 : "unknown";
 
         if (result.isSuccess()) {
-            // Handle late callback (after timeout cleanup)
-            if (tx.getStatus() == PaymentStatus.TIMEOUT) {
-                logger.warn("Late callback received for timed-out payment txId={}, attempting re-reservation", tx.getId());
-                boolean canReReserve = tryReReserveStock(order);
-                if (!canReReserve) {
-                    logger.error("Cannot re-reserve stock for late callback txId={}, initiating refund", tx.getId());
-                    tx.setStatus(PaymentStatus.FAILED);
-                    tx.setErrorMessage("Stok tukendi, otomatik iade baslatildi");
-                    paymentRepo.save(tx);
-                    // Auto-refund would happen here via gateway.refund()
-                    return result;
-                }
-            }
-
             // Verify payment amount matches order total — BLOCK if mismatch
             if (result.getPaidPrice() != null && order.getGrandTotal() != null) {
                 BigDecimal diff = result.getPaidPrice().subtract(order.getGrandTotal()).abs();
@@ -318,6 +301,21 @@ public class PaymentServiceImpl implements PaymentService {
                     paymentRepo.save(tx);
                     return PaymentCallbackResult.builder().success(false)
                         .errorMessage("Ödeme tutarı sipariş tutarı ile uyuşmuyor. İşlem reddedildi.").build();
+                }
+            }
+
+            // Handle late callback (after timeout cleanup). Checked after the amount: a rejected
+            // payment must not leave goods reserved for a cancelled order.
+            if (tx.getStatus() == PaymentStatus.TIMEOUT || order.getStatus() == OrderStatus.CANCELLED) {
+                logger.warn("Late callback received for timed-out payment txId={}, attempting re-reservation", tx.getId());
+                boolean canReReserve = orderAllocations.reserveAgain(order);
+                if (!canReReserve) {
+                    logger.error("Cannot re-reserve stock for late callback txId={}, initiating refund", tx.getId());
+                    tx.setStatus(PaymentStatus.FAILED);
+                    tx.setErrorMessage("Stok tukendi, otomatik iade baslatildi");
+                    paymentRepo.save(tx);
+                    // Auto-refund would happen here via gateway.refund()
+                    return result;
                 }
             }
 
@@ -368,7 +366,7 @@ public class PaymentServiceImpl implements PaymentService {
             tx.setErrorMessage(result.getErrorMessage());
 
             // Release reserved stock
-            releaseOrderStock(order);
+            orderAllocations.releaseRemaining(order, RELEASE_PAYMENT_FAILED);
 
             order.setStatus(OrderStatus.CANCELLED);
             orderRepo.save(order);
@@ -506,8 +504,7 @@ public class PaymentServiceImpl implements PaymentService {
         });
 
         // Release the stock reservation
-        try { releaseOrderStock(order); }
-        catch (Exception e) { logger.warn("Stock release failed: {}", e.getMessage()); }
+        orderAllocations.releaseRemaining(order, "havale reddedildi");
 
         OrderStatus oldStatus = order.getStatus();
         order.setStatus(OrderStatus.CANCELLED);
@@ -748,123 +745,6 @@ public class PaymentServiceImpl implements PaymentService {
             .billingAddress(billingAddr != null ? (String) billingAddr.getOrDefault("addressLine", "") : "")
             .basketItems(basketItems)
             .build();
-    }
-
-    private void releaseOrderStock(Order order) {
-        List<OrderItem> items = orderItemRepo.findByOrderId(order.getId());
-        for (OrderItem item : items) {
-            List<Map<String, Object>> members = reservedMembersOf(item);
-            if (members != null) {
-                // Bundle: release each member allocation recorded at checkout.
-                for (Map<String, Object> alloc : members) {
-                    releaseStockUnits(toLong(alloc.get("stockId")), toInt(alloc.get("quantity")),
-                            toLong(alloc.get("productId")), order);
-                }
-            } else if (item.getStockId() != null) {
-                Long pid = item.getProduct() != null ? item.getProduct().getId() : null;
-                releaseStockUnits(item.getStockId(), item.getQuantity(), pid, order);
-            }
-        }
-    }
-
-    private void releaseStockUnits(Long stockId, int quantity, Long productId, Order order) {
-        if (stockId == null || quantity <= 0) return;
-        stockRepo.findByIdForUpdate(stockId).ifPresent(stock -> {
-            int oldReserved = stock.getReservedQuantity();
-            stock.setReservedQuantity(Math.max(0, oldReserved - quantity));
-            stockRepo.save(stock);
-
-            StockEvent event = new StockEvent();
-            event.setStockId(stock.getId());
-            event.setProductId(productId);
-            event.setEventType(StockEventType.RELEASED);
-            event.setOldValue(oldReserved);
-            event.setNewValue(stock.getReservedQuantity());
-            event.setSource(StockEventSource.ORDER);
-            event.setSourceDetail("Sipariş #" + order.getOrderNumber() + " ödeme başarısız — stok serbest (" + quantity + " adet)");
-            event.setOrderNumber(order.getOrderNumber());
-            stockEventRepo.save(event);
-        });
-    }
-
-    /** Member reservation allocations for a bundle order item (null for simple products). */
-    @SuppressWarnings("unchecked")
-    private List<Map<String, Object>> reservedMembersOf(OrderItem item) {
-        Map<String, Object> snap = item.getProductSnapshot();
-        if (snap != null && Boolean.TRUE.equals(snap.get("isBundle")) && snap.get("reservedMembers") instanceof List<?> l) {
-            return (List<Map<String, Object>>) (List<?>) l;
-        }
-        return null;
-    }
-
-    /** Aggregate the units needed per member product across a bundle's allocations. */
-    private Map<Long, Integer> bundleMemberNeeds(List<Map<String, Object>> members) {
-        Map<Long, Integer> need = new java.util.LinkedHashMap<>();
-        for (Map<String, Object> a : members) {
-            Long pid = toLong(a.get("productId"));
-            if (pid != null) need.merge(pid, toInt(a.get("quantity")), Integer::sum);
-        }
-        return need;
-    }
-
-    private static Long toLong(Object v) {
-        if (v instanceof Number n) return n.longValue();
-        try { return v != null ? Long.parseLong(v.toString().trim()) : null; } catch (NumberFormatException e) { return null; }
-    }
-
-    private static int toInt(Object v) {
-        if (v instanceof Number n) return n.intValue();
-        try { return v != null ? Integer.parseInt(v.toString().trim()) : 0; } catch (NumberFormatException e) { return 0; }
-    }
-
-    private boolean tryReReserveStock(Order order) {
-        try {
-            List<OrderItem> items = orderItemRepo.findByOrderId(order.getId());
-            // Availability check (bundles check each member; simple products check themselves)
-            for (OrderItem item : items) {
-                List<Map<String, Object>> members = reservedMembersOf(item);
-                if (members != null) {
-                    for (Map.Entry<Long, Integer> need : bundleMemberNeeds(members).entrySet()) {
-                        if (sumAvailable(need.getKey()) < need.getValue()) return false;
-                    }
-                } else {
-                    if (sumAvailable(item.getProduct().getId()) < item.getQuantity()) return false;
-                }
-            }
-            // Re-reserve
-            for (OrderItem item : items) {
-                List<Map<String, Object>> members = reservedMembersOf(item);
-                if (members != null) {
-                    for (Map.Entry<Long, Integer> need : bundleMemberNeeds(members).entrySet()) {
-                        reReserveUnits(need.getKey(), need.getValue());
-                    }
-                } else {
-                    reReserveUnits(item.getProduct().getId(), item.getQuantity());
-                }
-            }
-            return true;
-        } catch (Exception e) {
-            logger.error("Re-reservation failed: {}", e.getMessage());
-            return false;
-        }
-    }
-
-    private int sumAvailable(Long productId) {
-        return stockRepo.findAvailableByProductForUpdate(productId).stream()
-                .mapToInt(Stock::getAvailableQuantity).sum();
-    }
-
-    private void reReserveUnits(Long productId, int needed) {
-        int remaining = needed;
-        for (Stock stock : stockRepo.findAvailableByProductForUpdate(productId)) {
-            int avail = stock.getAvailableQuantity();
-            if (avail <= 0) continue;
-            int toReserve = Math.min(remaining, avail);
-            stock.setReservedQuantity(stock.getReservedQuantity() + toReserve);
-            stockRepo.save(stock);
-            remaining -= toReserve;
-            if (remaining <= 0) break;
-        }
     }
 
     private void logStatusChange(Order order, String oldStatus, String newStatus, String changedBy, String note) {

@@ -600,8 +600,13 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
         "FOR UPDATE", nativeQuery = true)
     List<Stock> findAvailableByProductForUpdate(@Param("productId") Long productId);
 
-    @Query(value = "SELECT * FROM stocks WHERE id = :stockId FOR UPDATE", nativeQuery = true)
-    Optional<Stock> findByIdForUpdate(@Param("stockId") Long stockId);
+    /** Hep numara sırasıyla kilitler; aynı satırlara dokunan iki sipariş birbirini kilitleyemez. */
+    @Query(value = "SELECT * FROM stocks WHERE id IN (:stockIds) ORDER BY id FOR UPDATE", nativeQuery = true)
+    List<Stock> findAllByIdForUpdate(@Param("stockIds") java.util.Collection<Long> stockIds);
+
+    /** Ürünlerin bütün stok satırları; {@link #findAllByIdForUpdate} ile aynı kilit sırası. */
+    @Query(value = "SELECT * FROM stocks WHERE product_id IN (:productIds) ORDER BY id FOR UPDATE", nativeQuery = true)
+    List<Stock> findAllByProductForUpdate(@Param("productIds") java.util.Collection<Long> productIds);
 
     // ============================================================================
     // İrsaliye: one delivery, many stock rows

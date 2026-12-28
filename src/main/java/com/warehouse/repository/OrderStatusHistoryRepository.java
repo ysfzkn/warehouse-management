@@ -8,4 +8,6 @@ import java.util.List;
 @Repository
 public interface OrderStatusHistoryRepository extends JpaRepository<OrderStatusHistory, Long> {
     List<OrderStatusHistory> findByOrderIdOrderByCreatedAtDesc(Long orderId);
+
+    boolean existsByOrderIdAndNewStatus(Long orderId, String newStatus);
 }
