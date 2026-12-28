@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import GunlukLayout from '../GunlukLayout';
@@ -75,7 +75,8 @@ test('sayfası henüz yazılmamış ekran menüde yer almaz', async () => {
     PAGES.map((page) => (page.path === '/gunluk/giderler' ? page : { ...page, Page: undefined }))
   );
   expect(await menu()).toEqual(['Giderler /gunluk/giderler']);
-  expect(screen.getByTestId('address')).toHaveTextContent('/gunluk/giderler');
+  // Yönlendirme menü çizildikten sonra, bir efektle yapılır.
+  await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent('/gunluk/giderler'));
 });
 
 test('hiç yetkisi olmayana ne yapacağı söylenir', async () => {
