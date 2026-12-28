@@ -179,23 +179,18 @@ public class OrderAllocationService {
     @Transactional(readOnly = true)
     public List<LinkableUnits> claimableUnits(List<OrderStockAllocation> openShares) {
         if (openShares.isEmpty()) return List.of();
-        Map<OrderProduct, List<ShippedForOrder>> claims =
-            byOrderProduct(shipmentItems.findClaimsOnTheRoad(orderIdsOf(openShares)));
-        List<LinkableUnits> result = new ArrayList<>();
-        sharesByOrderProduct(openShares).forEach((key, shares) -> {
-            List<ShippedForOrder> claimed = claims.getOrDefault(key, List.of());
-            Map<Long, Integer> freeByRow = unitsByRow(shares, OrderStockAllocation::remaining);
-            claimed.stream().filter(claim -> claim.getStockId() != null)
-                .forEach(claim -> freeByRow.merge(claim.getStockId(), -claim.getUnits(), Integer::sum));
-            result.addAll(perWarehouse(key, shares, freeByRow, unitsOf(shares) - shippedUnits(claimed)));
-        });
-        return result;
+        return uncoveredUnits(openShares, OrderStockAllocation::remaining,
+            shipmentItems.findClaimsOnTheRoad(orderIdsOf(openShares)));
     }
 
     /**
      * Teslim edilmiş siparişlere sonradan bağlanabilecek adet: siparişin tesliminde stoktan
      * düşmüş ama hiçbir sevkiyata yazılmamış olan ({@link #deliveredWithoutShipment}) ve varsa
      * hâlâ açık duran pay.
+     *
+     * <p>Yoldaki sevkiyata söz verilen adet ikisinin toplamından düşer: plan açıkken panelden
+     * teslim edilen siparişin sözü artık açık payda değil, teslimle çıkmış adettedir. Düşülmeseydi
+     * aynı mal ikinci bir makbuza da bağlanır, plan kapanırken stoktan yeniden düşerdi.</p>
      *
      * <p>Pay kaydından önce teslim edilmiş siparişin payı burada bir kez yazılır; bunun için
      * yalnızca o sipariş kilitlenir, stok satırları kilitlenmez.</p>
@@ -206,27 +201,28 @@ public class OrderAllocationService {
         for (Long orderId : new TreeSet<>(allocations.findOrderIdsWithUnrecordedItems(orderIds))) {
             if (orders.findByIdForUpdate(orderId).isPresent()) recordPastShipments(orderId);
         }
-        List<OrderStockAllocation> shares = allocations.findByOrderIds(orderIds);
-        List<LinkableUnits> result = new ArrayList<>(
-            claimableUnits(shares.stream().filter(share -> share.remaining() > 0).toList()));
-        Map<OrderProduct, List<ShippedForOrder>> onShipments =
-            byOrderProduct(shipmentItems.findDeliveredByShipments(orderIds));
-        sharesByOrderProduct(shares).forEach((key, ofProduct) -> {
-            Map<Long, Integer> shipped = unitsByRow(ofProduct, OrderStockAllocation::getShippedQuantity);
-            int total = shipped.values().stream().mapToInt(Integer::intValue).sum();
-            result.addAll(perWarehouse(key, ofProduct, shipped,
-                total - shippedUnits(onShipments.getOrDefault(key, List.of()))));
-        });
-        return mergedPerWarehouse(result);
+        // Önce yoldakiler okunur: arada kapanan plan iki listede de görünür, ikisinden de kaçmaz.
+        List<ShippedForOrder> covered = new ArrayList<>(shipmentItems.findClaimsOnTheRoad(orderIds));
+        covered.addAll(shipmentItems.findDeliveredByShipments(orderIds));
+        return uncoveredUnits(allocations.findByOrderIds(orderIds),
+            share -> share.remaining() + share.getShippedQuantity(), covered);
     }
 
-    /** Aynı deponun açık ve teslimle çıkmış adetleri tek satır olur. */
-    private static List<LinkableUnits> mergedPerWarehouse(List<LinkableUnits> units) {
-        Map<LinkableUnits, Integer> merged = new LinkedHashMap<>();
-        units.forEach(line -> merged.merge(
-            new LinkableUnits(line.orderId(), line.productId(), line.warehouseId(), 0), line.units(), Integer::sum));
-        return merged.entrySet().stream().map(entry -> new LinkableUnits(entry.getKey().orderId(),
-            entry.getKey().productId(), entry.getKey().warehouseId(), entry.getValue())).toList();
+    /** Payların {@code units} ile sayılan adetlerinden sevkiyatlara yazılmış olanlar düşülünce kalan. */
+    private static List<LinkableUnits> uncoveredUnits(List<OrderStockAllocation> shares,
+                                                      ToIntFunction<OrderStockAllocation> units,
+                                                      List<ShippedForOrder> onShipments) {
+        Map<OrderProduct, List<ShippedForOrder>> covered = byOrderProduct(onShipments);
+        List<LinkableUnits> result = new ArrayList<>();
+        sharesByOrderProduct(shares).forEach((key, ofProduct) -> {
+            List<ShippedForOrder> coveredHere = covered.getOrDefault(key, List.of());
+            Map<Long, Integer> freeByRow = unitsByRow(ofProduct, units);
+            int total = freeByRow.values().stream().mapToInt(Integer::intValue).sum() - shippedUnits(coveredHere);
+            coveredHere.stream().filter(line -> line.getStockId() != null)
+                .forEach(line -> freeByRow.merge(line.getStockId(), -line.getUnits(), Integer::sum));
+            result.addAll(perWarehouse(key, ofProduct, freeByRow, total));
+        });
+        return result;
     }
 
     /** {@code total} adedi satırlardaki sınırları aşmadan dağıtır ve depo başına toplar. */

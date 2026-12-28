@@ -41,15 +41,24 @@ import java.util.stream.Collectors;
 @Service
 public class OrderLinkSuggestionService {
 
+    /** Açık ve teslim edilmiş siparişlere ayrı ayrı uygulanır; ortak sınırda biri öbürünü gizlerdi. */
     private static final int MAX_SUGGESTIONS = 20;
 
     /** Malını hâlâ bekleyen siparişler. Ödemesi beklenen de görünür ama bağlanamaz. */
     private static final Set<OrderStatus> OPEN = EnumSet.of(
         OrderStatus.PENDING_PAYMENT, OrderStatus.PAID, OrderStatus.PREPARING, OrderStatus.SHIPPED);
 
-    private static final Comparator<Candidate> MATCHING_THEN_OLDEST =
-        Comparator.comparing(Candidate::phoneMatches).reversed()
-            .thenComparing(Candidate::createdAt).thenComparing(Candidate::orderId);
+    private static final Comparator<Candidate> OLDEST_FIRST =
+        Comparator.comparing(Candidate::createdAt).thenComparing(Candidate::orderId);
+
+    private static final Comparator<Candidate> MATCHING_FIRST =
+        Comparator.comparing(Candidate::phoneMatches).reversed();
+
+    private static final Comparator<Candidate> MATCHING_THEN_OLDEST = MATCHING_FIRST.thenComparing(OLDEST_FIRST);
+
+    /** Elle yazılmış fiş çoğunlukla yakında teslim edilmiş siparişe aittir. */
+    private static final Comparator<Candidate> MATCHING_THEN_NEWEST =
+        MATCHING_FIRST.thenComparing(OLDEST_FIRST.reversed());
 
     private final OrderAllocationService orderAllocations;
     private final OrderRepository orders;
@@ -72,19 +81,22 @@ public class OrderLinkSuggestionService {
         }
     }
 
-    /** Önce telefonu eşleşen, sonra eski siparişler; en çok {@value #MAX_SUGGESTIONS} tane. */
+    /**
+     * Önce telefonu eşleşenler, her grupta önce açık siparişler eskiden yeniye, sonra istenirse
+     * teslim edilmişler yeniden eskiye. Her türden en çok {@value #MAX_SUGGESTIONS} tane döner.
+     */
     public List<OrderLinkSuggestionDto> suggest(OrderLinkSuggestionRequest request) {
         String phone = request.getCustomerPhone();
-        List<Candidate> found;
         if (request.getOrderId() != null) {
-            found = singleOrder(request.getOrderId(), phone, request.isIncludeDelivered());
-        } else {
-            Set<Long> productIds = withoutNulls(request.getProductIds());
-            found = new ArrayList<>(openCandidates(
-                orderAllocations.viewOpenSharesOfProducts(productIds), phone));
-            if (request.isIncludeDelivered()) found.addAll(deliveredCandidates(productIds, phone));
+            return toSuggestions(singleOrder(request.getOrderId(), phone, request.isIncludeDelivered()));
         }
-        return toSuggestions(found.stream().sorted(MATCHING_THEN_OLDEST).limit(MAX_SUGGESTIONS).toList());
+        Set<Long> productIds = withoutNulls(request.getProductIds());
+        List<Candidate> found = new ArrayList<>(openCandidates(
+                orderAllocations.viewOpenSharesOfProducts(productIds), phone).stream()
+            .sorted(MATCHING_THEN_OLDEST).limit(MAX_SUGGESTIONS).toList());
+        if (request.isIncludeDelivered()) found.addAll(deliveredCandidates(productIds, phone));
+        // Sıralama kararlıdır: aynı grupta açık siparişler önde, iki listenin kendi sırası korunur.
+        return toSuggestions(found.stream().sorted(MATCHING_FIRST).toList());
     }
 
     /**
@@ -124,7 +136,7 @@ public class OrderLinkSuggestionService {
             .map(order -> new Candidate(order.getId(),
                 matches(phone, order.getCustomerPhone(), order.getShippingAddress()),
                 order.getCreatedAt(), List.of()))
-            .sorted(MATCHING_THEN_OLDEST).toList();
+            .sorted(MATCHING_THEN_NEWEST).toList();
         List<Candidate> found = new ArrayList<>();
         for (int from = 0; from < ranked.size() && found.size() < MAX_SUGGESTIONS; from += MAX_SUGGESTIONS) {
             List<Candidate> chunk = ranked.subList(from, Math.min(ranked.size(), from + MAX_SUGGESTIONS));
@@ -134,7 +146,7 @@ public class OrderLinkSuggestionService {
             chunk.stream().filter(candidate -> units.containsKey(candidate.orderId()))
                 .map(candidate -> candidate.withUnits(units.get(candidate.orderId()))).forEach(found::add);
         }
-        return found;
+        return found.stream().limit(MAX_SUGGESTIONS).toList();
     }
 
     private List<OrderLinkSuggestionDto> toSuggestions(List<Candidate> candidates) {

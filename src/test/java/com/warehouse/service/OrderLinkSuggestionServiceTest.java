@@ -222,6 +222,88 @@ class OrderLinkSuggestionServiceTest extends OrderReservationFixture {
     }
 
     @Test
+    @DisplayName("Sipariş panelden teslim edilse de yoldaki plana söz verilmiş adet yeniden önerilmez")
+    void unitsOnTheRoadAreNotOfferedAfterTheOrderIsDelivered() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 2);
+        Order order = order(ayse, OrderStatus.PAID, share(fridge, 2));
+        plan(order, warehouseA, fridge.getProduct(), 2);
+        deliverFromPanel(order);
+
+        assertThat(suggestions.suggest(withDelivered(request(PHONE, fridge.getProduct())))).as("ürünle").isEmpty();
+        assertThat(suggestions.suggest(withDelivered(requestFor(order)))).as("sipariş numarasıyla").isEmpty();
+    }
+
+    @Test
+    @DisplayName("Teslim edilmiş siparişte kalan adet, yoldaki planın deposundan değil öbür depodan görünür")
+    void theWarehouseOfThePlanIsNotOfferedAfterDelivery() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 5, 2);
+        Stock inB = stock(fridge, warehouseB, 5, 2);
+        Order order = order(ayse, OrderStatus.PAID,
+                new OrderLine(fridge, 4, List.of(allocation(inA, 2), allocation(inB, 2))));
+        plan(order, warehouseA, fridge, 2);
+        deliverFromPanel(order);
+
+        assertThat(suggestions.suggest(withDelivered(requestFor(order)))).hasSize(1).first()
+                .extracting(OrderLinkSuggestionDto::lines).asList()
+                .containsExactly(new OrderLinkSuggestionDto.Line(
+                        fridge.getId(), "Buzdolabı", 2, warehouseB.getName()));
+    }
+
+    @Test
+    @DisplayName("Açık payı aşan söz, teslimle çıkmış adetten bir kez düşer")
+    void claimsBeyondTheOpenShareReduceTheDeliveredUnitsOnce() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 9, 4);
+        Order order = order(ayse, OrderStatus.PAID, share(fridge, 4));
+        plan(order, warehouseA, fridge.getProduct(), 3);
+        jdbc.update("UPDATE order_stock_allocations SET shipped_quantity = 2 WHERE stock_id = ?", fridge.getId());
+        jdbc.update("UPDATE orders SET status = 'DELIVERED' WHERE id = ?", order.getId());
+
+        assertThat(suggestions.suggest(withDelivered(requestFor(order))))
+                .flatExtracting(OrderLinkSuggestionDto::lines)
+                .extracting(line -> ((OrderLinkSuggestionDto.Line) line).remaining())
+                .as("açık 2 + teslimle çıkan 2 - söz verilen 3").containsExactly(1);
+    }
+
+    @Test
+    @DisplayName("Teslim edilmiş siparişler açık siparişi listeden itmez, kendi içinde en yenisi önce gelir")
+    void deliveredOrdersDoNotPushOutOpenOnes() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 50, 23);
+        LocalDateTime lastYear = LocalDateTime.now().minusYears(1);
+        for (int i = 0; i < 21; i++) {
+            Order old = order(ayse, OrderStatus.SHIPPED, share(fridge, 1));
+            deliverFromPanel(old);
+            placedAt(old, lastYear.plusDays(i));
+        }
+        Order recent = order(ayse, OrderStatus.SHIPPED, share(fridge, 1));
+        deliverFromPanel(recent);
+        Order open = order(mehmet, OrderStatus.PAID, share(fridge, 1));
+
+        List<OrderLinkSuggestionDto> unmatched =
+                suggestions.suggest(withDelivered(request(null, fridge.getProduct())));
+        assertThat(unmatched).as("telefon yazılmadı: önce açık, sonra en yeni teslim edilen")
+                .extracting(OrderLinkSuggestionDto::orderId).startsWith(open.getId(), recent.getId());
+        assertThat(unmatched).as("1 açık, en çok 20 teslim edilmiş").hasSize(21);
+
+        assertThat(suggestions.suggest(withDelivered(request(PHONE, fridge.getProduct()))))
+                .as("telefonu eşleşen 22 teslim edilmiş sipariş, eşleşmeyen açık siparişi gizlemez")
+                .extracting(OrderLinkSuggestionDto::orderId).startsWith(recent.getId()).endsWith(open.getId());
+    }
+
+    @Test
+    @DisplayName("Aynı telefonun açık siparişi, teslim edilmişlerinden önce gelir")
+    void theOpenOrderOfARepeatBuyerComesFirst() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 9, 2);
+        Order delivered = order(ayse, OrderStatus.SHIPPED, share(fridge, 1));
+        deliverFromPanel(delivered);
+        placedAt(delivered, LocalDateTime.now().minusYears(1));
+        Order open = order(ayse, OrderStatus.PAID, share(fridge, 1));
+
+        assertThat(suggestions.suggest(withDelivered(request(PHONE, fridge.getProduct()))))
+                .extracting(OrderLinkSuggestionDto::orderId).containsExactly(open.getId(), delivered.getId());
+    }
+
+    @Test
     @DisplayName("Çok sayıda kapanmış sipariş, sıradaki uygun teslim edilmiş siparişi gizlemez")
     void coveredDeliveredOrdersDoNotHideTheNextOne() {
         Stock fridge = stock(product("Buzdolabı"), warehouseA, 50, 23);
@@ -313,6 +395,16 @@ class OrderLinkSuggestionServiceTest extends OrderReservationFixture {
     private List<Integer> remaining(Order order) {
         return suggestions.suggest(requestFor(order)).stream()
                 .flatMap(found -> found.lines().stream()).map(OrderLinkSuggestionDto.Line::remaining).toList();
+    }
+
+    private void deliverFromPanel(Order order) {
+        allocationService.deliverRemaining(order);
+        jdbc.update("UPDATE orders SET status = 'DELIVERED' WHERE id = ?", order.getId());
+    }
+
+    private static OrderLinkSuggestionRequest withDelivered(OrderLinkSuggestionRequest request) {
+        request.setIncludeDelivered(true);
+        return request;
     }
 
     private static OrderLinkSuggestionRequest requestFor(Order order) {
