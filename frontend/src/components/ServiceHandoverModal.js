@@ -1,7 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { PastCustomerPicker } from './TransferPeoplePicker';
 import WarehouseStockPicker from './WarehouseStockPicker';
+import OrderLinkPicker from './handover/OrderLinkPicker';
+import StockReservationBreakdown from './StockReservationBreakdown';
+import useOrderLink from '../hooks/useOrderLink';
 import {
   extractPhoneDigits,
   formatPhoneForSubmit,
@@ -10,6 +13,10 @@ import {
   PHONE_PLACEHOLDER,
 } from '../utils/phone';
 import { toTitleCaseTr } from '../utils/name';
+import { availableAfterClaim, claimsInWarehouse } from '../utils/handover';
+
+/** Sunucudaki ErrorCode.ORDER_LINK_DECISION_REQUIRED. */
+const ORDER_LINK_DECISION_REQUIRED = 'TRANSFER_011';
 
 /**
  * Depo çıkış makbuzu — mal servise teslim edilirken, taşıyıcı henüz belli değilken.
@@ -84,6 +91,10 @@ export default function ServiceHandoverModal({ onClose }) {
   const [fieldErrors, setFieldErrors] = useState({});
   const [result, setResult] = useState(null);
   const [printBusy, setPrintBusy] = useState('');
+  const [pickedStockId, setPickedStockId] = useState(null);
+  const [reservationStock, setReservationStock] = useState(null);
+  const [decisionMissed, setDecisionMissed] = useState(false);
+  const orderPickerRef = useRef(null);
 
   const set = (field, value) => {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -134,21 +145,17 @@ export default function ServiceHandoverModal({ onClose }) {
     return map;
   }, [stocks]);
 
-  /** What is still on the shelf for a row, after the lines already added to this receipt. */
-  const availableFor = useCallback(
-    (stockId, excludeIndex = -1) => {
-      const stock = stockById.get(String(stockId));
-      if (!stock) return 0;
-      const onHand = (stock.quantity || 0) - (stock.reservedQuantity || 0);
-      const alreadyAdded = items.reduce(
-        (sum, item, index) =>
-          index !== excludeIndex && String(item.stockId) === String(stockId) ? sum + item.quantity : sum,
-        0
-      );
-      return Math.max(0, onHand - alreadyAdded);
-    },
-    [items, stockById]
-  );
+  // Listede seçili duran ürün de sorulur: malın tamamı siparişe ayrılmışsa ürün ancak
+  // sipariş seçildikten sonra makbuza eklenebilir.
+  const pickedProductId = stockById.get(String(pickedStockId))?.product?.id;
+  const linkProductIds = items.map((item) => item.productId);
+  if (pickedProductId != null) linkProductIds.push(pickedProductId);
+  const orderLink = useOrderLink(linkProductIds, form.customerPhone);
+  const linkedOrder = orderLink.suggestions.find((s) => s.orderId === orderLink.selection?.orderId);
+
+  /** Satırdan daha kaç adet çıkabileceği; bağlanan siparişin payı da sayılır. */
+  const availableFor = (stock) =>
+    Math.max(0, availableAfterClaim(stock, items, claimsInWarehouse(linkedOrder, stock.warehouse?.name)));
 
   /** Seçici doğrulamayı kendi yapıyor; burada sadece sepete katılıyor. */
   const addItem = (stock, quantity) => {
@@ -217,6 +224,13 @@ export default function ServiceHandoverModal({ onClose }) {
     if (loading || !validate()) return;
     setLoading(true);
     setError('');
+    const link = await orderLink.settle();
+    const problem = orderLinkProblem(link);
+    if (problem) {
+      setError(problem);
+      setLoading(false);
+      return;
+    }
     try {
       const res = await axios.post('/api/stock-transfers/service-handover', {
         sourceWarehouseId: form.sourceWarehouseId,
@@ -229,6 +243,8 @@ export default function ServiceHandoverModal({ onClose }) {
         customerFullName: form.customerFullName.trim(),
         customerPhone: formatPhoneForSubmit(form.customerPhone),
         customerAddress: form.customerAddress.trim(),
+        orderId: link.selection?.orderId ?? null,
+        orderLinkDeclined: Boolean(link.selection?.declined),
         handedOverAt: form.handedOverAt ? `${form.handedOverAt}:00` : null,
         // Alanın dolu olması akışı değiştiriyor: stok düşmez, rezerve edilir ve teslim
         // gününde düşer. Mod "şimdi" iken null gitmeli — boş metin gönderilse sunucu
@@ -244,9 +260,36 @@ export default function ServiceHandoverModal({ onClose }) {
       setResult(res.data);
     } catch (e) {
       setError(e?.response?.data?.message || 'Depo çıkışı kaydedilemedi.');
+      if (e?.response?.data?.errorCode === ORDER_LINK_DECISION_REQUIRED) {
+        requestDecision();
+        await orderLink.askForDecision();
+      } else if (link.selection?.orderId && e?.response?.status === 400) {
+        // Form açıkken sipariş iptal ya da teslim edilmiş olabilir; rezerve de değişmiştir.
+        await Promise.all([orderLink.reload(), loadStocks(form.sourceWarehouseId)]);
+      }
     } finally {
       setLoading(false);
     }
+  };
+
+  const requestDecision = () => {
+    setDecisionMissed(true);
+    orderPickerRef.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  };
+
+  /** Kaydı durduran sipariş sorunu; yoksa boş. */
+  const orderLinkProblem = (link) => {
+    if (!link) return 'Kaydederken bilgiler değişti. Kontrol edip yeniden kaydedin.';
+    if (link.needsDecision) {
+      requestDecision();
+      return 'Makbuzun hangi siparişe ait olduğunu seçin.';
+    }
+    const order = link.suggestions.find((s) => s.orderId === link.selection?.orderId);
+    const coversAnItem = order?.lines.some((line) => items.some((item) => item.productId === line.productId));
+    if (order && !coversAnItem) {
+      return 'Seçtiğiniz siparişin ürünü makbuzda yok. Ürünü ekleyin ya da "Siparişe bağlama" seçin.';
+    }
+    return '';
   };
 
   /**
@@ -508,8 +551,9 @@ export default function ServiceHandoverModal({ onClose }) {
               </div>
             )}
 
+            {/* Yapışkan: kaydet düğmesine basan formun sonundadır, üstte kalan nedeni göremezdi. */}
             {error && (
-              <div className="alert alert-danger py-2 px-3 small">
+              <div className="alert alert-danger py-2 px-3 small sticky-top" role="alert">
                 <i className="fas fa-circle-exclamation me-1"></i>
                 {error}
               </div>
@@ -526,10 +570,11 @@ export default function ServiceHandoverModal({ onClose }) {
                 <h6 className="text-uppercase text-muted small fw-bold mt-1 mb-2">Çıkış</h6>
                 <div className="row g-3">
                   <div className="col-md-6">
-                    <label className="form-label small mb-1">
+                    <label className="form-label small mb-1" htmlFor="handover-source-warehouse">
                       Çıkış Deposu <span className="text-danger">*</span>
                     </label>
                     <select
+                      id="handover-source-warehouse"
                       className={`form-select ${invalid('sourceWarehouseId')}`}
                       value={form.sourceWarehouseId}
                       onChange={(e) => set('sourceWarehouseId', e.target.value)}
@@ -651,10 +696,11 @@ export default function ServiceHandoverModal({ onClose }) {
                 </div>
                 <div className="row g-3">
                   <div className="col-md-6">
-                    <label className="form-label small mb-1">
+                    <label className="form-label small mb-1" htmlFor="handover-customer-name">
                       Adı Soyadı / Ünvan <span className="text-danger">*</span>
                     </label>
                     <input
+                      id="handover-customer-name"
                       type="text"
                       className={`form-control ${invalid('customerFullName')}`}
                       value={form.customerFullName}
@@ -663,10 +709,11 @@ export default function ServiceHandoverModal({ onClose }) {
                     <div className="invalid-feedback">{fieldErrors.customerFullName}</div>
                   </div>
                   <div className="col-md-6">
-                    <label className="form-label small mb-1">
+                    <label className="form-label small mb-1" htmlFor="handover-customer-phone">
                       Telefon <span className="text-danger">*</span>
                     </label>
                     <input
+                      id="handover-customer-phone"
                       type="tel"
                       className={`form-control ${invalid('customerPhone')}`}
                       placeholder={PHONE_PLACEHOLDER}
@@ -676,10 +723,11 @@ export default function ServiceHandoverModal({ onClose }) {
                     <div className="invalid-feedback">{fieldErrors.customerPhone}</div>
                   </div>
                   <div className="col-12">
-                    <label className="form-label small mb-1">
+                    <label className="form-label small mb-1" htmlFor="handover-customer-address">
                       Adres <span className="text-danger">*</span>
                     </label>
                     <textarea
+                      id="handover-customer-address"
                       className={`form-control ${invalid('customerAddress')}`}
                       rows="2"
                       value={form.customerAddress}
@@ -696,8 +744,11 @@ export default function ServiceHandoverModal({ onClose }) {
                     stocks={stocks}
                     loading={stockLoading}
                     disabled={!form.sourceWarehouseId}
-                    availableFor={(stock) => availableFor(stock.id)}
+                    availableFor={availableFor}
+                    canSelect={(stock) => availableFor(stock) > 0 || stock.reservedQuantity > 0}
+                    onSelect={(stock) => setPickedStockId(stock?.id ?? null)}
                     onAdd={addItem}
+                    onShowReservations={setReservationStock}
                   />
 
                   {items.length > 0 && (
@@ -745,6 +796,22 @@ export default function ServiceHandoverModal({ onClose }) {
                   )}
                 </>
 
+                {linkProductIds.length > 0 && (
+                  <div ref={orderPickerRef}>
+                    <OrderLinkPicker
+                      suggestions={orderLink.suggestions}
+                      selection={orderLink.selection}
+                      onSelect={orderLink.select}
+                      onRetry={orderLink.reload}
+                      loading={orderLink.loading}
+                      error={orderLink.error}
+                      required={orderLink.needsDecision}
+                      selectionDropped={orderLink.selectionDropped}
+                      invalid={decisionMissed && orderLink.needsDecision}
+                    />
+                  </div>
+                )}
+
                 <div className="mt-3">
                   <label className="form-label small mb-1">Açıklama / Not</label>
                   <textarea
@@ -778,6 +845,14 @@ export default function ServiceHandoverModal({ onClose }) {
           </div>
         </form>
       </div>
+      {reservationStock && (
+        <StockReservationBreakdown
+          stockId={reservationStock.id}
+          productName={reservationStock.product?.name}
+          warehouseName={reservationStock.warehouse?.name}
+          onClose={() => setReservationStock(null)}
+        />
+      )}
     </div>
   );
 }

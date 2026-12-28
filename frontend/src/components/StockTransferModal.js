@@ -14,6 +14,25 @@ import CustomerLinkPicker from './CustomerLinkPicker';
 import { useCustomerActivityCheck } from './CustomerActivityWarning';
 import { DriverPicker, PastCustomerPicker, VehiclePicker } from './TransferPeoplePicker';
 import { toTitleCaseTr } from '../utils/name';
+import { availableAfterClaim, claimsInWarehouse } from '../utils/handover';
+
+/**
+ * Siparişin kalan ürünleri, sipariş kalemi biçiminde. Paylardan okunur: tamamı çıkan ürün
+ * gelmez, setin üyeleri kendi ürünleriyle gelir.
+ */
+const remainingItems = (orderItems, lines) => {
+  const byProduct = new Map();
+  lines.forEach((line) => {
+    const known = byProduct.get(line.productId);
+    byProduct.set(line.productId, {
+      productId: line.productId,
+      productName: line.productName,
+      stockId: orderItems.find((item) => item.productId === line.productId)?.stockId,
+      quantity: (known?.quantity || 0) + line.remaining,
+    });
+  });
+  return [...byProduct.values()];
+};
 
 const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDelivery = false }) => {
   const [currentStep, setCurrentStep] = useState(1);
@@ -210,28 +229,32 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
     }
   }, [lockCustomerDelivery]);
 
-  // Placing the order already reserved its lines, so those units must count as available
-  // for the shipment that fulfils that very order (the backend applies the same rule).
-  const orderAllowance = useMemo(() => {
-    const map = {};
-    (order?.items || []).forEach((item) => {
-      if (item.stockId == null) return;
-      const key = String(item.stockId);
-      map[key] = (map[key] || 0) + Number(item.quantity || 0);
-    });
-    return map;
-  }, [order]);
+  // Siparişin hâlâ ayrılmış duran malı. Siparişteki adet kullanılamaz: bir kısmı çıkmış olabilir.
+  const [orderAllowance, setOrderAllowance] = useState({ status: 'loading', lines: [] });
+  const orderId = order?.id;
+
+  const fetchOrderAllowance = useCallback(async () => {
+    if (!orderId) return;
+    setOrderAllowance((prev) => (prev.status === 'loading' ? prev : { status: 'loading', lines: [] }));
+    try {
+      const response = await axios.post('/api/stock-transfers/order-suggestions', { orderId });
+      const suggestion = Array.isArray(response.data) ? response.data[0] : null;
+      setOrderAllowance({ status: 'ready', lines: suggestion?.lines || [] });
+    } catch (err) {
+      console.error('Error fetching order allowance:', err);
+      setOrderAllowance({ status: 'error', lines: [] });
+    }
+  }, [orderId]);
+
+  useEffect(() => {
+    fetchOrderAllowance();
+  }, [fetchOrderAllowance]);
 
   const calculateAvailableQuantity = useCallback(
     (stockRecord) => {
       if (!stockRecord) return 0;
-      const reservedForOrder = stockRecord.id != null ? orderAllowance[String(stockRecord.id)] || 0 : 0;
-      if (typeof stockRecord.availableQuantity === 'number') {
-        return stockRecord.availableQuantity + reservedForOrder;
-      }
-      const reserved = stockRecord.reservedQuantity || 0;
-      const consigned = stockRecord.consignedQuantity || 0;
-      return Math.max(0, (stockRecord.quantity || 0) - reserved - consigned) + reservedForOrder;
+      const claims = claimsInWarehouse(orderAllowance, stockRecord.warehouse?.name);
+      return Math.max(0, availableAfterClaim(stockRecord, [], claims));
     },
     [orderAllowance]
   );
@@ -332,7 +355,11 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
   useEffect(() => {
     if (!order?.items?.length || orderItemsSeeded) return;
     if (!formData.sourceWarehouseId || !warehouseStocks.length) return;
-    const seeded = order.items
+    if (orderAllowance.status === 'loading') return;
+    // Kalan okunamadıysa siparişteki adetle başlanır; fazlasını kullanıcı düzeltir, sunucu denetler.
+    const wanted =
+      orderAllowance.status === 'ready' ? remainingItems(order.items, orderAllowance.lines) : order.items;
+    const seeded = wanted
       .map((orderItem) => {
         const match =
           warehouseStocks.find((s) => String(s.id) === String(orderItem.stockId)) ||
@@ -351,10 +378,12 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
       .filter(Boolean);
     setOrderItemsSeeded(true);
     if (seeded.length) setTransferItems(seeded);
-    if (seeded.length < order.items.length) {
+    if (wanted.length === 0) {
+      showToast('Bu siparişe ayrılmış mal kalmamış; gerekiyorsa ürünleri listeden elle ekleyin.', 'warning');
+    } else if (seeded.length < wanted.length) {
       showToast('Siparişteki bazı ürünler bu depoda bulunamadı; listeden elle ekleyin.', 'warning');
     }
-  }, [order, orderItemsSeeded, formData.sourceWarehouseId, warehouseStocks]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [order, orderItemsSeeded, orderAllowance, formData.sourceWarehouseId, warehouseStocks]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (formData.sourceWarehouseId) {
@@ -1258,6 +1287,24 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
                         sevkiyat için kullanılabilir.
                       </div>
                     </div>
+                  </div>
+                )}
+
+                {order && orderAllowance.status === 'error' && (
+                  <div
+                    className="alert alert-warning d-flex align-items-center justify-content-between gap-2"
+                    role="alert"
+                  >
+                    <span>
+                      Siparişin ayrılmış ürünleri yüklenemedi. Adetleri siparişin kalanına göre kontrol edin.
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-secondary flex-shrink-0"
+                      onClick={fetchOrderAllowance}
+                    >
+                      Yeniden dene
+                    </button>
                   </div>
                 )}
 

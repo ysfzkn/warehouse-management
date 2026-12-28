@@ -11,6 +11,7 @@ import StockRemoveSearchModal from '../components/StockRemoveSearchModal';
 import StockSettingsModal from '../components/StockSettingsModal';
 import StockTransferModal from '../components/StockTransferModal';
 import ServiceHandoverModal from '../components/ServiceHandoverModal';
+import StockReservationBreakdown from '../components/StockReservationBreakdown';
 import DeliveryReceiptPanel from '../components/DeliveryReceiptPanel';
 import TransferReturnPanel from '../components/TransferReturnPanel';
 import CustomerLinkPicker from '../components/CustomerLinkPicker';
@@ -991,6 +992,28 @@ const describeDeliveryPlan = (scheduledAt) => {
 const getTransferTypeLabel = (type) =>
   (type || 'WAREHOUSE') === 'CUSTOMER_DELIVERY' ? 'Müşteri Sevkiyatı' : 'Depo Transferi';
 
+/** Rezerve sayısı; sıfır değilse kimin tuttuğunu açar. */
+const ReservedCount = ({ stock, onShow, icon = true }) => {
+  const reserved = stock.reservedQuantity || 0;
+  const content = (
+    <>
+      {icon && <i className="fas fa-lock me-1" style={{ fontSize: '0.75rem' }} aria-hidden="true"></i>}
+      {reserved}
+    </>
+  );
+  if (reserved === 0) return <span className="text-muted">{content}</span>;
+  return (
+    <button
+      type="button"
+      className="btn btn-link p-0 fw-bold text-warning-emphasis"
+      aria-label={`${stock.product?.name || 'Ürün'}: ${reserved} adet rezerve, kimin tuttuğunu göster`}
+      onClick={() => onShow(stock)}
+    >
+      {content}
+    </button>
+  );
+};
+
 const Stock = () => {
   const wrapTextStyle = { whiteSpace: 'normal', wordBreak: 'break-word' };
   const location = useLocation();
@@ -1015,6 +1038,7 @@ const Stock = () => {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [showHandoverModal, setShowHandoverModal] = useState(false);
+  const [reservationStock, setReservationStock] = useState(null);
   const [showTransferHistory, setShowTransferHistory] = useState(false);
   const [transferDetailModal, setTransferDetailModal] = useState({ show: false, transfer: null });
   const [transferDetailPhotos, setTransferDetailPhotos] = useState({});
@@ -3933,12 +3957,7 @@ const Stock = () => {
                           </span>
                         </td>
                         <td className="d-none d-xxl-table-cell">
-                          <span
-                            className={stock.reservedQuantity > 0 ? 'text-warning fw-bold' : 'text-muted'}
-                          >
-                            <i className="fas fa-lock me-1" style={{ fontSize: '0.75rem' }}></i>
-                            {stock.reservedQuantity || 0}
-                          </span>
+                          <ReservedCount stock={stock} onShow={setReservationStock} />
                         </td>
                         <td className="d-none d-xxl-table-cell">{stock.consignedQuantity || 0}</td>
                         <td className="d-none d-md-table-cell">
@@ -4206,10 +4225,8 @@ const Stock = () => {
                                 <i className="fas fa-lock me-1"></i>
                                 Rezerve
                               </div>
-                              <div
-                                className={`value ${stock.reservedQuantity > 0 ? 'text-warning' : 'text-muted'}`}
-                              >
-                                {stock.reservedQuantity || 0}
+                              <div className="value">
+                                <ReservedCount stock={stock} onShow={setReservationStock} icon={false} />
                               </div>
                             </div>
                           </div>
@@ -4408,6 +4425,15 @@ const Stock = () => {
             setLockCustomerTransfer(false);
           }}
           lockToCustomerDelivery={lockCustomerTransfer}
+        />
+      )}
+
+      {reservationStock && (
+        <StockReservationBreakdown
+          stockId={reservationStock.id}
+          productName={reservationStock.product?.name}
+          warehouseName={reservationStock.warehouse?.name}
+          onClose={() => setReservationStock(null)}
         />
       )}
 
