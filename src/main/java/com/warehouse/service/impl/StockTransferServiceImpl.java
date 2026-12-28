@@ -961,9 +961,11 @@ public class StockTransferServiceImpl implements StockTransferService {
      * <p>Aynı satırda kalan adedin payına dokunulmaz; yalnızca eksilen açılır, artan kapatılır.
      * Hepsi açılıp yeniden kapatılsaydı artık mal beklemeyen siparişte pay geri gelmezdi.</p>
      *
-     * <p>Kalem önce kendi kapattığı payla, sonra siparişin kendi tesliminde düşmüş adetle dolar;
-     * artanı siparişe ait değildir. Azaltırken bu yüzden önce fazla adet stoğa döner, sonra
-     * siparişin düşürdüğü adet stok oynamadan silinir, en son pay açılır.</p>
+     * <p>Kalem önce kendi kapattığı payla, sonra üzerinde zaten yazılı olan, siparişin kendi
+     * tesliminde düşmüş adetle dolar. Siparişin açık payı ancak bundan sonra kapanır: önce
+     * kapansaydı adedi değişmeyen bir düzeltme, geri gelip yeniden ayrılmış malı ikinci kez
+     * düşerdi. Artanı siparişe ait değildir. Azaltırken bu yüzden önce fazla adet stoğa döner,
+     * sonra siparişin düşürdüğü adet stok oynamadan silinir, en son pay açılır.</p>
      *
      * <p>Sınırlar pay açılmadan önce okunur: makbuzun kendi payı açıldıktan sonra, yoldaki bir
      * sevkiyata söz verilmiş gibi görünebilir.</p>
@@ -974,14 +976,16 @@ public class StockTransferServiceImpl implements StockTransferService {
                                              Map<String, Stock> oldStocks, List<StockTransferItem> newItems,
                                              Map<Long, Stock> rows) {
         Map<Long, Integer> claimable = unclaimedUnits(order, newItems);
-        Map<Long, Integer> alreadyDeducted = raisedUnitsDeductedByOrder(order, oldItems, newItems);
+        Map<Long, Integer> raisedDeducted = raisedUnitsDeductedByOrder(order, oldItems, newItems);
+        Map<Long, Integer> writtenDeducted = new HashMap<>();
+        Map<Long, Integer> reopened = new HashMap<>();
         Map<Long, Integer> correction = new HashMap<>();
         Map<ProductRow, Integer> closedBefore = new LinkedHashMap<>();
         for (StockTransferItem item : oldItems) {
             Long productId = item.getProduct().getId();
             Long stockId = oldStocks.get(stockKey(item)).getId();
             closedBefore.merge(new ProductRow(productId, stockId), item.closedShare(), Integer::sum);
-            alreadyDeducted.merge(productId, item.getDeductedByOrder(), Integer::sum);
+            writtenDeducted.merge(productId, item.getDeductedByOrder(), Integer::sum);
             correction.merge(stockId, -item.getDeductedByOrder(), Integer::sum);
         }
         List<Integer> keptByLine = new ArrayList<>();
@@ -994,22 +998,35 @@ public class StockTransferServiceImpl implements StockTransferService {
         closedBefore.forEach((row, units) -> {
             if (units <= 0) return;
             orderAllocations.restore(order, row.productId(), rows.get(row.stockId()), units);
-            claimable.merge(row.productId(), units, Integer::sum);
+            reopened.merge(row.productId(), units, Integer::sum);
         });
         for (int i = 0; i < newItems.size(); i++) {
             StockTransferItem item = newItems.get(i);
             Long productId = item.getProduct().getId();
             int kept = keptByLine.get(i);
-            int added = orderAllocations.consume(order, productId, rows.get(item.getStockId()),
-                    Math.min(item.getQuantity() - kept, claimable.get(productId)));
-            claimable.merge(productId, -added, Integer::sum);
-            int deductedByOrder = Math.min(item.getQuantity() - kept - added, alreadyDeducted.get(productId));
-            alreadyDeducted.merge(productId, -deductedByOrder, Integer::sum);
-            item.setOrderQuantity(kept + added + deductedByOrder);
+            int left = item.getQuantity() - kept;
+            // Satır ya da depo değiştirdiği için açılan kendi payı, yeni satırda yeniden kapanır.
+            int moved = takeUpTo(left, reopened, productId);
+            left -= moved;
+            int deductedByOrder = takeUpTo(left, writtenDeducted, productId);
+            left -= deductedByOrder;
+            int fromOpenShare = takeUpTo(left, claimable, productId);
+            left -= fromOpenShare;
+            deductedByOrder += takeUpTo(left, raisedDeducted, productId);
+            int closed = orderAllocations.consume(order, productId, rows.get(item.getStockId()),
+                    moved + fromOpenShare);
+            item.setOrderQuantity(kept + closed + deductedByOrder);
             item.setDeductedByOrder(deductedByOrder);
             correction.merge(item.getStockId(), deductedByOrder, Integer::sum);
         }
         return correction;
+    }
+
+    /** Ürünün havuzundan en çok {@code wanted} adet alır; alınanı havuzdan düşer. */
+    private static int takeUpTo(int wanted, Map<Long, Integer> pool, Long productId) {
+        int taken = Math.min(wanted, pool.getOrDefault(productId, 0));
+        pool.merge(productId, -taken, Integer::sum);
+        return taken;
     }
 
     /**

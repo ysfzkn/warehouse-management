@@ -13,6 +13,7 @@ import com.warehouse.entity.Product;
 import com.warehouse.entity.Stock;
 import com.warehouse.entity.StockTransfer;
 import com.warehouse.entity.StockTransferItem;
+import com.warehouse.entity.Warehouse;
 import com.warehouse.enums.OrderStatus;
 import com.warehouse.enums.PaymentProvider;
 import com.warehouse.enums.PaymentStatus;
@@ -612,6 +613,71 @@ class LinkedOrderProgressTest extends OrderReservationFixture {
         assertThat(openUnits(order)).isZero();
     }
 
+    @Test
+    @DisplayName("Siparişin düşürdüğü adedi taşıyan makbuza başka ürün eklenince geri gelen mal ayrılmış kalır")
+    void addingAProductKeepsTheReturnedUnitReserved() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 3);
+        Stock kettle = stock(product("Kettle"), warehouseA, 5, 0);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 3));
+        Long receipt = handOver(order, fridge, 1);
+        Long planned = plan(order, warehouseA, fridge.getProduct(), 2).transfer().getId();
+        deliverFromPanel(order);
+        close(planned);
+        giveBack(receipt, 1, TransferReturnOrderOutcome.KEEP_ORDER);
+        assertStock(fridge, 3, 1);
+
+        edit(planned, warehouseA, line(fridge, 2), line(kettle, 1));
+
+        assertStock(fridge, 3, 1);
+        assertStock(kettle, 4, 0);
+        assertThat(openUnits(order)).isEqualTo(1);
+
+        // Artan adet geri gelen maldır: siparişin payı kapanır, stoktan bir kez düşer.
+        edit(planned, warehouseA, line(fridge, 3), line(kettle, 1));
+        assertStock(fridge, 2, 0);
+        assertThat(openUnits(order)).isZero();
+    }
+
+    @Test
+    @DisplayName("Panelden teslimden sonra artırılan makbuzun düzeltilmesi, azaltılan öbür makbuzun payını kapatmaz")
+    void editingARaisedReceiptLeavesTheShareOfALoweredOne() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 10, 5);
+        Stock kettle = stock(product("Kettle"), warehouseA, 5, 0);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 5));
+        Long raised = handOver(order, fridge, 1);
+        Long lowered = handOver(order, fridge, 2);
+        deliverFromPanel(order);
+        raise(raised, fridge, 3);
+        raise(lowered, fridge, 1);
+        assertStock(fridge, 6, 1);
+
+        edit(raised, warehouseA, line(fridge, 3), line(kettle, 1));
+
+        assertStock(fridge, 6, 1);
+        assertThat(openUnits(order)).isEqualTo(1);
+    }
+
+    @ParameterizedTest(name = "sipariş {0}")
+    @EnumSource(value = OrderStatus.class, names = {"DELIVERED", "REFUNDED"})
+    @DisplayName("Deposu değişirken azaltılan makbuzda önce siparişin düşürdüğü adet silinir")
+    void loweringWhileChangingTheWarehouseCreatesNoGoods(OrderStatus status) {
+        Product product = product("Buzdolabı");
+        Stock inA = stock(product, warehouseA, 5, 2);
+        Stock inB = stock(product, warehouseB, 5, 0);
+        Order order = order(ayse, OrderStatus.PREPARING, share(inA, 2));
+        Long receipt = handOver(order, inA, 1);
+        deliverFromPanel(order);
+        raise(receipt, inA, 2);
+        assertStock(inA, 3, 0);
+        jdbc.update("UPDATE orders SET status = ? WHERE id = ?", status.name(), order.getId());
+
+        edit(receipt, warehouseB, line(inB, 1));
+
+        assertStock(inA, 4, 0);
+        assertStock(inB, 4, 0);
+        assertThat(openUnits(order)).isZero();
+    }
+
     // ─── Yollar ──────────────────────────────────────────────────────────────
 
     private void actAs(String role) {
@@ -659,15 +725,23 @@ class LinkedOrderProgressTest extends OrderReservationFixture {
     }
 
     private void raise(Long transferId, Stock stock, int quantity) {
+        edit(transferId, stock.getWarehouse(), line(stock, quantity));
+    }
+
+    private void edit(Long transferId, Warehouse source, ServiceHandoverRequest.Item... lines) {
+        HandoverContentsUpdateRequest request = new HandoverContentsUpdateRequest();
+        request.setSourceWarehouseId(source.getId());
+        request.setItems(List.of(lines));
+        request.setReason("eksik yazılmış");
+        handoverService.editContents(transferId, request, "admin");
+    }
+
+    private static ServiceHandoverRequest.Item line(Stock stock, int quantity) {
         ServiceHandoverRequest.Item line = new ServiceHandoverRequest.Item();
         line.setStockId(stock.getId());
         line.setProductId(stock.getProduct().getId());
         line.setQuantity(quantity);
-        HandoverContentsUpdateRequest request = new HandoverContentsUpdateRequest();
-        request.setSourceWarehouseId(stock.getWarehouse().getId());
-        request.setItems(List.of(line));
-        request.setReason("eksik yazılmış");
-        handoverService.editContents(transferId, request, "admin");
+        return line;
     }
 
     private void giveBack(Long transferId, int quantity, TransferReturnOrderOutcome outcome) {
