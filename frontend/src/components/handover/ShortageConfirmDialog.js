@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import StockReservationBreakdown from '../StockReservationBreakdown';
 import useDialogFocus from '../../hooks/useDialogFocus';
-import { ordersHolding, unitsHeld } from '../../utils/handover';
+import { ordersHolding, unitsHeld, unitsHeldElsewhere } from '../../utils/handover';
 
 /**
  * Stok yetmeyen çıkışın tek onayı. Rafta duran ama başkasına ayrılmış malı, girişi unutulmuş
@@ -118,21 +118,23 @@ function HeldGoods({ shortage, orders, onLinkOrder, onShowReservations, busy }) 
       ? `Rafta ${held} adet var`
       : `Rafta ${shortage.onShelf} adet var, ${held} adedi ayrılmış`;
 
+  const elsewhere = unitsHeldElsewhere(shortage, orders);
+  const breakdownButton = shortage.stockId != null && (
+    <button
+      type="button"
+      className="btn btn-link btn-sm p-0 align-baseline"
+      onClick={onShowReservations}
+      disabled={busy}
+    >
+      Rezerveyi kim tutuyor?
+    </button>
+  );
+
   if (orders.length === 0) {
     return (
       <div className="small mt-2">
         {onShelf}
-        {held === shortage.onShelf && ' ama ayrılmış'}.{' '}
-        {shortage.stockId != null && (
-          <button
-            type="button"
-            className="btn btn-link btn-sm p-0 align-baseline"
-            onClick={onShowReservations}
-            disabled={busy}
-          >
-            Rezerveyi kim tutuyor?
-          </button>
-        )}
+        {held === shortage.onShelf && ' ama ayrılmış'}. {breakdownButton}
       </div>
     );
   }
@@ -142,7 +144,7 @@ function HeldGoods({ shortage, orders, onLinkOrder, onShowReservations, busy }) 
       {orders.map((order) => (
         <div key={order.orderId} className={orders.length > 1 ? 'mt-1' : 'd-inline'}>
           <span className="text-break">
-            {order.orderNumber}, {order.customerName} için ayrılmış.
+            {order.orderNumber}, {order.customerName} için {order.units} adet ayrılmış.
           </span>
           {order.blockReason && (
             <span className="d-block text-danger-emphasis fw-semibold">{order.blockReason}</span>
@@ -160,6 +162,11 @@ function HeldGoods({ shortage, orders, onLinkOrder, onShowReservations, busy }) 
           )}
         </div>
       ))}
+      {elsewhere > 0 && (
+        <div className="mt-1">
+          {elsewhere} adet daha ayrılmış. {breakdownButton}
+        </div>
+      )}
     </div>
   );
 }

@@ -149,13 +149,15 @@ describe('eksik', () => {
     expect(availableAfterClaim(unopened, items, {})).toBe(-2);
   });
 
-  test('raftaki malı tutan sipariş yalnızca o ürünü o depodan ayırmışsa bulunur', () => {
+  test('raftaki malı tutan sipariş, o üründen o depoda ayırdığı adetle bulunur', () => {
     const line = { productId: 5, remaining: 2, warehouseName: 'Merkez' };
-    const holder = order(1, { lines: [line] });
+    const holder = order(1, {
+      lines: [line, { ...line, remaining: 1 }, { ...line, productId: 6, remaining: 7 }],
+    });
     const elsewhere = order(2, { lines: [{ ...line, warehouseName: 'Şube' }] });
     const otherProduct = order(3, { lines: [{ ...line, productId: 6 }] });
     const all = [elsewhere, holder, otherProduct];
-    expect(ordersHolding(shortage({ onShelf: 2 }), all)).toEqual([holder]);
+    expect(ordersHolding(shortage({ onShelf: 2 }), all)).toEqual([{ ...holder, units: 3 }]);
   });
 
   test('raftaki malın başkasına ayrılmış kısmı, kullanılabilir adet dışında kalandır', () => {

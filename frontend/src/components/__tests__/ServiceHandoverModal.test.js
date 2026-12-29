@@ -429,7 +429,7 @@ describe('ServiceHandoverModal eksik stok', () => {
     };
     await openWith('Buzdolabı Y', 1);
     save();
-    expect(await dialog()).toHaveTextContent('Rafta 1 adet var: ORD1, Ayşe Yılmaz için ayrılmış.');
+    expect(await dialog()).toHaveTextContent('Rafta 1 adet var: ORD1, Ayşe Yılmaz için 1 adet ayrılmış.');
     fireEvent.click(screen.getByRole('button', { name: /Bu siparişe bağla/ }));
 
     expect(queryDialog()).not.toBeInTheDocument();
@@ -439,6 +439,53 @@ describe('ServiceHandoverModal eksik stok', () => {
     save();
     expect(await screen.findByText('DCM-1')).toBeInTheDocument();
     expect(calls(HANDOVER)[1]).toMatchObject({ orderId: 1, acknowledgedShortages: [] });
+  });
+
+  test('öneriler hiç yüklenemese de "Siparişe bağlama" kararı onaya kadar korunur', async () => {
+    suggest = () => refuse(500, 'X', 'patladı');
+    handOver = (body) => (body.acknowledgedShortages.length ? RECEIPT : ask(shortage()));
+    await openWith('Çamaşır Makinesi X', 1);
+    await pick('Siparişe bağlama');
+    save();
+    await dialog();
+    confirm();
+
+    expect(await screen.findByText('DCM-1')).toBeInTheDocument();
+    expect(calls(HANDOVER)[1]).toMatchObject({
+      orderId: null,
+      orderLinkDeclined: true,
+      acknowledgedShortages: [{ productId: 7, quantity: 1 }],
+    });
+  });
+
+  test('eksik sorulurken öneriler yenilenemezse seçilen sipariş korunur', async () => {
+    let broken = false;
+    suggest = () => (broken ? refuse(500, 'X', 'patladı') : [suggestion(1, { phoneMatches: true })]);
+    handOver = (body) => {
+      broken = true;
+      return body.acknowledgedShortages.length ? RECEIPT : ask(fridgeShortage);
+    };
+    await openWith('Buzdolabı Y', 2);
+    await pick(/ORD1/);
+    save();
+    await dialog();
+    confirm();
+
+    expect(await screen.findByText('DCM-1')).toBeInTheDocument();
+    expect(calls(HANDOVER)[1]).toMatchObject({ orderId: 1, orderLinkDeclined: false });
+  });
+
+  test('telefon değiştikten sonra öneriler yüklenemezse önceki müşteri için verilen karar gönderilmez', async () => {
+    suggest = (body) =>
+      body.customerPhone === '+905559876543' ? [suggestion(1)] : refuse(500, 'X', 'patladı');
+    await openWith('Buzdolabı Y', 1);
+    await pick('Siparişe bağlama');
+    typePhone(OTHER_PHONE);
+    save();
+
+    expect(await screen.findAllByText(/Siparişi seçin ya da/)).not.toHaveLength(0);
+    expect(screen.queryByRole('radio', { name: /ORD1/ })).not.toBeInTheDocument();
+    expect(calls(HANDOVER)).toHaveLength(0);
   });
 
   test('bağlı sipariş düşünce kalem sınırı aştığını gösterir', async () => {

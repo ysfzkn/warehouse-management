@@ -57,14 +57,6 @@ export const toAcknowledgements = (shortages) =>
 /** Rafta duran ama başkasına ayrıldığı için bu çıkışın alamadığı adet. */
 export const unitsHeld = ({ onShelf, available }) => Math.max(0, onShelf - Math.max(0, available));
 
-/** Eksik ürünü aynı depodan ayırmış siparişler. */
-export const ordersHolding = (shortage, suggestions) =>
-  suggestions.filter((suggestion) =>
-    suggestion.lines.some(
-      (line) => line.productId === shortage.productId && line.warehouseName === shortage.warehouseName
-    )
-  );
-
 /** Önerilen siparişin bu depodaki payları, ürün numarasıyla. Depo adları tekildir. */
 export const claimsInWarehouse = (suggestion, warehouseName) => {
   const claims = {};
@@ -75,6 +67,22 @@ export const claimsInWarehouse = (suggestion, warehouseName) => {
     });
   return claims;
 };
+
+/** Eksik ürünü aynı depodan ayırmış siparişler, her biri oradaki payıyla (`units`). */
+export const ordersHolding = ({ productId, warehouseName }, suggestions) =>
+  suggestions
+    .map((suggestion) => ({
+      ...suggestion,
+      units: claimsInWarehouse(suggestion, warehouseName)[productId] || 0,
+    }))
+    .filter((order) => order.units > 0);
+
+/**
+ * Ayrılmış malın, verilen siparişlerin tutmadığı kısmı: ileri tarihli çıkış, yoldaki transfer ya da
+ * kaynağı bilinmeyen rezerve. Raftakinden fazlası ayrılmışsa `available` eksidir, o da sayılır.
+ */
+export const unitsHeldElsewhere = ({ onShelf, available }, orders) =>
+  Math.max(0, onShelf - available - orders.reduce((sum, order) => sum + order.units, 0));
 
 export const phoneMatchedIds = (suggestions) =>
   suggestions.filter((suggestion) => suggestion.phoneMatches).map((suggestion) => suggestion.orderId);

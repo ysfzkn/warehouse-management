@@ -8,6 +8,8 @@ const SUGGESTION_DELAY_MS = 400;
 const INITIAL = {
   // Önerilerin istendiği ürün ve telefon; formunkinden farklıysa öneriler eskidir.
   key: null,
+  // Önerilerin ve kararın ait olduğu soru; istek sürerken `key`den geride kalır.
+  answeredKey: null,
   status: 'ready',
   suggestions: [],
   selection: null,
@@ -44,7 +46,7 @@ export default function useOrderLink(productIds, phone) {
     const run = async () => {
       if (ids.length === 0) {
         // Karar durur: depo değişince ürünler yeniden eklenir, geçerliliğine o zaman bakılır.
-        update({ key, status: 'ready', suggestions: [] });
+        update({ key, answeredKey: key, status: 'ready', suggestions: [] });
         return;
       }
       update({ key, status: 'loading' });
@@ -59,6 +61,7 @@ export default function useOrderLink(productIds, phone) {
         const selection = keepSelection(previous, matchedWhenDecided, suggestions, Boolean(requestedPhone));
         const dropped = Boolean(previous) && !selection;
         update({
+          answeredKey: key,
           status: 'ready',
           suggestions,
           selection,
@@ -67,9 +70,16 @@ export default function useOrderLink(productIds, phone) {
         });
       } catch {
         if (current !== request.current) return;
-        // Doğrulanamayan karar gönderilmez; sunucu gerekiyorsa kendisi sorar.
+        if (latest.current.answeredKey === key) {
+          // Aynı ürün ve telefon için verilen karar durur, bağlantıyı sunucu zaten denetler. Silinseydi
+          // eksik onayı her seferinde yeniden karar ister, makbuz hiç kaydedilemezdi.
+          update({ status: 'error' });
+          return;
+        }
+        // Başka ürün ya da telefon için verilmiş, doğrulanamayan karar gönderilmez.
         const hadSelection = Boolean(latest.current.selection);
         update({
+          answeredKey: key,
           status: 'error',
           suggestions: [],
           selection: null,

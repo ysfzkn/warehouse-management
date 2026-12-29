@@ -62,7 +62,8 @@ describe('ShortageConfirmDialog', () => {
 
   test('rafta mal varsa tutan sipariş görünür ve bağlanabilir', () => {
     const { onLinkOrder } = open({ suggestions: [ayse] });
-    expect(row('Buzdolabı Y')).toHaveTextContent('Rafta 2 adet var: ORD1, Ayşe Yılmaz için ayrılmış.');
+    expect(row('Buzdolabı Y')).toHaveTextContent('Rafta 2 adet var: ORD1, Ayşe Yılmaz için 2 adet ayrılmış.');
+    expect(within(row('Buzdolabı Y')).queryByRole('button', { name: /Rezerveyi/ })).not.toBeInTheDocument();
     fireEvent.click(within(row('Buzdolabı Y')).getByRole('button', { name: /Bu siparişe bağla/ }));
     expect(onLinkOrder).toHaveBeenCalledWith(1);
   });
@@ -75,7 +76,7 @@ describe('ShortageConfirmDialog', () => {
 
   test('makbuz zaten bir siparişe bağlıysa başka siparişe geçiş önerilmez', () => {
     open({ suggestions: [ayse], linkedOrderId: 9 });
-    expect(row('Buzdolabı Y')).toHaveTextContent('Ayşe Yılmaz için ayrılmış');
+    expect(row('Buzdolabı Y')).toHaveTextContent('Ayşe Yılmaz için 2 adet ayrılmış');
     expect(screen.queryByRole('button', { name: /Bu siparişe bağla/ })).not.toBeInTheDocument();
   });
 
@@ -94,6 +95,42 @@ describe('ShortageConfirmDialog', () => {
     fireEvent.keyDown(screen.getByRole('dialog', { name: /Rezerveyi kim/ }), { key: 'Escape' });
     expect(screen.queryByText('DCM-7')).not.toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  test('sipariş ayrılanın bir kısmını tutuyorsa yalnızca o kadarı yazar, kalanı dökümden bulunur', async () => {
+    axios.get.mockResolvedValue({
+      data: {
+        reserved: 5,
+        unexplained: 0,
+        lines: [{ source: 'SCHEDULED', reference: 'DCM-7', customerName: 'Mehmet Kaya', quantity: 4 }],
+      },
+    });
+    open({
+      shortages: [{ ...fridge, onShelf: 5 }],
+      suggestions: [{ ...ayse, lines: [{ ...ayse.lines[0], remaining: 1 }] }],
+    });
+    expect(row('Buzdolabı Y')).toHaveTextContent('Rafta 5 adet var: ORD1, Ayşe Yılmaz için 1 adet ayrılmış.');
+    expect(row('Buzdolabı Y')).toHaveTextContent('4 adet daha ayrılmış.');
+
+    fireEvent.click(within(row('Buzdolabı Y')).getByRole('button', { name: /Rezerveyi kim tutuyor/ }));
+    expect(await screen.findByText('DCM-7')).toBeInTheDocument();
+  });
+
+  test('iki siparişin her biri kendi adediyle görünür', () => {
+    const mehmet = { ...ayse, orderId: 2, orderNumber: 'ORD2', customerName: 'Mehmet Kaya' };
+    open({
+      shortages: [{ ...fridge, onShelf: 5 }],
+      suggestions: [ayse, { ...mehmet, lines: [{ ...ayse.lines[0], remaining: 3 }] }],
+    });
+    expect(row('Buzdolabı Y')).toHaveTextContent('ORD1, Ayşe Yılmaz için 2 adet ayrılmış.');
+    expect(row('Buzdolabı Y')).toHaveTextContent('ORD2, Mehmet Kaya için 3 adet ayrılmış.');
+    expect(row('Buzdolabı Y')).not.toHaveTextContent('adet daha');
+  });
+
+  test('raftakinden fazlası ayrılmışsa sipariş raftakini karşılasa da öbür ayıranlar gizlenmez', () => {
+    open({ shortages: [{ ...fridge, available: -3 }], suggestions: [ayse] });
+    expect(row('Buzdolabı Y')).toHaveTextContent('3 adet daha ayrılmış.');
+    expect(within(row('Buzdolabı Y')).getByRole('button', { name: /Rezerveyi kim tutuyor/ })).toBeVisible();
   });
 
   test('sayılar değişince bunu söyler', () => {
