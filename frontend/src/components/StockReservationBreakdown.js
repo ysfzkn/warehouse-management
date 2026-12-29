@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import EmptyState from './EmptyState';
 import ErrorState from './ErrorState';
+import useDialogFocus from '../hooks/useDialogFocus';
 
 const SOURCE_LABELS = {
   ORDER: 'Sipariş',
@@ -18,7 +19,7 @@ const SOURCE_LABELS = {
 export default function StockReservationBreakdown({ stockId, productName, warehouseName, onClose }) {
   const [breakdown, setBreakdown] = useState(null);
   const [error, setError] = useState('');
-  const dialogRef = useRef(null);
+  const { dialogRef, onKeyDown } = useDialogFocus({ onClose });
 
   const load = useCallback(async () => {
     setError('');
@@ -35,28 +36,6 @@ export default function StockReservationBreakdown({ stockId, productName, wareho
     load();
   }, [load]);
 
-  useEffect(() => {
-    const opener = document.activeElement;
-    dialogRef.current?.focus();
-    return () => opener?.focus?.();
-  }, []);
-
-  const handleKeyDown = (event) => {
-    if (event.key === 'Escape') {
-      event.stopPropagation();
-      onClose();
-      return;
-    }
-    if (event.key !== 'Tab') return;
-    // Odak alttaki forma kaçmasın.
-    const buttons = [...dialogRef.current.querySelectorAll('button')];
-    const edge = event.shiftKey ? buttons[0] : buttons[buttons.length - 1];
-    if (document.activeElement === edge || document.activeElement === dialogRef.current) {
-      event.preventDefault();
-      (event.shiftKey ? buttons[buttons.length - 1] : buttons[0]).focus();
-    }
-  };
-
   return (
     <div
       ref={dialogRef}
@@ -66,7 +45,7 @@ export default function StockReservationBreakdown({ stockId, productName, wareho
       aria-labelledby="reservation-breakdown-title"
       tabIndex="-1"
       style={{ backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 2100 }}
-      onKeyDown={handleKeyDown}
+      onKeyDown={onKeyDown}
     >
       <div className="modal-dialog modal-dialog-centered modal-dialog-scrollable">
         <div className="modal-content border-0 rounded-4 shadow">

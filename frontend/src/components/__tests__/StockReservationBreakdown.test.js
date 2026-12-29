@@ -40,6 +40,18 @@ describe('StockReservationBreakdown', () => {
     expect(await screen.findByText('Bu üründe rezerve yok')).toBeInTheDocument();
   });
 
+  test('"Tekrar Dene" düğmesi kaybolunca odak pencerede kalır', async () => {
+    axios.get.mockRejectedValueOnce(new Error('ağ'));
+    axios.get.mockReturnValue(new Promise(() => {}));
+    render(<StockReservationBreakdown stockId={10} productName="Buzdolabı Y" onClose={() => {}} />);
+    const retry = await screen.findByRole('button', { name: /Tekrar Dene/ });
+    retry.focus();
+    fireEvent.click(retry);
+
+    expect(retry).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toHaveFocus();
+  });
+
   test('Esc ile kapanır', async () => {
     axios.get.mockResolvedValue({ data: breakdown });
     const onClose = jest.fn();

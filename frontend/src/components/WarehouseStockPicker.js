@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import MissingProductSearch from './handover/MissingProductSearch';
+import { unopenedRow } from '../utils/handover';
 
 /**
  * Depo stoklarından ürün seçme — arama kutusu, sonuç listesi, adet ve ekle.
@@ -21,6 +23,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 const INITIAL_VISIBLE = 25;
 const PAGE_STEP = 25;
 
+/** Depoda kaydı olmayan ürünün satır numarası yoktur. */
+const rowKey = (stock) => (stock.id == null ? `product-${stock.product.id}` : String(stock.id));
+
 const lower = (value) => (value ? String(value).toLocaleLowerCase('tr-TR') : '');
 
 export default function WarehouseStockPicker({
@@ -31,6 +36,14 @@ export default function WarehouseStockPicker({
   availableFor,
   /** Kalanı olmayan satır da seçilebilsin mi; adet sınırı yine geçerlidir. */
   canSelect = (stock) => availableFor(stock) > 0,
+  /** Biten ve eksideki satır da seçilir, kalan aşılabilir; eksiği çağıran sorar. */
+  allowShortage = false,
+  /** Verilirse depoda kaydı olmayan ürünler de aranır: `(metin) => Promise<{products, truncated}>`. */
+  onSearchMissing,
+  /** Kaydı olmayan ürünün hangi depo için seçildiği; depo değişince seçim düşer. */
+  warehouseId,
+  /** Kaydetme sürüyor; seçim değişmemeli. */
+  locked = false,
   onSelect,
   onAdd,
   /** Verilirse yetersiz stok uyarısından rezerve dökümü açılır. */
@@ -38,7 +51,8 @@ export default function WarehouseStockPicker({
   emptyHint = 'Bu depoda stok bulunmuyor.',
 }) {
   const [query, setQuery] = useState('');
-  const [selectedId, setSelectedId] = useState('');
+  const [selectedKey, setSelectedKey] = useState('');
+  const [missingPick, setMissingPick] = useState(null);
   const [quantity, setQuantity] = useState('');
   const [visible, setVisible] = useState(INITIAL_VISIBLE);
   const [error, setError] = useState('');
@@ -61,14 +75,22 @@ export default function WarehouseStockPicker({
   }, [query, stocks]);
 
   const shown = filtered.slice(0, visible);
-  const selected = stocks.find((s) => String(s.id) === String(selectedId)) || null;
+  const missingRow =
+    onSearchMissing && missingPick && String(missingPick.warehouse.id) === String(warehouseId)
+      ? missingPick
+      : null;
+  const selected =
+    stocks.find((s) => rowKey(s) === selectedKey) ||
+    (missingRow && rowKey(missingRow) === selectedKey ? missingRow : null);
   const selectedRemaining = selected ? availableFor(selected) : 0;
 
   // Saklanmıyor, hesaplanıyor: sipariş bağlanınca kalan artar ve uyarı kendiliğinden kalkar.
-  const exceeds = triedToAdd && Boolean(selected) && parseInt(quantity, 10) > selectedRemaining;
+  const exceeds =
+    !allowShortage && triedToAdd && Boolean(selected) && parseInt(quantity, 10) > selectedRemaining;
 
   const select = (stock) => {
-    setSelectedId(stock ? stock.id : '');
+    setSelectedKey(stock ? rowKey(stock) : '');
+    setMissingPick(stock && stock.id == null ? stock : null);
     setError('');
     setTriedToAdd(false);
     onSelect?.(stock);
@@ -85,7 +107,7 @@ export default function WarehouseStockPicker({
       return;
     }
     setError('');
-    if (parsed > selectedRemaining) {
+    if (!allowShortage && parsed > selectedRemaining) {
       setTriedToAdd(true);
       return;
     }
@@ -110,7 +132,7 @@ export default function WarehouseStockPicker({
           className="form-control"
           placeholder="Ürün adı, stok kodu veya barkod ile ara…"
           value={query}
-          disabled={loading || stocks.length === 0}
+          disabled={loading || (stocks.length === 0 && !onSearchMissing)}
           onChange={(e) => setQuery(e.target.value)}
         />
         {query && (
@@ -157,8 +179,8 @@ export default function WarehouseStockPicker({
               <tbody>
                 {shown.map((s) => {
                   const remaining = availableFor(s);
-                  const isSelected = String(selectedId) === String(s.id);
-                  const selectable = canSelect(s);
+                  const isSelected = selectedKey === rowKey(s);
+                  const selectable = !locked && (allowShortage || canSelect(s));
                   return (
                     <tr
                       key={s.id}
@@ -189,7 +211,9 @@ export default function WarehouseStockPicker({
                           className={`badge rounded-pill ${
                             remaining > 0
                               ? 'bg-success-subtle text-success-emphasis border border-success-subtle'
-                              : 'bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle'
+                              : remaining < 0
+                                ? 'bg-danger-subtle text-danger-emphasis border border-danger-subtle'
+                                : 'bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle'
                           }`}
                         >
                           {remaining}
@@ -212,6 +236,17 @@ export default function WarehouseStockPicker({
             </button>
           )}
         </>
+      )}
+
+      {onSearchMissing && !loading && (
+        <MissingProductSearch
+          key={`${warehouseId}-${query.trim()}`}
+          query={query.trim()}
+          onSearch={onSearchMissing}
+          selectedProductId={selected && selected === missingRow ? missingRow.product.id : null}
+          onSelect={(product) => select(unopenedRow(product, { id: warehouseId }))}
+          disabled={locked}
+        />
       )}
 
       {(error || exceeds) && (
@@ -256,7 +291,7 @@ export default function WarehouseStockPicker({
             id="stock-pick-quantity"
             type="number"
             min="1"
-            max={selectedRemaining || undefined}
+            max={allowShortage ? undefined : selectedRemaining || undefined}
             className="form-control form-control-sm"
             value={quantity}
             disabled={!selected}

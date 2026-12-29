@@ -1358,9 +1358,9 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
                     <div>
                       <strong>{order.orderNumber}</strong> siparişinin sevkiyatı hazırlanıyor.
                       <div className="small">
-                        Sevkiyat yola çıktığında sipariş <strong>Kargoda</strong>, tamamlandığında{' '}
-                        <strong>Teslim Edildi</strong> durumuna geçer. Siparişte rezerve edilen stok bu
-                        sevkiyat için kullanılabilir.
+                        Siparişin tamamı yola çıkınca durumu <strong>Kargoda</strong>, tamamı teslim edilince{' '}
+                        <strong>Teslim Edildi</strong> olur; bir kısmı çıkarsa değişmez. Siparişte rezerve
+                        edilen stok bu sevkiyat için kullanılabilir.
                       </div>
                     </div>
                   </div>

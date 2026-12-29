@@ -5,6 +5,25 @@
  * Sipariş seçimi üç değer alır: `null` (karar verilmedi), `{orderId}` ya da `{declined: true}`.
  */
 
+/** Sunucudaki ErrorCode.STOCK_SHORTAGE_CONFIRMATION_REQUIRED. */
+const SHORTAGE_CONFIRMATION_REQUIRED = 'STOCK_006';
+
+/** Ürünün depoda kaydı yoksa kullanılan satır; numarası kayıt sırasında sunucuda oluşur. */
+export const unopenedRow = (product, warehouse) => ({
+  id: null,
+  quantity: 0,
+  reservedQuantity: 0,
+  consignedQuantity: 0,
+  product,
+  warehouse,
+});
+
+/** Kalem bu stok satırından mı çıkıyor? Numarasız kalem, ürünün henüz açılmamış satırındandır. */
+export const isFromRow = (line, stock) =>
+  line.stockId == null
+    ? stock.id == null && String(line.productId) === String(stock.product?.id)
+    : String(line.stockId) === String(stock.id);
+
 /**
  * Stok satırından daha kaç adet çıkabileceği: stok − rezerve − emanete ayrılan − makbuza eklenen,
  * artı bağlanan siparişin payı. Eksi çıkabilir. Pay, satırın rezervesini aşamaz: rezerve elle
@@ -13,11 +32,38 @@
 export const availableAfterClaim = (stock, items, claimsByProductId) => {
   const reserved = stock.reservedQuantity || 0;
   const claim = Math.min(claimsByProductId[stock.product?.id] || 0, reserved);
-  const added = items
-    .filter((item) => String(item.stockId) === String(stock.id))
-    .reduce((sum, item) => sum + item.quantity, 0);
+  const added = items.filter((item) => isFromRow(item, stock)).reduce((sum, item) => sum + item.quantity, 0);
   return (stock.quantity || 0) - reserved - (stock.consignedQuantity || 0) + claim - added;
 };
+
+/** Emanet depodaki mal belli bir müşterinindir; oradan eksiğe düşülemez. */
+export const allowsShortage = (warehouse) => Boolean(warehouse) && warehouse.warehouseType !== 'EMANET_DEPO';
+
+/** Çıkmak istenen adedin stoğa yetmeyen kısmı; satırda önceden duran eksi yeniden sayılmaz. */
+export const unitsShort = (available, quantity) => Math.max(0, quantity - Math.max(0, available));
+
+/** Sunucu eksik için onay istediyse eksikler, başka bir hataysa `null`. */
+export const shortagesOf = (error) => {
+  const data = error?.response?.data;
+  return data?.errorCode === SHORTAGE_CONFIRMATION_REQUIRED && data.shortages?.length > 0
+    ? data.shortages
+    : null;
+};
+
+/** Kullanıcının gördüğü eksiklerin onayı; sunucu daha büyük bir eksik bulursa yeniden sorar. */
+export const toAcknowledgements = (shortages) =>
+  shortages.map(({ productId, shortage }) => ({ productId, quantity: shortage }));
+
+/** Rafta duran ama başkasına ayrıldığı için bu çıkışın alamadığı adet. */
+export const unitsHeld = ({ onShelf, available }) => Math.max(0, onShelf - Math.max(0, available));
+
+/** Eksik ürünü aynı depodan ayırmış siparişler. */
+export const ordersHolding = (shortage, suggestions) =>
+  suggestions.filter((suggestion) =>
+    suggestion.lines.some(
+      (line) => line.productId === shortage.productId && line.warehouseName === shortage.warehouseName
+    )
+  );
 
 /** Önerilen siparişin bu depodaki payları, ürün numarasıyla. Depo adları tekildir. */
 export const claimsInWarehouse = (suggestion, warehouseName) => {

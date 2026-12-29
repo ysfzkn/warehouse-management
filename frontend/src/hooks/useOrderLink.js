@@ -31,6 +31,7 @@ export default function useOrderLink(productIds, phone) {
   const latest = useRef(INITIAL);
   const request = useRef(0);
   const answer = useRef(Promise.resolve());
+  const closed = useRef(false);
 
   const update = useCallback((change) => {
     latest.current = { ...latest.current, ...change };
@@ -88,12 +89,13 @@ export default function useOrderLink(productIds, phone) {
     return () => clearTimeout(timer);
   }, [key, load]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
       request.current += 1;
-    },
-    []
-  );
+    };
+  }, []);
 
   const select = useCallback(
     (selection) =>
@@ -112,11 +114,13 @@ export default function useOrderLink(productIds, phone) {
     return load();
   }, [load, update]);
 
-  /** Formun şu anki hâli için güncel karar; beklerken form değiştiyse `null`. */
+  /** Formun şu anki hâli için güncel karar; beklerken form değiştiyse ya da kapandıysa `null`. */
   const settle = useCallback(async () => {
     await (latest.current.key === key ? answer.current : load());
     const current = latest.current;
-    return current.key === key ? { ...current, needsDecision: isDecisionMissing(current) } : null;
+    return !closed.current && current.key === key
+      ? { ...current, needsDecision: isDecisionMissing(current) }
+      : null;
   }, [key, load]);
 
   return {

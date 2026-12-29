@@ -2,6 +2,16 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import axios from 'axios';
 import WarehouseStockPicker from './WarehouseStockPicker';
 import ConfirmModal from './ConfirmModal';
+import ShortageConfirmDialog from './handover/ShortageConfirmDialog';
+import {
+  allowsShortage,
+  isFromRow,
+  shortagesOf,
+  toAcknowledgements,
+  unitsShort,
+  unopenedRow,
+} from '../utils/handover';
+import { findProductsWithoutRow } from '../utils/productSearch';
 
 /**
  * Depo çıkış makbuzunun deposunu ve kalemlerini düzeltme.
@@ -82,7 +92,7 @@ export const isReprintPending = (receipt) =>
 const lineKey = () => `n-${Math.random().toString(36).slice(2, 10)}`;
 
 const availableOf = (stock) =>
-  Math.max(0, (stock?.quantity || 0) - (stock?.reservedQuantity || 0) - (stock?.consignedQuantity || 0));
+  (stock.quantity || 0) - (stock.reservedQuantity || 0) - (stock.consignedQuantity || 0);
 
 /** Sevkiyatın kalemlerini formun satırlarına çevirir; eski tek ürünlü kayıtları da kapsar. */
 const initialLines = (transfer) => {
@@ -131,7 +141,10 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const [remapNotice, setRemapNotice] = useState('');
+  const [missingCount, setMissingCount] = useState(0);
+  // Sunucunun onay beklediği eksikler; doluyken soru penceresi açıktır.
+  const [shortages, setShortages] = useState(null);
+  const saveButtonRef = useRef(null);
   const dialogRef = useRef(null);
   const errorRef = useRef(null);
 
@@ -206,12 +219,7 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
         const row = resolve(line, preferred);
         return { ...line, stockId: row ? row.id : null, missing: !row };
       });
-      const missingCount = next.filter((line) => line.missing && !line.removed).length;
-      setRemapNotice(
-        !inOriginal && missingCount > 0
-          ? `${missingCount} ürün bu depoda bulunmuyor. Kaldırın ya da orijinal depoya dönün.`
-          : ''
-      );
+      setMissingCount(inOriginal ? 0 : next.filter((line) => line.missing && !line.removed).length);
       return next;
     });
   }, [stocks, stocksFor, originalWarehouseId]);
@@ -220,36 +228,50 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
   const inOriginalWarehouse = String(warehouseId) === originalWarehouseId;
   const stocksReady = !stocksLoading && stocksFor === String(warehouseId);
 
-  /** Bu satırdan en fazla kaç adet çıkılabilir — kendi eski adedi dahil, diğer satırlar hariç. */
-  const maxFor = useCallback(
-    (stockId, excludeKey) => {
-      const row = stockById.get(String(stockId));
-      if (!row) return 0;
-      const own = stocksFor === originalWarehouseId && credit ? credit.get(String(stockId)) || 0 : 0;
-      const others = lines.reduce(
-        (sum, line) =>
-          line.key !== excludeKey && !line.removed && String(line.stockId) === String(stockId)
-            ? sum + (Number(line.quantity) || 0)
-            : sum,
-        0
-      );
-      return Math.max(0, availableOf(row) + own - others);
-    },
-    [stockById, stocksFor, originalWarehouseId, credit, lines]
-  );
+  const warehouse =
+    warehouses.find((w) => String(w.id) === String(warehouseId)) ||
+    (inOriginalWarehouse ? transfer.sourceWarehouse : undefined);
+  const shortageAllowed = allowsShortage(warehouse);
+
+  /** Çıkışın bu satırdan zaten aldığı adet, eksi olarak satırdaki öbür kalemler. */
+  const ownUnitsLeft = (row, excludeKey) => {
+    const own = stocksFor === originalWarehouseId && credit ? credit.get(String(row.id)) || 0 : 0;
+    return lines
+      .filter((line) => line.key !== excludeKey && !line.removed && isFromRow(line, row))
+      .reduce((left, line) => left - (Number(line.quantity) || 0), own);
+  };
+
+  /** Satırda gerçekte kalan; eksi olabilir. */
+  const remainingOn = (row) => availableOf(row) + ownUnitsLeft(row, null);
+
+  /**
+   * Bu satırdan eksiğe düşmeden kaç adet çıkılabilir — kendi eski adedi dahil, diğer satırlar
+   * hariç. Satırda duran eksi sayılmaz: makbuzda zaten yazılı olan adet yeniden sorulmuyor.
+   */
+  const maxFor = (row, excludeKey) =>
+    Math.max(0, Math.max(0, availableOf(row)) + ownUnitsLeft(row, excludeKey));
+
+  const rowOf = (line) =>
+    stockById.get(String(line.stockId)) || unopenedRow({ id: line.productId }, warehouse);
 
   const activeLines = lines.filter((line) => !line.removed);
 
   const lineError = (line) => {
     // Depo stokları yüklenirken eski deponun listesine göre sınır göstermek yanıltır.
     if (line.removed || !stocksReady) return '';
-    if (line.missing) return 'Bu ürün seçili depoda yok.';
+    if (line.missing && !shortageAllowed) return 'Bu ürün seçili depoda yok.';
     const qty = Number(line.quantity);
     if (!Number.isInteger(qty) || qty < 1) return 'Adet en az 1 olmalı.';
-    const max = maxFor(line.stockId, line.key);
-    if (qty > max) return `En fazla ${max} adet çıkılabilir.`;
+    const max = maxFor(rowOf(line), line.key);
+    if (qty > max && !shortageAllowed) return `En fazla ${max} adet çıkılabilir.`;
     return '';
   };
+
+  /** Kalemin stoğa yetmeyen adedi; kaydederken sorulur. */
+  const lineShortage = (line) =>
+    line.removed || !stocksReady || !shortageAllowed
+      ? 0
+      : unitsShort(maxFor(rowOf(line), line.key), Number(line.quantity) || 0);
 
   const lineErrors = activeLines.map(lineError).filter(Boolean);
   const reasonError = reason.trim().length < 5 ? 'Sebebi en az birkaç kelimeyle yazın.' : '';
@@ -288,7 +310,7 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
   const addLine = (stock, quantity) => {
     setError('');
     setLines((prev) => {
-      const existing = prev.find((line) => String(line.stockId) === String(stock.id));
+      const existing = prev.find((line) => isFromRow(line, stock));
       if (existing) {
         return prev.map((line) =>
           line.key === existing.key
@@ -313,7 +335,7 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
           originalQuantity: 0,
           quantity,
           removed: false,
-          missing: false,
+          missing: stock.id == null,
         },
       ];
     });
@@ -330,7 +352,7 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
 
   useEffect(() => {
     const onKey = (event) => {
-      if (event.key !== 'Escape' || confirmDiscard) return;
+      if (event.key !== 'Escape' || confirmDiscard || shortages) return;
       if (step === 'review' && !busy) {
         setStep('edit');
         return;
@@ -339,7 +361,7 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [requestClose, step, busy, confirmDiscard]);
+  }, [requestClose, step, busy, confirmDiscard, shortages]);
 
   useEffect(() => {
     dialogRef.current?.focus();
@@ -406,7 +428,8 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
     setStep('review');
   };
 
-  const save = async () => {
+  /** @param acknowledgedShortages kullanıcının pencerede görüp onayladığı eksikler */
+  const save = async (acknowledgedShortages) => {
     if (busy) return;
     if (signedCopyOnFile && !acknowledged) {
       setError('Devam etmek için imzalı nüshayla ilgili onayı işaretleyin.');
@@ -424,9 +447,17 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
         })),
         reason: reason.trim(),
         expectedUpdatedAt: transfer.updatedAt || null,
+        acknowledgedShortages,
       });
       onSaved(res.data);
     } catch (e) {
+      const missing = shortagesOf(e);
+      setShortages(missing);
+      if (missing) {
+        // "Geri dön" diyen kullanıcı formda eksiğe yol açan güncel stoğu görmeli.
+        loadStocks(warehouseId);
+        return;
+      }
       // Stok yetersizliği ya da araya giren bir değişiklik: kullanıcı forma dönüp düzeltebilmeli.
       setError(e?.response?.data?.message || 'Değişiklikler kaydedilemedi.');
       setStep('edit');
@@ -557,10 +588,12 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                       çıkar.
                     </div>
                   )}
-                  {remapNotice && (
+                  {missingCount > 0 && (
                     <div className="alert alert-warning py-2 px-3 small mt-2 mb-0">
                       <i className="fas fa-circle-exclamation me-1"></i>
-                      {remapNotice}
+                      {shortageAllowed
+                        ? `${missingCount} ürünün bu depoda stok kaydı yok; kaydederken 0 adetten açılır.`
+                        : `${missingCount} ürün bu depoda bulunmuyor. Kaldırın ya da orijinal depoya dönün.`}
                     </div>
                   )}
 
@@ -597,11 +630,13 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                         <tbody>
                           {lines.map((line) => {
                             const problem = lineError(line);
+                            const short = lineShortage(line);
+                            const locked = busy || (line.missing && !shortageAllowed);
                             const changed =
                               line.original &&
                               !line.removed &&
                               Number(line.quantity) !== line.originalQuantity;
-                            const max = line.removed || line.missing ? 0 : maxFor(line.stockId, line.key);
+                            const max = line.removed ? 0 : maxFor(rowOf(line), line.key);
                             return (
                               <tr key={line.key} className={line.removed ? 'table-light' : undefined}>
                                 <td>
@@ -634,6 +669,12 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                                       {problem}
                                     </div>
                                   )}
+                                  {!problem && short > 0 && (
+                                    <div className="small text-warning-emphasis mt-1" role="status">
+                                      <i className="fas fa-triangle-exclamation me-1" aria-hidden="true"></i>
+                                      Stok yetmiyor: {short} eksik.
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="text-center">
                                   {line.removed ? (
@@ -645,7 +686,7 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                                           type="button"
                                           className="btn btn-outline-secondary"
                                           aria-label={`${line.name} adedini azalt`}
-                                          disabled={busy || line.missing || Number(line.quantity) <= 1}
+                                          disabled={locked || Number(line.quantity) <= 1}
                                           onClick={() => step1(line.key, -1)}
                                         >
                                           <i className="fas fa-minus"></i>
@@ -653,7 +694,7 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                                         <input
                                           type="number"
                                           min={1}
-                                          max={max || undefined}
+                                          max={shortageAllowed ? undefined : max || undefined}
                                           className={`form-control text-center ${problem ? 'is-invalid' : ''}`}
                                           style={{
                                             maxWidth: 70,
@@ -662,22 +703,24 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                                           }}
                                           aria-label={`${line.name} adedi`}
                                           value={line.quantity}
-                                          disabled={busy || line.missing}
+                                          disabled={locked}
                                           onChange={(e) => setQuantity(line.key, e.target.value)}
                                         />
                                         <button
                                           type="button"
                                           className="btn btn-outline-secondary"
                                           aria-label={`${line.name} adedini artır`}
-                                          disabled={busy || line.missing || Number(line.quantity) >= max}
+                                          disabled={
+                                            locked || (!shortageAllowed && Number(line.quantity) >= max)
+                                          }
                                           onClick={() => step1(line.key, 1)}
                                         >
                                           <i className="fas fa-plus"></i>
                                         </button>
                                       </div>
-                                      {!line.missing && stocksReady && (
+                                      {(shortageAllowed || !line.missing) && stocksReady && (
                                         <div className="text-muted" style={{ fontSize: '0.72rem' }}>
-                                          en fazla {max}
+                                          {shortageAllowed ? 'kullanılabilir' : 'en fazla'} {max}
                                         </div>
                                       )}
                                     </>
@@ -736,7 +779,14 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                       stocks={stocks}
                       loading={stocksLoading}
                       disabled={!warehouseId}
-                      availableFor={(stock) => maxFor(stock.id, null)}
+                      availableFor={shortageAllowed ? remainingOn : (stock) => maxFor(stock, null)}
+                      allowShortage={shortageAllowed}
+                      onSearchMissing={
+                        shortageAllowed && stocksReady
+                          ? (query) => findProductsWithoutRow(query, stocks)
+                          : undefined
+                      }
+                      warehouseId={warehouseId}
                       onAdd={addLine}
                     />
                   </div>
@@ -877,7 +927,8 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                   <button
                     type="button"
                     className="btn btn-danger"
-                    onClick={save}
+                    ref={saveButtonRef}
+                    onClick={() => save([])}
                     disabled={busy || (signedCopyOnFile && !acknowledged)}
                   >
                     <i className={`fas ${busy ? 'fa-spinner fa-spin' : 'fa-check'} me-2`}></i>
@@ -889,6 +940,16 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
           </form>
         </div>
       </div>
+
+      {shortages && (
+        <ShortageConfirmDialog
+          shortages={shortages}
+          busy={busy}
+          onConfirm={() => save(toAcknowledgements(shortages))}
+          onClose={() => setShortages(null)}
+          returnFocusRef={saveButtonRef}
+        />
+      )}
 
       <ConfirmModal
         show={confirmDiscard}

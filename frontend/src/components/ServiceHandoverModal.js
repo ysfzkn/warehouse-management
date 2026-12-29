@@ -3,6 +3,7 @@ import axios from 'axios';
 import { PastCustomerPicker } from './TransferPeoplePicker';
 import WarehouseStockPicker from './WarehouseStockPicker';
 import OrderLinkPicker from './handover/OrderLinkPicker';
+import ShortageConfirmDialog from './handover/ShortageConfirmDialog';
 import StockReservationBreakdown from './StockReservationBreakdown';
 import useOrderLink from '../hooks/useOrderLink';
 import {
@@ -13,7 +14,17 @@ import {
   PHONE_PLACEHOLDER,
 } from '../utils/phone';
 import { toTitleCaseTr } from '../utils/name';
-import { availableAfterClaim, claimsInWarehouse } from '../utils/handover';
+import {
+  allowsShortage,
+  availableAfterClaim,
+  claimsInWarehouse,
+  isFromRow,
+  shortagesOf,
+  toAcknowledgements,
+  unitsShort,
+  unopenedRow,
+} from '../utils/handover';
+import { findProductsWithoutRow } from '../utils/productSearch';
 
 /** Sunucudaki ErrorCode.ORDER_LINK_DECISION_REQUIRED. */
 const ORDER_LINK_DECISION_REQUIRED = 'TRANSFER_011';
@@ -84,6 +95,8 @@ export default function ServiceHandoverModal({ onClose }) {
   const [warehouses, setWarehouses] = useState([]);
   const [stocks, setStocks] = useState([]);
   const [stockLoading, setStockLoading] = useState(false);
+  // Boş liste ile okunamamış liste ayrılır: okunamayan depoda hangi ürünün kaydı yok bilinemez.
+  const [stocksRead, setStocksRead] = useState(false);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
   const [loadingData, setLoadingData] = useState(true);
@@ -91,10 +104,13 @@ export default function ServiceHandoverModal({ onClose }) {
   const [fieldErrors, setFieldErrors] = useState({});
   const [result, setResult] = useState(null);
   const [printBusy, setPrintBusy] = useState('');
-  const [pickedStockId, setPickedStockId] = useState(null);
+  const [pickedStock, setPickedStock] = useState(null);
   const [reservationStock, setReservationStock] = useState(null);
   const [decisionMissed, setDecisionMissed] = useState(false);
+  // Sunucunun onay beklediği eksikler; doluyken soru penceresi açıktır.
+  const [shortages, setShortages] = useState(null);
   const orderPickerRef = useRef(null);
+  const saveButtonRef = useRef(null);
 
   const set = (field, value) => {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -117,51 +133,63 @@ export default function ServiceHandoverModal({ onClose }) {
   }, []);
 
   const loadStocks = useCallback(async (warehouseId) => {
-    if (!warehouseId) {
-      setStocks([]);
-      return;
-    }
+    if (!warehouseId) return;
     setStockLoading(true);
     try {
       const res = await axios.get(`/api/stocks/warehouse/${warehouseId}`);
       setStocks(Array.isArray(res.data) ? res.data : []);
+      setStocksRead(true);
     } catch {
-      setStocks([]);
+      // Yenileme başarısızsa eldeki liste durur; kalemlerin uyarısı ona bakıyor.
     } finally {
       setStockLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    setStocks([]);
+    setStocksRead(false);
+    setPickedStock(null);
     loadStocks(form.sourceWarehouseId);
     // Changing the warehouse invalidates every line: the same product in another depot is
     // a different stock row with a different quantity on hand.
     setItems([]);
   }, [form.sourceWarehouseId, loadStocks]);
 
-  const stockById = useMemo(() => {
-    const map = new Map();
-    stocks.forEach((s) => map.set(String(s.id), s));
-    return map;
-  }, [stocks]);
+  const warehouse = useMemo(
+    () => warehouses.find((w) => String(w.id) === String(form.sourceWarehouseId)),
+    [warehouses, form.sourceWarehouseId]
+  );
+  const shortageAllowed = allowsShortage(warehouse);
 
   // Listede seçili duran ürün de sorulur: malın tamamı siparişe ayrılmışsa ürün ancak
   // sipariş seçildikten sonra makbuza eklenebilir.
-  const pickedProductId = stockById.get(String(pickedStockId))?.product?.id;
   const linkProductIds = items.map((item) => item.productId);
-  if (pickedProductId != null) linkProductIds.push(pickedProductId);
+  if (pickedStock?.product?.id != null) linkProductIds.push(pickedStock.product.id);
   const orderLink = useOrderLink(linkProductIds, form.customerPhone);
   const linkedOrder = orderLink.suggestions.find((s) => s.orderId === orderLink.selection?.orderId);
 
-  /** Satırdan daha kaç adet çıkabileceği; bağlanan siparişin payı da sayılır. */
-  const availableFor = (stock) =>
-    Math.max(0, availableAfterClaim(stock, items, claimsInWarehouse(linkedOrder, stock.warehouse?.name)));
+  /** Verilen kalemlerden sonra satırda kalan; bağlanan siparişin payı da sayılır, eksi olabilir. */
+  const remainingAfter = (stock, lines) =>
+    availableAfterClaim(stock, lines, claimsInWarehouse(linkedOrder, stock.warehouse?.name));
+
+  const availableFor = (stock) => {
+    const remaining = remainingAfter(stock, items);
+    return shortageAllowed ? remaining : Math.max(0, remaining);
+  };
+
+  /** Kalemin aldığı satır; stoklar okunamadıysa bilinmez. */
+  const rowOf = (item) =>
+    stocks.find((stock) => isFromRow(item, stock)) ||
+    (item.stockId == null ? unopenedRow({ id: item.productId }, warehouse) : null);
+
+  const searchMissing = (query) => findProductsWithoutRow(query, stocks);
 
   /** Seçici doğrulamayı kendi yapıyor; burada sadece sepete katılıyor. */
   const addItem = (stock, quantity) => {
     setError('');
     setItems((prev) => {
-      const existing = prev.findIndex((i) => String(i.stockId) === String(stock.id));
+      const existing = prev.findIndex((i) => isFromRow(i, stock));
       if (existing >= 0) {
         const next = [...prev];
         next[existing] = { ...next[existing], quantity: next[existing].quantity + quantity };
@@ -219,14 +247,19 @@ export default function ServiceHandoverModal({ onClose }) {
     return true;
   };
 
-  const submit = async (event) => {
+  const submit = (event) => {
     event.preventDefault();
-    if (loading || !validate()) return;
+    if (!loading && validate()) save([]);
+  };
+
+  /** @param acknowledgedShortages kullanıcının pencerede görüp onayladığı eksikler */
+  const save = async (acknowledgedShortages) => {
     setLoading(true);
     setError('');
     const link = await orderLink.settle();
     const problem = orderLinkProblem(link);
     if (problem) {
+      setShortages(null);
       setError(problem);
       setLoading(false);
       return;
@@ -256,20 +289,38 @@ export default function ServiceHandoverModal({ onClose }) {
           productId: item.productId,
           quantity: item.quantity,
         })),
+        acknowledgedShortages,
       });
       setResult(res.data);
     } catch (e) {
+      const missing = shortagesOf(e);
+      if (missing) {
+        // Malı tutan sipariş form açıldıktan sonra gelmiş olabilir; pencere güncel öneriyle açılır.
+        await refreshAvailability();
+        setShortages(missing);
+        return;
+      }
+      setShortages(null);
       setError(e?.response?.data?.message || 'Depo çıkışı kaydedilemedi.');
       if (e?.response?.data?.errorCode === ORDER_LINK_DECISION_REQUIRED) {
         requestDecision();
         await orderLink.askForDecision();
       } else if (link.selection?.orderId && e?.response?.status === 400) {
         // Form açıkken sipariş iptal ya da teslim edilmiş olabilir; rezerve de değişmiştir.
-        await Promise.all([orderLink.reload(), loadStocks(form.sourceWarehouseId)]);
+        await refreshAvailability();
       }
     } finally {
       setLoading(false);
     }
+  };
+
+  const refreshAvailability = () => Promise.all([orderLink.reload(), loadStocks(form.sourceWarehouseId)]);
+
+  /** Kaydetmez: kullanıcı neyi bağladığını formda görüp yeniden kaydeder. */
+  const linkOrder = (orderId) => {
+    orderLink.select({ orderId });
+    setShortages(null);
+    orderPickerRef.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
   };
 
   const requestDecision = () => {
@@ -476,354 +527,381 @@ export default function ServiceHandoverModal({ onClose }) {
                   : 'Mal servise teslim ediliyor, taşıyıcı henüz belli değil'}
               </small>
             </div>
-            <button type="button" className="btn-close btn-close-white" onClick={onClose}></button>
+            <button
+              type="button"
+              className="btn-close btn-close-white"
+              aria-label="Kapat"
+              onClick={onClose}
+              disabled={loading}
+            ></button>
           </div>
 
           <div className="modal-body">
-            {/* ── Teslimat zamanı ──
+            {/* Kaydıran kutunun içinde ayrı durur: tarayıcı fieldset'i kaydırmaz, altı düğmelerin üstüne taşar. */}
+            <fieldset disabled={loading}>
+              {/* ── Teslimat zamanı ──
                 Formun en üstünde, çünkü seçilen mod alttaki her şeyin anlamını değiştiriyor:
                 stok ne zaman düşecek, kâğıtta hangi tarih yazacak, hatırlatma gidecek mi.
                 Aşağıya gömülü bir onay kutusu olsaydı, kullanıcı formu doldurduktan sonra
                 fark edip baştan düşünmek zorunda kalırdı. */}
-            <div className="row g-2 mb-3">
-              {[
-                {
-                  key: 'now',
-                  icon: 'fa-dolly',
-                  title: 'Şimdi teslim ediliyor',
-                  desc: 'Mal şu anda çıkıyor, stok hemen düşer',
-                  accent: '#0f766e',
-                },
-                {
-                  key: 'scheduled',
-                  icon: 'fa-calendar-day',
-                  title: 'İleri tarihli teslimat',
-                  desc: 'Makbuz bugün, teslim ileri bir tarihte',
-                  accent: '#b45309',
-                },
-              ].map((option) => {
-                const active = form.deliveryMode === option.key;
-                return (
-                  <div className="col-sm-6" key={option.key}>
-                    <button
-                      type="button"
-                      className={`btn w-100 h-100 text-start border rounded-3 p-3 ${
-                        active ? 'shadow-sm' : 'bg-white'
-                      }`}
-                      style={{
-                        borderColor: active ? option.accent : '#dee2e6',
-                        borderWidth: active ? 2 : 1,
-                        backgroundColor: active ? `${option.accent}12` : undefined,
-                      }}
-                      aria-pressed={active}
-                      onClick={() => set('deliveryMode', option.key)}
-                    >
-                      <div
-                        className="fw-semibold d-flex align-items-center gap-2"
-                        style={{ color: active ? option.accent : undefined }}
+              <div className="row g-2 mb-3">
+                {[
+                  {
+                    key: 'now',
+                    icon: 'fa-dolly',
+                    title: 'Şimdi teslim ediliyor',
+                    desc: 'Mal şu anda çıkıyor, stok hemen düşer',
+                    accent: '#0f766e',
+                  },
+                  {
+                    key: 'scheduled',
+                    icon: 'fa-calendar-day',
+                    title: 'İleri tarihli teslimat',
+                    desc: 'Makbuz bugün, teslim ileri bir tarihte',
+                    accent: '#b45309',
+                  },
+                ].map((option) => {
+                  const active = form.deliveryMode === option.key;
+                  return (
+                    <div className="col-sm-6" key={option.key}>
+                      <button
+                        type="button"
+                        className={`btn w-100 h-100 text-start border rounded-3 p-3 ${
+                          active ? 'shadow-sm' : 'bg-white'
+                        }`}
+                        style={{
+                          borderColor: active ? option.accent : '#dee2e6',
+                          borderWidth: active ? 2 : 1,
+                          backgroundColor: active ? `${option.accent}12` : undefined,
+                        }}
+                        aria-pressed={active}
+                        onClick={() => set('deliveryMode', option.key)}
                       >
-                        <i className={`fas ${option.icon}`}></i>
-                        {option.title}
-                        {active && <i className="fas fa-circle-check ms-auto"></i>}
-                      </div>
-                      <div className="small text-muted mt-1">{option.desc}</div>
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
+                        <div
+                          className="fw-semibold d-flex align-items-center gap-2"
+                          style={{ color: active ? option.accent : undefined }}
+                        >
+                          <i className={`fas ${option.icon}`}></i>
+                          {option.title}
+                          {active && <i className="fas fa-circle-check ms-auto"></i>}
+                        </div>
+                        <div className="small text-muted mt-1">{option.desc}</div>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
 
-            {scheduled ? (
-              <div className="alert alert-warning py-2 px-3 small d-flex align-items-start gap-2">
-                <i className="fas fa-calendar-check mt-1"></i>
-                <span>
-                  Ürünler <strong>rezerve edilir, stoktan düşmez</strong>. Düşüm teslimat onaylandığında olur.
-                  Teslimden 1 gün önce ve teslim günü bildirim ve e-posta hatırlatması gönderilir.
-                </span>
-              </div>
-            ) : (
-              <div className="alert alert-warning py-2 px-3 small d-flex align-items-start gap-2">
-                <i className="fas fa-triangle-exclamation mt-1"></i>
-                <span>
-                  Bu işlem ürünleri <strong>hemen stoktan düşer</strong> ve tek nüshalık bir makbuz basar.
-                  Şoför ve plaka sonradan aynı kayda işlenir; ikinci bir sevkiyat açmayın.
-                </span>
-              </div>
-            )}
+              {scheduled ? (
+                <div className="alert alert-warning py-2 px-3 small d-flex align-items-start gap-2">
+                  <i className="fas fa-calendar-check mt-1"></i>
+                  <span>
+                    Ürünler <strong>rezerve edilir, stoktan düşmez</strong>. Düşüm teslimat onaylandığında
+                    olur. Teslimden 1 gün önce ve teslim günü bildirim ve e-posta hatırlatması gönderilir.
+                  </span>
+                </div>
+              ) : (
+                <div className="alert alert-warning py-2 px-3 small d-flex align-items-start gap-2">
+                  <i className="fas fa-triangle-exclamation mt-1"></i>
+                  <span>
+                    Bu işlem ürünleri <strong>hemen stoktan düşer</strong> ve tek nüshalık bir makbuz basar.
+                    Şoför ve plaka sonradan aynı kayda işlenir; ikinci bir sevkiyat açmayın.
+                  </span>
+                </div>
+              )}
 
-            {/* Yapışkan: kaydet düğmesine basan formun sonundadır, üstte kalan nedeni göremezdi. */}
-            {error && (
-              <div className="alert alert-danger py-2 px-3 small sticky-top" role="alert">
-                <i className="fas fa-circle-exclamation me-1"></i>
-                {error}
-              </div>
-            )}
+              {/* Yapışkan: kaydet düğmesine basan formun sonundadır, üstte kalan nedeni göremezdi. */}
+              {error && (
+                <div className="alert alert-danger py-2 px-3 small sticky-top" role="alert">
+                  <i className="fas fa-circle-exclamation me-1"></i>
+                  {error}
+                </div>
+              )}
 
-            {loadingData ? (
-              <div className="text-center py-4 text-muted">
-                <span className="spinner-border spinner-border-sm me-2"></span>
-                Yükleniyor…
-              </div>
-            ) : (
-              <>
-                {/* ── Çıkış ── */}
-                <h6 className="text-uppercase text-muted small fw-bold mt-1 mb-2">Çıkış</h6>
-                <div className="row g-3">
-                  <div className="col-md-6">
-                    <label className="form-label small mb-1" htmlFor="handover-source-warehouse">
-                      Çıkış Deposu <span className="text-danger">*</span>
-                    </label>
-                    <select
-                      id="handover-source-warehouse"
-                      className={`form-select ${invalid('sourceWarehouseId')}`}
-                      value={form.sourceWarehouseId}
-                      onChange={(e) => set('sourceWarehouseId', e.target.value)}
-                    >
-                      <option value="">Seçiniz…</option>
-                      {warehouses.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          {w.name}
-                          {w.location ? ` — ${w.location}` : ''}
-                        </option>
-                      ))}
-                    </select>
-                    <div className="invalid-feedback">{fieldErrors.sourceWarehouseId}</div>
-                  </div>
-                  <div className="col-md-6">
-                    {/* Planlı çıkışta bu alan malın çıktığı an değil, kâğıdın kesildiği an.
+              {loadingData ? (
+                <div className="text-center py-4 text-muted">
+                  <span className="spinner-border spinner-border-sm me-2"></span>
+                  Yükleniyor…
+                </div>
+              ) : (
+                <>
+                  {/* ── Çıkış ── */}
+                  <h6 className="text-uppercase text-muted small fw-bold mt-1 mb-2">Çıkış</h6>
+                  <div className="row g-3">
+                    <div className="col-md-6">
+                      <label className="form-label small mb-1" htmlFor="handover-source-warehouse">
+                        Çıkış Deposu <span className="text-danger">*</span>
+                      </label>
+                      <select
+                        id="handover-source-warehouse"
+                        className={`form-select ${invalid('sourceWarehouseId')}`}
+                        value={form.sourceWarehouseId}
+                        onChange={(e) => set('sourceWarehouseId', e.target.value)}
+                      >
+                        <option value="">Seçiniz…</option>
+                        {warehouses.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.name}
+                            {w.location ? ` — ${w.location}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="invalid-feedback">{fieldErrors.sourceWarehouseId}</div>
+                    </div>
+                    <div className="col-md-6">
+                      {/* Planlı çıkışta bu alan malın çıktığı an değil, kâğıdın kesildiği an.
                         Etiketin değişmesi şart: "Çıkış Tarihi" yazarken bugünü göstermesi,
                         mal hâlâ depodayken çıkmış gibi okunuyordu. */}
-                    <label className="form-label small mb-1">
-                      {scheduled ? 'Belge Tarihi' : 'Çıkış Tarihi'}
-                    </label>
-                    <input
-                      type="datetime-local"
-                      className="form-control"
-                      max={toLocalInput(new Date())}
-                      value={form.handedOverAt}
-                      onChange={(e) => set('handedOverAt', e.target.value)}
-                    />
-                  </div>
-                  {scheduled && (
-                    <div className="col-12">
                       <label className="form-label small mb-1">
-                        Planlanan Teslim Tarihi <span className="text-danger">*</span>
+                        {scheduled ? 'Belge Tarihi' : 'Çıkış Tarihi'}
                       </label>
                       <input
                         type="datetime-local"
-                        className={`form-control ${invalid('scheduledDeliveryAt')}`}
-                        min={toLocalInput(new Date())}
-                        value={form.scheduledDeliveryAt}
-                        onChange={(e) => set('scheduledDeliveryAt', e.target.value)}
+                        className="form-control"
+                        max={toLocalInput(new Date())}
+                        value={form.handedOverAt}
+                        onChange={(e) => set('handedOverAt', e.target.value)}
                       />
-                      <div className="invalid-feedback">{fieldErrors.scheduledDeliveryAt}</div>
-                      {form.scheduledDeliveryAt && !fieldErrors.scheduledDeliveryAt && (
-                        <div className="form-text">
-                          <i className="fas fa-bell me-1"></i>
-                          {formatScheduled(form.scheduledDeliveryAt)} — makbuza bu tarih basılır.
-                        </div>
-                      )}
                     </div>
-                  )}
-                </div>
+                    {scheduled && (
+                      <div className="col-12">
+                        <label className="form-label small mb-1">
+                          Planlanan Teslim Tarihi <span className="text-danger">*</span>
+                        </label>
+                        <input
+                          type="datetime-local"
+                          className={`form-control ${invalid('scheduledDeliveryAt')}`}
+                          min={toLocalInput(new Date())}
+                          value={form.scheduledDeliveryAt}
+                          onChange={(e) => set('scheduledDeliveryAt', e.target.value)}
+                        />
+                        <div className="invalid-feedback">{fieldErrors.scheduledDeliveryAt}</div>
+                        {form.scheduledDeliveryAt && !fieldErrors.scheduledDeliveryAt && (
+                          <div className="form-text">
+                            <i className="fas fa-bell me-1"></i>
+                            {formatScheduled(form.scheduledDeliveryAt)} — makbuza bu tarih basılır.
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
 
-                {/* ── Taraflar ── */}
-                <h6 className="text-uppercase text-muted small fw-bold mt-4 mb-2">
-                  Teslim Eden / Teslim Alan
-                </h6>
-                <div className="small text-muted mb-2">
-                  <i className="fas fa-pen me-1"></i>
-                  Boş bırakırsanız makbuzda imza alanları çizgili olarak basılır, elle doldurulabilir.
-                </div>
-                <div className="row g-3">
-                  <div className="col-md-6">
-                    <label className="form-label small mb-1">
-                      Teslim Eden (depo görevlisi)
-                      <span className="text-muted fw-normal"> — opsiyonel</span>
-                    </label>
-                    <input
-                      type="text"
-                      className={`form-control ${invalid('handedOverBy')}`}
-                      placeholder="Adı Soyadı"
-                      value={form.handedOverBy}
-                      onChange={(e) => set('handedOverBy', e.target.value)}
-                      onBlur={(e) => set('handedOverBy', toTitleCaseTr(e.target.value))}
-                    />
-                    <div className="invalid-feedback">{fieldErrors.handedOverBy}</div>
+                  {/* ── Taraflar ── */}
+                  <h6 className="text-uppercase text-muted small fw-bold mt-4 mb-2">
+                    Teslim Eden / Teslim Alan
+                  </h6>
+                  <div className="small text-muted mb-2">
+                    <i className="fas fa-pen me-1"></i>
+                    Boş bırakırsanız makbuzda imza alanları çizgili olarak basılır, elle doldurulabilir.
                   </div>
-                  <div className="col-md-6">
-                    <label className="form-label small mb-1">
-                      Teslim Alan Servis / Kişi
-                      <span className="text-muted fw-normal"> — opsiyonel</span>
-                    </label>
-                    <input
-                      type="text"
-                      className={`form-control ${invalid('handoverToName')}`}
-                      placeholder="Nakliye firması ya da görevlinin adı"
-                      value={form.handoverToName}
-                      onChange={(e) => set('handoverToName', e.target.value)}
-                    />
-                    <div className="invalid-feedback">{fieldErrors.handoverToName}</div>
+                  <div className="row g-3">
+                    <div className="col-md-6">
+                      <label className="form-label small mb-1">
+                        Teslim Eden (depo görevlisi)
+                        <span className="text-muted fw-normal"> — opsiyonel</span>
+                      </label>
+                      <input
+                        type="text"
+                        className={`form-control ${invalid('handedOverBy')}`}
+                        placeholder="Adı Soyadı"
+                        value={form.handedOverBy}
+                        onChange={(e) => set('handedOverBy', e.target.value)}
+                        onBlur={(e) => set('handedOverBy', toTitleCaseTr(e.target.value))}
+                      />
+                      <div className="invalid-feedback">{fieldErrors.handedOverBy}</div>
+                    </div>
+                    <div className="col-md-6">
+                      <label className="form-label small mb-1">
+                        Teslim Alan Servis / Kişi
+                        <span className="text-muted fw-normal"> — opsiyonel</span>
+                      </label>
+                      <input
+                        type="text"
+                        className={`form-control ${invalid('handoverToName')}`}
+                        placeholder="Nakliye firması ya da görevlinin adı"
+                        value={form.handoverToName}
+                        onChange={(e) => set('handoverToName', e.target.value)}
+                      />
+                      <div className="invalid-feedback">{fieldErrors.handoverToName}</div>
+                    </div>
+                    <div className="col-md-6">
+                      <label className="form-label small mb-1">Teslim Alan Telefonu</label>
+                      <input
+                        type="tel"
+                        className={`form-control ${invalid('handoverToPhone')}`}
+                        placeholder={PHONE_PLACEHOLDER}
+                        value={formatPhoneInputValue(form.handoverToPhone)}
+                        onChange={(e) => set('handoverToPhone', extractPhoneDigits(e.target.value))}
+                      />
+                      <div className="invalid-feedback">{fieldErrors.handoverToPhone}</div>
+                    </div>
                   </div>
-                  <div className="col-md-6">
-                    <label className="form-label small mb-1">Teslim Alan Telefonu</label>
-                    <input
-                      type="tel"
-                      className={`form-control ${invalid('handoverToPhone')}`}
-                      placeholder={PHONE_PLACEHOLDER}
-                      value={formatPhoneInputValue(form.handoverToPhone)}
-                      onChange={(e) => set('handoverToPhone', extractPhoneDigits(e.target.value))}
-                    />
-                    <div className="invalid-feedback">{fieldErrors.handoverToPhone}</div>
-                  </div>
-                </div>
 
-                {/* ── Müşteri ── */}
-                <h6 className="text-uppercase text-muted small fw-bold mt-4 mb-2">Malın Gideceği Müşteri</h6>
-                <div className="mb-2">
-                  <PastCustomerPicker
-                    onPick={(customer) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        customerFullName: customer.name || prev.customerFullName,
-                        customerPhone: customer.phone
-                          ? extractPhoneDigits(customer.phone)
-                          : prev.customerPhone,
-                        customerAddress: customer.address || prev.customerAddress,
-                      }))
-                    }
-                  />
-                </div>
-                <div className="row g-3">
-                  <div className="col-md-6">
-                    <label className="form-label small mb-1" htmlFor="handover-customer-name">
-                      Adı Soyadı / Ünvan <span className="text-danger">*</span>
-                    </label>
-                    <input
-                      id="handover-customer-name"
-                      type="text"
-                      className={`form-control ${invalid('customerFullName')}`}
-                      value={form.customerFullName}
-                      onChange={(e) => set('customerFullName', e.target.value)}
+                  {/* ── Müşteri ── */}
+                  <h6 className="text-uppercase text-muted small fw-bold mt-4 mb-2">
+                    Malın Gideceği Müşteri
+                  </h6>
+                  <div className="mb-2">
+                    <PastCustomerPicker
+                      onPick={(customer) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          customerFullName: customer.name || prev.customerFullName,
+                          customerPhone: customer.phone
+                            ? extractPhoneDigits(customer.phone)
+                            : prev.customerPhone,
+                          customerAddress: customer.address || prev.customerAddress,
+                        }))
+                      }
                     />
-                    <div className="invalid-feedback">{fieldErrors.customerFullName}</div>
                   </div>
-                  <div className="col-md-6">
-                    <label className="form-label small mb-1" htmlFor="handover-customer-phone">
-                      Telefon <span className="text-danger">*</span>
-                    </label>
-                    <input
-                      id="handover-customer-phone"
-                      type="tel"
-                      className={`form-control ${invalid('customerPhone')}`}
-                      placeholder={PHONE_PLACEHOLDER}
-                      value={formatPhoneInputValue(form.customerPhone)}
-                      onChange={(e) => set('customerPhone', extractPhoneDigits(e.target.value))}
-                    />
-                    <div className="invalid-feedback">{fieldErrors.customerPhone}</div>
+                  <div className="row g-3">
+                    <div className="col-md-6">
+                      <label className="form-label small mb-1" htmlFor="handover-customer-name">
+                        Adı Soyadı / Ünvan <span className="text-danger">*</span>
+                      </label>
+                      <input
+                        id="handover-customer-name"
+                        type="text"
+                        className={`form-control ${invalid('customerFullName')}`}
+                        value={form.customerFullName}
+                        onChange={(e) => set('customerFullName', e.target.value)}
+                      />
+                      <div className="invalid-feedback">{fieldErrors.customerFullName}</div>
+                    </div>
+                    <div className="col-md-6">
+                      <label className="form-label small mb-1" htmlFor="handover-customer-phone">
+                        Telefon <span className="text-danger">*</span>
+                      </label>
+                      <input
+                        id="handover-customer-phone"
+                        type="tel"
+                        className={`form-control ${invalid('customerPhone')}`}
+                        placeholder={PHONE_PLACEHOLDER}
+                        value={formatPhoneInputValue(form.customerPhone)}
+                        onChange={(e) => set('customerPhone', extractPhoneDigits(e.target.value))}
+                      />
+                      <div className="invalid-feedback">{fieldErrors.customerPhone}</div>
+                    </div>
+                    <div className="col-12">
+                      <label className="form-label small mb-1" htmlFor="handover-customer-address">
+                        Adres <span className="text-danger">*</span>
+                      </label>
+                      <textarea
+                        id="handover-customer-address"
+                        className={`form-control ${invalid('customerAddress')}`}
+                        rows="2"
+                        value={form.customerAddress}
+                        onChange={(e) => set('customerAddress', e.target.value)}
+                      />
+                      <div className="invalid-feedback">{fieldErrors.customerAddress}</div>
+                    </div>
                   </div>
-                  <div className="col-12">
-                    <label className="form-label small mb-1" htmlFor="handover-customer-address">
-                      Adres <span className="text-danger">*</span>
-                    </label>
-                    <textarea
-                      id="handover-customer-address"
-                      className={`form-control ${invalid('customerAddress')}`}
-                      rows="2"
-                      value={form.customerAddress}
-                      onChange={(e) => set('customerAddress', e.target.value)}
-                    />
-                    <div className="invalid-feedback">{fieldErrors.customerAddress}</div>
-                  </div>
-                </div>
 
-                {/* ── Ürünler ── */}
-                <h6 className="text-uppercase text-muted small fw-bold mt-4 mb-2">Ürünler</h6>
-                <>
-                  <WarehouseStockPicker
-                    stocks={stocks}
-                    loading={stockLoading}
-                    disabled={!form.sourceWarehouseId}
-                    availableFor={availableFor}
-                    canSelect={(stock) => availableFor(stock) > 0 || stock.reservedQuantity > 0}
-                    onSelect={(stock) => setPickedStockId(stock?.id ?? null)}
-                    onAdd={addItem}
-                    onShowReservations={setReservationStock}
-                  />
+                  {/* ── Ürünler ── */}
+                  <h6 className="text-uppercase text-muted small fw-bold mt-4 mb-2">Ürünler</h6>
+                  <>
+                    <WarehouseStockPicker
+                      stocks={stocks}
+                      loading={stockLoading}
+                      disabled={!form.sourceWarehouseId}
+                      availableFor={availableFor}
+                      canSelect={(stock) => availableFor(stock) > 0 || stock.reservedQuantity > 0}
+                      allowShortage={shortageAllowed}
+                      onSearchMissing={shortageAllowed && stocksRead ? searchMissing : undefined}
+                      warehouseId={form.sourceWarehouseId}
+                      locked={loading}
+                      onSelect={setPickedStock}
+                      onAdd={addItem}
+                      onShowReservations={setReservationStock}
+                    />
 
-                  {items.length > 0 && (
-                    <div className="table-responsive mt-3">
-                      <table className="table table-sm align-middle mb-0">
-                        <thead className="table-light">
-                          <tr>
-                            <th>Ürün</th>
-                            <th className="text-center" style={{ width: 90 }}>
-                              Adet
-                            </th>
-                            <th style={{ width: 50 }}></th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {items.map((item, index) => (
-                            <tr key={item.stockId}>
-                              <td>
-                                <div className="fw-semibold">{item.name}</div>
-                                {item.sku && <small className="text-muted">{item.sku}</small>}
-                              </td>
-                              <td className="text-center">{item.quantity}</td>
-                              <td className="text-end">
-                                <button
-                                  type="button"
-                                  className="btn btn-sm btn-outline-danger border-0"
-                                  onClick={() => removeItem(index)}
-                                  aria-label="Kaldır"
-                                >
-                                  <i className="fas fa-trash"></i>
-                                </button>
-                              </td>
+                    {items.length > 0 && (
+                      <div className="table-responsive mt-3">
+                        <table className="table table-sm align-middle mb-0">
+                          <thead className="table-light">
+                            <tr>
+                              <th>Ürün</th>
+                              <th className="text-center" style={{ width: 90 }}>
+                                Adet
+                              </th>
+                              <th style={{ width: 50 }}></th>
                             </tr>
-                          ))}
-                        </tbody>
-                        <tfoot className="table-light">
-                          <tr>
-                            <th className="text-end">Toplam</th>
-                            <th className="text-center">{totalQuantity}</th>
-                            <th></th>
-                          </tr>
-                        </tfoot>
-                      </table>
+                          </thead>
+                          <tbody>
+                            {items.map((item, index) => (
+                              <tr key={item.stockId ?? `product-${item.productId}`}>
+                                <td>
+                                  <div className="fw-semibold">{item.name}</div>
+                                  {item.sku && <small className="text-muted">{item.sku}</small>}
+                                  <LineShortage
+                                    row={rowOf(item)}
+                                    availableOn={(row) =>
+                                      remainingAfter(
+                                        row,
+                                        items.filter((i) => i !== item)
+                                      )
+                                    }
+                                    quantity={item.quantity}
+                                    shortageAllowed={shortageAllowed}
+                                    onShowReservations={setReservationStock}
+                                  />
+                                </td>
+                                <td className="text-center">{item.quantity}</td>
+                                <td className="text-end">
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-outline-danger border-0"
+                                    onClick={() => removeItem(index)}
+                                    aria-label="Kaldır"
+                                  >
+                                    <i className="fas fa-trash"></i>
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                          <tfoot className="table-light">
+                            <tr>
+                              <th className="text-end">Toplam</th>
+                              <th className="text-center">{totalQuantity}</th>
+                              <th></th>
+                            </tr>
+                          </tfoot>
+                        </table>
+                      </div>
+                    )}
+                  </>
+
+                  {linkProductIds.length > 0 && (
+                    <div ref={orderPickerRef}>
+                      <OrderLinkPicker
+                        suggestions={orderLink.suggestions}
+                        selection={orderLink.selection}
+                        onSelect={orderLink.select}
+                        onRetry={orderLink.reload}
+                        loading={orderLink.loading}
+                        error={orderLink.error}
+                        required={orderLink.needsDecision}
+                        selectionDropped={orderLink.selectionDropped}
+                        invalid={decisionMissed && orderLink.needsDecision}
+                      />
                     </div>
                   )}
-                </>
 
-                {linkProductIds.length > 0 && (
-                  <div ref={orderPickerRef}>
-                    <OrderLinkPicker
-                      suggestions={orderLink.suggestions}
-                      selection={orderLink.selection}
-                      onSelect={orderLink.select}
-                      onRetry={orderLink.reload}
-                      loading={orderLink.loading}
-                      error={orderLink.error}
-                      required={orderLink.needsDecision}
-                      selectionDropped={orderLink.selectionDropped}
-                      invalid={decisionMissed && orderLink.needsDecision}
+                  <div className="mt-3">
+                    <label className="form-label small mb-1">Açıklama / Not</label>
+                    <textarea
+                      className="form-control"
+                      rows="2"
+                      maxLength={500}
+                      value={form.notes}
+                      onChange={(e) => set('notes', e.target.value)}
                     />
                   </div>
-                )}
-
-                <div className="mt-3">
-                  <label className="form-label small mb-1">Açıklama / Not</label>
-                  <textarea
-                    className="form-control"
-                    rows="2"
-                    maxLength={500}
-                    value={form.notes}
-                    onChange={(e) => set('notes', e.target.value)}
-                  />
-                </div>
-              </>
-            )}
+                </>
+              )}
+            </fieldset>
           </div>
 
           <div className="modal-footer">
@@ -831,6 +909,7 @@ export default function ServiceHandoverModal({ onClose }) {
               Vazgeç
             </button>
             <button
+              ref={saveButtonRef}
               type="submit"
               className={`btn ${scheduled ? 'btn-warning' : 'btn-success'}`}
               disabled={loading || loadingData || items.length === 0}
@@ -852,6 +931,45 @@ export default function ServiceHandoverModal({ onClose }) {
           warehouseName={reservationStock.warehouse?.name}
           onClose={() => setReservationStock(null)}
         />
+      )}
+      {shortages && (
+        <ShortageConfirmDialog
+          shortages={shortages}
+          busy={loading}
+          suggestions={orderLink.suggestions}
+          linkedOrderId={orderLink.selection?.orderId}
+          onLinkOrder={linkOrder}
+          onConfirm={() => save(toAcknowledgements(shortages))}
+          onClose={() => setShortages(null)}
+          returnFocusRef={saveButtonRef}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Kalem satırdakinden fazlaysa uyarır. Sipariş bağlantısı düşünce de kendiliğinden belirir. */
+function LineShortage({ row, availableOn, quantity, shortageAllowed, onShowReservations }) {
+  const available = row ? availableOn(row) : quantity;
+  const missing = unitsShort(available, quantity);
+  return (
+    <div role="status">
+      {missing > 0 && (
+        <div className={`small ${shortageAllowed ? 'text-warning-emphasis' : 'text-danger'}`}>
+          <i className="fas fa-triangle-exclamation me-1" aria-hidden="true"></i>
+          {shortageAllowed
+            ? `Stok yetmiyor: kullanılabilir ${available}, ${missing} eksik.`
+            : `Emanet depodan en fazla ${Math.max(0, available)} adet çıkabilir.`}{' '}
+          {row.reservedQuantity > 0 && (
+            <button
+              type="button"
+              className="btn btn-link btn-sm p-0 align-baseline"
+              onClick={() => onShowReservations(row)}
+            >
+              Rezerveyi kim tutuyor?
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

@@ -7,6 +7,8 @@ import HandoverContentsEditModal, {
   markReprintPending,
 } from './HandoverContentsEditModal';
 import ReceiptEditHistory from './ReceiptEditHistory';
+import ShortageConfirmDialog from './handover/ShortageConfirmDialog';
+import { shortagesOf, toAcknowledgements } from '../utils/handover';
 
 /**
  * Delivery receipt panel, shown inside the transfer detail modal.
@@ -126,6 +128,9 @@ export default function DeliveryReceiptPanel({
     deliveredAt: toLocalInput(new Date()),
     note: '',
   });
+  // Sunucunun onay beklediği eksikler; doluyken soru penceresi açıktır.
+  const [shortages, setShortages] = useState(null);
+  const completeButtonRef = useRef(null);
   const [showRescheduleForm, setShowRescheduleForm] = useState(false);
   const [rescheduleForm, setRescheduleForm] = useState({ scheduledDeliveryAt: '', reason: '' });
   const [showCarrierForm, setShowCarrierForm] = useState(false);
@@ -187,7 +192,8 @@ export default function DeliveryReceiptPanel({
     return () => clearTimeout(timer);
   }, [notice]);
 
-  const runAction = async (key, fn, successMessage) => {
+  /** @param handleError hatayı kendisi karşıladıysa `true` döndürür; genel hata yazılmaz */
+  const runAction = async (key, fn, successMessage, handleError) => {
     setBusy(key);
     setError('');
     try {
@@ -196,7 +202,7 @@ export default function DeliveryReceiptPanel({
       if (onChanged) onChanged();
       return result;
     } catch (e) {
-      setError(e?.response?.data?.message || 'İşlem tamamlanamadı.');
+      if (!handleError?.(e)) setError(e?.response?.data?.message || 'İşlem tamamlanamadı.');
       return null;
     } finally {
       setBusy('');
@@ -350,12 +356,17 @@ export default function DeliveryReceiptPanel({
    * İkiye bölünseydi ikinci çağrının hatası, stoğu düşmüş ama teslim alanı boş bir kayıt
    * bırakırdı.</p>
    */
-  const handleCompleteScheduled = async (event) => {
+  const handleCompleteScheduled = (event) => {
     event.preventDefault();
     if (!completeForm.receivedByName.trim()) {
       setError('Teslim alan kişinin adı soyadı zorunludur.');
       return;
     }
+    completeScheduled([]);
+  };
+
+  /** @param acknowledgedShortages kullanıcının pencerede görüp onayladığı eksikler */
+  const completeScheduled = async (acknowledgedShortages) => {
     const saved = await runAction(
       'complete',
       async () => {
@@ -364,13 +375,20 @@ export default function DeliveryReceiptPanel({
           receivedByName: completeForm.receivedByName.trim(),
           deliveredAt: completeForm.deliveredAt ? `${completeForm.deliveredAt}:00` : null,
           note: completeForm.note.trim() || null,
+          acknowledgedShortages,
         });
         if (res.data?.receipt) setReceipt(res.data.receipt);
         return res.data;
       },
-      'Teslimat tamamlandı, ürünler stoktan düşüldü.'
+      'Teslimat tamamlandı, ürünler stoktan düşüldü.',
+      (e) => {
+        const missing = shortagesOf(e);
+        setShortages(missing);
+        return Boolean(missing);
+      }
     );
     if (saved) {
+      setShortages(null);
       setShowCompleteForm(false);
       // Sevkiyatın yeni hâli listeye ve modalin kendi kopyasına geri veriliyor; aksi
       // hâlde panel hâlâ "planlı teslimat bekliyor" göstermeye devam ederdi.
@@ -723,7 +741,7 @@ export default function DeliveryReceiptPanel({
                 Kaydettiğinizde ürünler <strong>stoktan düşülecek</strong> ve sevkiyat tamamlanacak. Bu işlem
                 geri alınamaz; yanlışlıkla kapatılan bir teslimat ancak iade kaydıyla düzeltilir.
               </div>
-              <div className="row g-2">
+              <fieldset className="row g-2" disabled={anyBusy}>
                 <div className="col-md-6">
                   <label className="form-label small mb-1">Teslim Eden (Adı Soyadı)</label>
                   <input
@@ -770,9 +788,14 @@ export default function DeliveryReceiptPanel({
                     placeholder="İsteğe bağlı"
                   />
                 </div>
-              </div>
+              </fieldset>
               <div className="d-flex gap-2 mt-3">
-                <button type="submit" className="btn btn-sm btn-success" disabled={anyBusy}>
+                <button
+                  ref={completeButtonRef}
+                  type="submit"
+                  className="btn btn-sm btn-success"
+                  disabled={anyBusy}
+                >
                   <i className={`fas ${busy === 'complete' ? 'fa-spinner fa-spin' : 'fa-check'} me-1`}></i>
                   Teslimatı Kaydet ve Stoktan Düş
                 </button>
@@ -1196,6 +1219,16 @@ export default function DeliveryReceiptPanel({
             )}
           </div>
         </>
+      )}
+
+      {shortages && (
+        <ShortageConfirmDialog
+          shortages={shortages}
+          busy={anyBusy}
+          onConfirm={() => completeScheduled(toAcknowledgements(shortages))}
+          onClose={() => setShortages(null)}
+          returnFocusRef={completeButtonRef}
+        />
       )}
 
       {showContentsEdit && receipt && (

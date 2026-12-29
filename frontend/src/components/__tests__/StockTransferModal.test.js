@@ -64,6 +64,16 @@ describe('StockTransferModal siparişe bağlı sevkiyat', () => {
     expect(axios.post).toHaveBeenCalledWith('/api/stock-transfers/order-suggestions', { orderId: 1 });
   });
 
+  test('siparişin ancak tamamı teslim edilince "Teslim Edildi" olacağını söyler', async () => {
+    axios.post.mockResolvedValue({ data: [remaining] });
+    render(<StockTransferModal order={order} onClose={() => {}} />);
+
+    await quantityField();
+    expect(screen.getByText(/siparişinin sevkiyatı hazırlanıyor/)).toHaveTextContent(
+      'tamamı teslim edilince Teslim Edildi olur; bir kısmı çıkarsa değişmez'
+    );
+  });
+
   test('rafta başka mal olsa da siparişin kalanından fazlası hazır gelmez', async () => {
     shelf = { ...leftOnShelf, quantity: 9, availableQuantity: 7 };
     axios.post.mockResolvedValue({ data: [remaining] });
