@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Günlük modülü taslağı</title>
+<meta name="claude:search" content="Mağazalar için günlük gelir gider defteri taslağı. Satış ve gider eklenir, kart satışlarının hangi bankada beklediği ve bankadan toplu yatan para izlenir, kasa sayılıp gün kapatılır. Beyaz sayfalı, lacivert üst çubuklu yönetim paneli; kasa defteri, ön muhasebe ve POS takip ekranı.">
+<style>
+:root{color-scheme:light;--bg:#f5f7fb;--card:#fff;--ink:#111827;--soft:#4b5563;--line:#e5e7eb;--pri:#2563eb;--navy:#1e3a8a;--tint:#eff6ff;--in:#166534;--inbg:#dcfce7;--out:#991b1b;--outbg:#fee2e2;--wait:#854d0e;--waitbg:#fef9c3}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid #93c5fd;outline-offset:2px}
+h1,h2,h3,p{margin:0}h1{font-size:28px;line-height:1.15}h2{font-size:18px}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.muted{color:var(--soft);font-size:14px}
+header{background:var(--navy);color:#fff;padding:10px max(16px,calc((100vw - 1240px)/2));display:flex;gap:10px 20px;align-items:center;flex-wrap:wrap}
+header b{font-size:17px}
+.ws{display:flex;background:#ffffff24;border-radius:99px;padding:4px}
+.ws span{padding:5px 14px;border-radius:99px;font-size:14px;font-weight:600;color:#ffffffd9}
+.ws .on{background:#fff;color:var(--navy)}
+header small{margin-left:auto;font-size:13px;color:#ffffffd9}
+nav{background:var(--card);border-bottom:1px solid var(--line);padding:0 max(16px,calc((100vw - 1240px)/2));display:flex;gap:4px;overflow-x:auto}
+nav a{flex:none;padding:13px 14px;color:var(--soft);text-decoration:none;font-weight:600;font-size:15px;border-bottom:3px solid transparent}
+nav a[aria-current]{color:var(--pri);border-color:var(--pri)}
+main{max-width:1272px;margin:auto;padding:24px 16px 72px;display:grid;gap:20px;grid-template-columns:minmax(0,1fr)}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.bar .sp{flex:1}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid #d1d5db;background:#fff;font-weight:600;font-size:15px}
+.btn:hover{background:#f3f4f6}
+.pri{background:var(--pri);border-color:var(--pri);color:#fff}.pri:hover{background:#1d4ed8}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.sm{min-height:44px;padding:0 12px;font-size:14px}
+input,select,textarea{width:100%;min-height:44px;border:1px solid #d1d5db;border-radius:10px;background:#fff;padding:9px 12px;font-size:16px}
+.bar select,.bar input{width:auto;max-width:100%}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.sum{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:0}
+.sum>div{padding:18px 22px}.sum>div+div{border-left:1px solid var(--line)}
+.sum strong{display:block;font-size:clamp(20px,3.4vw,34px);line-height:1.2}
+.where{border-top:1px solid var(--line);grid-column:1/-1;border-left:0!important}
+.split{display:flex;height:14px;border-radius:7px;overflow:hidden;gap:2px;margin:10px 0 12px}
+.keys{display:flex;flex-wrap:wrap;gap:8px 26px;font-size:15px}
+.keys i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:7px}
+.book{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:0}
+.book>section+section{border-left:1px solid var(--line)}
+.hd{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.hd .num{margin-left:auto;font-weight:700;font-size:18px}
+.row{display:grid;grid-template-columns:48px minmax(0,1fr) auto;gap:10px;width:100%;text-align:left;border:0;border-bottom:1px solid #f0f1f4;background:none;padding:11px 18px;align-items:start}
+.row:hover{background:#f9fafb}
+.row b{display:block;font-weight:600;overflow-wrap:anywhere}
+.row .num{font-weight:600}
+.in{color:var(--in)}.out{color:var(--out)}
+.tag{display:inline-block;font-size:13px;font-weight:600;border-radius:6px;padding:1px 8px;background:#f3f4f6;color:#374151;white-space:nowrap}
+.tag.w{background:var(--waitbg);color:var(--wait)}.tag.g{background:var(--inbg);color:var(--in)}
+.empty{padding:28px 18px;color:var(--soft)}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
+.line{display:flex;gap:12px;align-items:center;padding:10px 0;border-top:1px solid #f0f1f4;flex-wrap:wrap}
+.line>:first-child{flex:1 1 180px}
+.banks{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.bank{text-align:left;border:2px solid var(--line);border-radius:14px;background:#fff;padding:16px}
+.bank[aria-pressed=true]{border-color:var(--pri);background:var(--tint)}
+.bank strong{display:block;font-size:24px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;font-size:14px;color:var(--soft);font-weight:600}
+th,td{padding:10px 12px;border-bottom:1px solid #f0f1f4}
+.r{text-align:right}
+td input[type=checkbox]{width:22px;min-height:22px;height:22px}
+.hb{display:grid;grid-template-columns:130px minmax(0,1fr) auto;gap:12px;align-items:center;padding:7px 0}
+.hb div{height:16px;border-radius:4px;background:#b91c1c}
+dialog{border:0;border-radius:16px;padding:0;width:min(520px,calc(100vw - 24px));max-height:92vh;color:inherit;box-shadow:0 20px 50px #0004}
+dialog::backdrop{background:#0f172a8c}
+form{padding:22px;display:grid;gap:16px}
+label,.lb{display:grid;gap:5px;font-weight:600;font-size:15px}
+.big{font-size:28px;font-weight:700;min-height:58px}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px;border:0;padding:0;margin:0}
+.seg legend{font-weight:600;font-size:15px;padding:0 0 5px}
+.seg label{position:relative;display:block;text-align:center}
+.seg input{position:absolute;inset:0;opacity:0;height:100%;cursor:pointer}
+.seg span{display:grid;place-items:center;min-height:46px;border:1px solid #d1d5db;border-radius:10px;padding:4px;font-size:15px}
+.seg input:checked+span{border:2px solid var(--pri);background:var(--tint);color:#1d4ed8}
+.seg input:focus-visible+span{outline:3px solid #93c5fd}
+.wrap{grid-auto-flow:row;grid-template-columns:repeat(3,minmax(0,1fr))}
+.note{background:var(--tint);border-radius:10px;padding:10px 14px;font-size:15px}
+.err{color:var(--out);font-size:14px;font-weight:600}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#111827;color:#fff;border-radius:10px;padding:11px 18px;z-index:9;max-width:calc(100vw - 32px)}
+[hidden]{display:none!important}
+@media(max-width:760px){.book,.two{grid-template-columns:minmax(0,1fr)}.book>section+section{border-left:0;border-top:8px solid var(--bg)}.sum>div{padding:14px 12px}.sum .muted{font-size:13px}.hb{grid-template-columns:92px minmax(0,1fr) auto}header small{margin:0}h1{font-size:24px}}
+@media(max-width:430px){.sum strong{font-size:17px}.row{grid-template-columns:42px minmax(0,1fr) auto;padding-inline:12px}}
+</style></head><body>
+<header><b>Yönetim Paneli</b><div class="ws" aria-label="Çalışma alanı"><span>Depo</span><span>E-Ticaret</span><span class="on">Günlük</span></div><small>Tasarım taslağı, bütün kayıtlar örnektir</small></header>
+<nav aria-label="Günlük menüsü" id="nav"></nav>
+<main id="main"></main>
+<dialog id="dlg"></dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+<script>
+{
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const tl=n=>(n<0?'−':'')+Math.abs(n).toLocaleString('tr-TR',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₺';
+const parse=s=>{const n=Number(String(s).trim().replace(/\./g,'').replace(',','.'));return Math.round(n*100)/100};
+const TODAY='2026-12-28';
+const day=(d,o={day:'numeric',month:'long',weekday:'long'})=>new Date(d+'T12:00').toLocaleDateString('tr-TR',o);
+const shift=(d,n)=>{const x=new Date(d+'T12:00');x.setDate(x.getDate()+n);return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')};
+const PAGES=[['gunluk','Bugün'],['bankalar','Banka takibi'],['giderler','Giderler'],['hareketler','Tüm hareketler'],['magazalar','Mağazalar ve yetkiler']];
+const CATS=['Kira','Maaş ve avans','Fatura','Nakliye','Yemek','Tedarikçi','Diğer'];
+const M={nakit:'Nakit',kart:'Kredi kartı',havale:'Havale'};
+const LV=['Erişim yok','Görür','Kayıt girer','Yönetir'];
+const seed=()=>{let id=0;const m=[];
+const s=(d,t,k,amt,method,bank,desc,by,pay)=>m.push({id:++id,d,t,k,kind:'satis',amt,method,bank,desc,by,pay});
+const g=(d,t,k,amt,method,bank,desc,cat,by)=>m.push({id:++id,d,t,k,kind:'gider',amt,method,bank,desc,cat,by});
+s('2026-12-25','11:20',1,18400,'kart','Ziraat Bankası','Koltuk takımı','Ayşe',1);
+s('2026-12-25','14:05',1,6200,'kart','Ziraat Bankası','Orta sehpa','Ayşe',1);
+s('2026-12-25','16:40',3,9750,'kart','İş Bankası','Çalışma masası','Mehmet');
+s('2026-12-25','17:10',1,4300,'nakit','','Halı','Ayşe');
+g('2026-12-25','12:30',1,950,'nakit','','Öğle yemeği','Yemek','Ayşe');
+s('2026-12-26','10:45',1,22500,'kart','Ziraat Bankası','Yatak odası kaparo','Ayşe');
+s('2026-12-26','13:15',3,12800,'kart','Garanti BBVA','Gardırop','Mehmet');
+s('2026-12-26','15:30',3,7400,'nakit','','4 sandalye','Mehmet');
+g('2026-12-26','16:00',3,2200,'nakit','','Müşteri teslimatı','Nakliye','Mehmet');
+g('2026-12-26','17:20',1,35000,'havale','Ziraat Bankası','Aralık kirası','Kira','Yönetici');
+s('2026-12-27','12:10',1,8900,'kart','İş Bankası','TV ünitesi','Ayşe');
+s('2026-12-27','15:55',1,3650,'nakit','','Ayna ve aplik','Ayşe');
+s('2026-12-28','10:12',1,14900,'kart','Ziraat Bankası','Köşe koltuk','Ayşe');
+s('2026-12-28','11:03',1,3200,'nakit','','Berjer kaparo','Ayşe');
+s('2026-12-28','11:48',3,26000,'havale','İş Bankası','Yemek odası, Kaya ailesi','Mehmet');
+s('2026-12-28','13:26',3,11250,'kart','Garanti BBVA','Baza ve başlık','Mehmet');
+s('2026-12-28','14:40',2,1850,'nakit','','Kırlent, örtü','Ayşe');
+g('2026-12-28','09:30',1,640,'nakit','','Kahvaltı','Yemek','Ayşe');
+g('2026-12-28','12:15',3,1800,'nakit','','İki teslimat','Nakliye','Mehmet');
+g('2026-12-28','13:00',1,4275,'havale','Ziraat Bankası','Elektrik faturası','Fatura','Yönetici');
+m.push({id:++id,d:'2026-12-28',t:'09:05',kind:'yatis',bank:'Ziraat Bankası',gross:24600,amt:24108,by:'Yönetici',pno:1});
+m.push({id:++id,d:'2026-12-28',t:'15:10',kind:'kasabanka',k:1,bank:'Ziraat Bankası',amt:5000,by:'Ayşe'});
+return{m,next:id+1,stores:[{id:1,n:'Merkez Mağaza'},{id:2,n:'Çarşı Şubesi'}],kasa:[{id:1,s:1,n:'Ana Kasa',open:3500},{id:2,s:1,n:'Aksesuar Kasası',open:1000},{id:3,s:2,n:'Şube Kasası',open:2500}],banks:['Ziraat Bankası','İş Bankası','Garanti BBVA'],people:[{n:'Ayşe',p:{1:2,2:0}},{n:'Mehmet',p:{1:1,2:3}},{n:'Zeynep (muhasebe)',p:{1:1,2:1}}],closed:{},date:TODAY,store:0,bank:'Ziraat Bankası',f:{q:'',kind:'',method:'',bank:'',from:'2026-12-01',to:TODAY}}};
+let S,pick=new Set();
+const K=id=>S.kasa.find(k=>k.id==id),ST=id=>S.stores.find(s=>s.id==id);
+const inStore=x=>!S.store||(x.k?K(x.k).s==S.store:x.kind=='yatis');
+const sum=(a,f=x=>x.amt)=>a.reduce((t,x)=>t+f(x),0);
+const cash=(k,d)=>K(k).open+S.m.filter(x=>x.k==k&&x.d<=d).reduce((t,x)=>t+(x.kind=='satis'&&x.method=='nakit'?x.amt:x.kind=='gider'&&x.method=='nakit'||x.kind=='kasabanka'?-x.amt:0),0);
+const pending=b=>S.m.filter(x=>x.kind=='satis'&&x.method=='kart'&&!x.pay&&(!b||x.bank==b));
+const how=x=>M[x.method]+(x.bank?', '+x.bank:'');
+const shut=x=>x.k&&S.closed[x.k+'|'+x.d]!==undefined;
+const opts=(a,v)=>a.map(([k,n])=>`<option value="${esc(k)}"${String(k)==String(v)?' selected':''}>${esc(n)}</option>`).join('');
+const storeSel=()=>`<select id="store" aria-label="Mağaza">${opts([[0,'Tüm mağazalar'],...S.stores.map(s=>[s.id,s.n])],S.store)}</select>`;
+const row=x=>`<button class="row" data-edit="${x.id}"><span class="muted num">${x.t}</span><span><b>${esc(x.desc||x.cat||'Satış')}</b><span class="muted">${esc((x.cat?x.cat+' · ':'')+how(x)+(x.method=='nakit'?', '+K(x.k).n:''))}</span> ${x.kind=='satis'&&x.method=='kart'?(x.pay?'<span class="tag g">Yattı</span>':'<span class="tag w">Bankada bekliyor</span>'):''}</span><span class="num">${tl(x.amt)}</span></button>`;
+
+const V={
+gunluk(){const d=S.m.filter(x=>x.d==S.date&&inStore(x)).sort((a,b)=>b.t.localeCompare(a.t)),inc=d.filter(x=>x.kind=='satis'),ex=d.filter(x=>x.kind=='gider'),tr=d.filter(x=>x.kind=='yatis'||x.kind=='kasabanka'),I=sum(inc),E=sum(ex);
+const by=[['Nakit','#15803d',sum(inc.filter(x=>x.method=='nakit'))],['Kredi kartı','#2563eb',sum(inc.filter(x=>x.method=='kart'))],['Havale','#7c3aed',sum(inc.filter(x=>x.method=='havale'))]];
+const ks=S.kasa.filter(k=>!S.store||k.s==S.store);
+return`<div class="bar"><h1>${day(S.date)}</h1><button class="btn sm" data-d="-1" aria-label="Önceki gün">‹</button><button class="btn sm" data-d="1" aria-label="Sonraki gün"${S.date>=TODAY?' disabled':''}>›</button>${S.date!=TODAY?'<button class="btn sm" data-d="0">Bugüne dön</button>':''}<span class="sp"></span>${storeSel()}<button class="btn" data-new="gider">Gider ekle</button><button class="btn pri" data-new="satis">Satış ekle</button></div>
+<div class="card sum"><div><span class="muted">Satış</span><strong class="num in">${tl(I)}</strong></div><div><span class="muted">Gider</span><strong class="num out">${tl(E)}</strong></div><div><span class="muted">Günün farkı</span><strong class="num">${tl(I-E)}</strong></div>
+<div class="where"><b>Satış nasıl ödendi</b>${I?`<div class="split">${by.map(b=>b[2]?`<div style="width:${b[2]/I*100}%;background:${b[1]}"></div>`:'').join('')}</div>`:'<br>'}<div class="keys">${by.map(b=>`<span><i style="background:${b[1]}"></i>${b[0]} <b class="num">${tl(b[2])}</b></span>`).join('')}</div></div></div>
+<div class="card book"><section><div class="hd"><h2>Gelir</h2><span class="tag">${inc.length} kayıt</span><span class="num in">${tl(I)}</span></div>${inc.map(row).join('')||'<p class="empty">Bu gün için satış girilmemiş. “Satış ekle” ile başlayın.</p>'}</section><section><div class="hd"><h2>Gider</h2><span class="tag">${ex.length} kayıt</span><span class="num out">${tl(E)}</span></div>${ex.map(row).join('')||'<p class="empty">Bu gün için gider girilmemiş.</p>'}</section></div>
+<div class="two"><div class="card"><h2>Kasalar</h2><p class="muted">Gün sonunda kasada olması gereken nakit</p>${ks.map(k=>{const c=S.closed[k.id+'|'+S.date],e=cash(k.id,S.date);return`<div class="line"><span><b>${esc(k.n)}</b><br><span class="muted">${esc(ST(k.s).n)}</span></span><b class="num">${tl(e)}</b>${c===undefined?`<button class="btn sm" data-close="${k.id}">Say ve kapat</button>`:`<span class="tag ${c==e?'g':'w'}">Kapandı${c==e?', tam':', fark '+tl(c-e)}</span>`}</div>`}).join('')}</div>
+<div class="card"><h2>Bankaya yatanlar</h2><p class="muted">Satış toplamına eklenmez, para yer değiştirir</p>${tr.map(x=>`<div class="line"><span><b>${esc(x.kind=='yatis'?x.bank+' kart ödemesi':K(x.k).n+' → '+x.bank)}</b><br><span class="muted">${x.kind=='yatis'?'Satış '+tl(x.gross)+', kesinti '+tl(x.gross-x.amt):'Elden yatırılan nakit, '+esc(x.by)}</span></span><b class="num">${tl(x.amt)}</b></div>`).join('')||'<p class="empty">Bu gün bankaya yatan yok.</p>'}<div class="line"><button class="btn sm" data-new="kasabanka">Kasadan bankaya yatır</button></div></div></div>`},
+bankalar(){const p=pending(S.bank),sel=p.filter(x=>pick.has(x.id)),done=S.m.filter(x=>x.kind=='yatis'&&x.bank==S.bank);
+return`<div class="bar"><div><h1>Bankalarda bekleyen: <span class="num">${tl(sum(pending()))}</span></h1><p class="muted">Kartla satılan ama henüz hesaba geçmeyen para, bütün mağazalar</p></div></div>
+<div class="banks">${S.banks.map(b=>`<button class="bank" data-bank="${esc(b)}" aria-pressed="${b==S.bank}"><b>${esc(b)}</b><strong class="num">${tl(sum(pending(b)))}</strong><span class="muted">${pending(b).length} satış bekliyor</span></button>`).join('')}</div>
+<div class="card"><div class="bar"><h2>${esc(S.bank)}, bekleyen kart satışları</h2><span class="sp"></span><button class="btn pri" id="pay"${sel.length?'':' disabled'}>Yatan parayı işle${sel.length?' · '+tl(sum(sel)):''}</button></div><p class="muted">Bankanın yatırdığı ödemenin içindeki satışları seçin.</p>
+${p.length?`<div class="scroll"><table><thead><tr><th><input type="checkbox" id="all" aria-label="Hepsini seç"${sel.length==p.length?' checked':''}></th><th>Gün</th><th>Satış</th><th>Mağaza</th><th class="r">Tutar</th></tr></thead><tbody>${p.map(x=>`<tr><td><input type="checkbox" data-pick="${x.id}" aria-label="${esc(x.desc)} seç"${pick.has(x.id)?' checked':''}></td><td class="num">${day(x.d,{day:'numeric',month:'short'})}</td><td>${esc(x.desc)}</td><td>${esc(ST(K(x.k).s).n)}</td><td class="r num">${tl(x.amt)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="empty">Bu bankada bekleyen satış yok, hepsi hesaba geçmiş.</p>'}</div>
+<div class="card"><h2>${esc(S.bank)}, yatan toplu ödemeler</h2>${done.length?`<div class="scroll"><table><thead><tr><th>Yattığı gün</th><th class="r">Satış tutarı</th><th class="r">Banka kesintisi</th><th class="r">Hesaba geçen</th></tr></thead><tbody>${done.map(x=>`<tr><td class="num">${day(x.d,{day:'numeric',month:'short'})}</td><td class="r num">${tl(x.gross)}</td><td class="r num out">${tl(x.gross-x.amt)} (%${((x.gross-x.amt)/x.gross*100).toLocaleString('tr-TR',{maximumFractionDigits:2})})</td><td class="r num"><b>${tl(x.amt)}</b></td></tr>`).join('')}</tbody></table></div>`:'<p class="empty">Bu bankadan henüz ödeme işlenmemiş.</p>'}</div>`},
+giderler(){const g=S.m.filter(x=>x.kind=='gider'&&inStore(x)).sort((a,b)=>(b.d+b.t).localeCompare(a.d+a.t)),com=S.store?0:sum(S.m.filter(x=>x.kind=='yatis'),x=>x.gross-x.amt),c=CATS.map(n=>[n,sum(g.filter(x=>x.cat==n))]);c.push(['Banka kesintisi',com]);const a=c.filter(x=>x[1]).sort((p,q)=>q[1]-p[1]),mx=a[0]?.[1]||1;
+return`<div class="bar"><h1>Aralık giderleri: <span class="num">${tl(sum(a,x=>x[1]))}</span></h1><span class="sp"></span>${storeSel()}<button class="btn pri" data-new="gider">Gider ekle</button></div>
+<div class="card"><h2>Neye harcandı</h2>${a.map(x=>`<div class="hb"><span>${x[0]}</span><div style="width:${Math.max(1,x[1]/mx*100)}%"></div><b class="num">${tl(x[1])}</b></div>`).join('')}<p class="muted">${S.store?'Banka kesintisi mağazaya bölünmez, tüm mağazalar görünümünde yer alır.':'Banka kesintisi, yatan para işlenince kendiliğinden yazılır.'}</p></div>
+<div class="card" style="padding:0"><div class="hd"><h2>Ödemeler</h2></div>${g.map(x=>row({...x,t:day(x.d,{day:'numeric',month:'short'})})).join('')||'<p class="empty">Gider yok.</p>'}</div>`},
+hareketler(){const f=S.f;return`<div class="bar"><h1>Tüm hareketler</h1><span class="sp"></span>${storeSel()}</div>
+<div class="card bar"><input id="fq" type="search" placeholder="Açıklama ya da kişi" aria-label="Ara" value="${esc(f.q)}"><select id="fkind" aria-label="Tür">${opts([['','Tüm türler'],['satis','Satış'],['gider','Gider'],['yatis','Bankadan yatan'],['kasabanka','Kasadan bankaya']],f.kind)}</select><select id="fmethod" aria-label="Ödeme şekli">${opts([['','Tüm ödemeler'],...Object.entries(M)],f.method)}</select><select id="fbank" aria-label="Banka">${opts([['','Tüm bankalar'],...S.banks.map(b=>[b,b])],f.bank)}</select><input type="date" id="ffrom" aria-label="Başlangıç" value="${f.from}"><input type="date" id="fto" aria-label="Bitiş" value="${f.to}"></div><div class="card" id="res"></div>`},
+magazalar(){return`<div class="bar"><h1>Mağazalar ve yetkiler</h1><span class="sp"></span><button class="btn" data-add="banks">Banka ekle</button><button class="btn pri" data-add="stores">Mağaza ekle</button></div>
+<div class="two">${S.stores.map(s=>`<div class="card"><h2>${esc(s.n)}</h2>${S.kasa.filter(k=>k.s==s.id).map(k=>`<div class="line"><span>${esc(k.n)}</span><b class="num">${tl(cash(k.id,TODAY))}</b></div>`).join('')||'<p class="empty">Henüz kasa yok. Kayıt girmek için bir kasa ekleyin.</p>'}<div class="line"><button class="btn sm" data-add="kasa" data-s="${s.id}">Kasa ekle</button></div></div>`).join('')}</div>
+<div class="card"><h2>Kim neyi yapabilir</h2><p class="muted">Yönetici her mağazayı görür. Diğer kişilere mağaza mağaza yetki verilir.</p><div class="scroll"><table><thead><tr><th>Kişi</th>${S.stores.map(s=>`<th>${esc(s.n)}</th>`).join('')}</tr></thead><tbody>${S.people.map((p,i)=>`<tr><td><b>${esc(p.n)}</b></td>${S.stores.map(s=>`<td><select style="min-width:140px" data-perm="${i}" data-s="${s.id}" aria-label="${esc(p.n+', '+s.n)}">${opts(LV.map((l,j)=>[j,l]),p.p[s.id]||0)}</select></td>`).join('')}</tr>`).join('')}</tbody></table></div>
+<div class="keys" style="margin-top:14px"><span><b>Görür:</b> kayıtlara bakar</span><span><b>Kayıt girer:</b> satış ve gider ekler, kendi kaydını o gün düzeltir</span><span><b>Yönetir:</b> her kaydı düzeltir, günü kapatır, kasa açar</span></div></div>`}};
+const results=()=>{const f=S.f,q=f.q.toLocaleLowerCase('tr'),a=S.m.filter(x=>inStore(x)&&x.d>=f.from&&(!f.to||x.d<=f.to)&&(!f.kind||x.kind==f.kind)&&(!f.method||x.method==f.method)&&(!f.bank||x.bank==f.bank)&&(!q||[x.desc,x.by,x.cat].join(' ').toLocaleLowerCase('tr').includes(q))).sort((x,y)=>(y.d+y.t).localeCompare(x.d+x.t)),N={satis:'Satış',gider:'Gider',yatis:'Bankadan yatan',kasabanka:'Kasadan bankaya'};
+$('#res').innerHTML=`<div class="keys"><span>${a.length} hareket</span><span>Satış <b class="num in">${tl(sum(a.filter(x=>x.kind=='satis')))}</b></span><span>Gider <b class="num out">${tl(sum(a.filter(x=>x.kind=='gider')))}</b></span><span>Bankadan yatan <b class="num">${tl(sum(a.filter(x=>x.kind=='yatis')))}</b></span></div>`+(a.length?`<div class="scroll"><table><thead><tr><th>Gün</th><th>Tür</th><th>Açıklama</th><th>Ödeme</th><th>Mağaza</th><th>Giren</th><th class="r">Tutar</th></tr></thead><tbody>${a.map(x=>`<tr><td class="num">${day(x.d,{day:'numeric',month:'short'})} ${x.t}</td><td>${N[x.kind]}</td><td>${esc(x.desc||(x.kind=='yatis'?'Toplu kart ödemesi':'Nakit yatırma'))}</td><td>${esc(x.method?how(x):x.bank)}</td><td>${x.k?esc(ST(K(x.k).s).n):'Hepsi'}</td><td>${esc(x.by)}</td><td class="r num ${x.kind=='satis'?'in':x.kind=='gider'?'out':''}">${tl(x.kind=='gider'?-x.amt:x.amt)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="empty">Bu filtrelere uyan hareket yok.</p>')};
+const cur=()=>V[location.hash.slice(1)]?location.hash.slice(1):'gunluk';
+const draw=()=>{$('#nav').innerHTML=PAGES.map(([k,n])=>`<a href="#${k}"${k==cur()?' aria-current="page"':''}>${n}</a>`).join('');$('#main').innerHTML=V[cur()]();if(cur()=='hareketler')results();save()};
+const save=()=>window.claude?.hot?.snapshot?.(()=>S);
+let tm;const toast=t=>{$('#toast').textContent=t;$('#toast').hidden=false;clearTimeout(tm);tm=setTimeout(()=>$('#toast').hidden=true,3200)};
+const open=(h,submit)=>{const d=$('#dlg');d.innerHTML=`<form novalidate>${h}<p class="err" role="alert" hidden></p><div class="bar"><span class="sp"></span><button type="button" class="btn" data-x>Vazgeç</button><button class="btn pri">Kaydet</button></div></form>`;const f=d.querySelector('form');f.onsubmit=e=>{e.preventDefault();const er=submit(Object.fromEntries(new FormData(f)));if(er){const p=f.querySelector('.err');p.textContent=er;p.hidden=false}else{d.close();draw()}};d.showModal();return f};
+const seg=(n,l,a,v,c='')=>`<fieldset class="seg ${c}"><legend>${l}</legend>${a.map(([k,t])=>`<label><input type="radio" name="${n}" value="${esc(k)}"${k==v?' checked':''}><span>${esc(t)}</span></label>`).join('')}</fieldset>`;
+const kasaOpts=v=>opts(S.kasa.filter(k=>!S.store||k.s==S.store||k.id==v).map(k=>[k.id,ST(k.s).n+', '+k.n]),v);
+const amtF=v=>`<label for="amt">Tutar (₺)<input class="big num" id="amt" name="amt" inputmode="decimal" placeholder="0,00" autocomplete="off" value="${v?v.toLocaleString('tr-TR',{maximumFractionDigits:2}):''}"></label>`;
+const bad=a=>!(a>0)?'Tutarı 0’dan büyük bir sayı olarak yazın, örneğin 1.250,50.':'';
+const move=(kind,x)=>{const g=kind=='gider';if(!S.kasa.some(k=>!S.store||k.s==S.store))return toast('Bu mağazada kasa yok. Önce Mağazalar ve yetkiler ekranından kasa ekleyin.');
+if(x&&(x.pay||shut(x)))return toast(x.pay?'Bu satışın parası bankadan yatmış. Düzeltmek için önce o yatışı geri alın.':'Bu kasanın günü kapalı. Düzeltmek için yönetici günü açmalı.');
+const f=open(`<h2>${x?'Kaydı düzelt':g?'Gider ekle':'Satış ekle'}</h2>${amtF(x?.amt)}${g?seg('cat','Ne için',CATS.map(c=>[c,c]),x?.cat||'','wrap'):''}${seg('method',g?'Nereden ödendi':'Nasıl ödendi',Object.entries(M).map(([k,n])=>[k,g&&k=='nakit'?'Kasadan nakit':n]),x?.method||'nakit')}<div id="bk">${seg('bank','Hangi banka',S.banks.map(b=>[b,b]),x?.bank||'','wrap')}</div><p class="note" id="hint"></p><label for="k">Mağaza ve kasa<select id="k" name="k">${kasaOpts(x?.k)}</select></label><label for="desc">Açıklama (isteğe bağlı)<input id="desc" name="desc" autocomplete="off" value="${esc(x?.desc)}"></label>${x?`<div class="bar"><span class="muted">${esc(x.by)} girdi, ${day(x.d,{day:'numeric',month:'short'})} ${x.t}</span><span class="sp"></span><button type="button" class="btn sm out" id="del">Kaydı iptal et</button></div>`:''}`,v=>{const amt=parse(v.amt);if(bad(amt))return bad(amt);if(g&&!v.cat)return'Giderin ne için olduğunu seçin.';if(v.method!='nakit'&&!v.bank)return'Bankayı seçin.';const n={amt,method:v.method,bank:v.method=='nakit'?'':v.bank,k:+v.k,desc:v.desc.trim(),...(g?{cat:v.cat}:{})};if(shut({k:+v.k,d:x?.d||S.date}))return'Bu kasanın günü kapalı, yeni kayıt girilemez.';if(x)Object.assign(x,n);else S.m.push({id:S.next++,d:S.date,t:new Date().toTimeString().slice(0,5),kind,by:'Siz',...n});toast(x?'Kayıt düzeltildi.':g?'Gider eklendi.':'Satış eklendi.')});
+const u=()=>{const m=f.elements.method.value;$('#bk').hidden=m=='nakit';$('#hint').textContent=g?(m=='nakit'?'Seçtiğiniz kasadaki nakitten düşer.':'Kasadaki nakit değişmez.'):m=='nakit'?'Seçtiğiniz kasadaki nakde eklenir.':m=='kart'?'Banka ödeyene kadar “Bankada bekliyor” görünür.':'Seçtiğiniz bankadaki hesaba geçmiş sayılır.'};f.onchange=u;u();$('#amt').focus();
+if(x)$('#del').onclick=()=>{S.m=S.m.filter(y=>y!=x);$('#dlg').close();draw();toast('Kayıt iptal edildi. Gerçek ekranda izi geçmişte kalır.')}};
+const N={satis:()=>move('satis'),gider:()=>move('gider'),kasabanka(){open(`<h2>Kasadan bankaya yatır</h2>${amtF()}<label for="k">Hangi kasadan<select id="k" name="k">${kasaOpts()}</select></label>${seg('bank','Hangi bankaya',S.banks.map(b=>[b,b]),'','wrap')}<p class="note">Kasadan düşer, satış ya da gider sayılmaz.</p>`,v=>{const amt=parse(v.amt);if(bad(amt))return bad(amt);if(!v.bank)return'Bankayı seçin.';if(shut({k:+v.k,d:S.date}))return'Bu kasanın günü kapalı.';if(amt>cash(+v.k,S.date))return'Kasada bu kadar nakit yok: '+tl(cash(+v.k,S.date));S.m.push({id:S.next++,d:S.date,t:new Date().toTimeString().slice(0,5),kind:'kasabanka',k:+v.k,bank:v.bank,amt,by:'Siz'});toast('Bankaya yatırma kaydedildi.')})}};
+const pay=()=>{const p=pending(S.bank).filter(x=>pick.has(x.id)),G=sum(p),f=open(`<h2>${esc(S.bank)} ödemesi</h2><p>${p.length} satış, toplam <b class="num">${tl(G)}</b></p><label for="amt">Hesaba geçen tutar (₺)<input class="big num" id="amt" name="amt" inputmode="decimal" value="${G.toLocaleString('tr-TR',{maximumFractionDigits:2})}"></label><p class="note" id="hint"></p>`,v=>{const a=parse(v.amt);if(bad(a))return bad(a);if(a>G)return'Yatan tutar seçilen satışlardan fazla. Eksik satış seçmiş olabilirsiniz.';const no=S.next++;p.forEach(x=>x.pay=no);S.m.push({id:no,d:TODAY,t:new Date().toTimeString().slice(0,5),kind:'yatis',bank:S.bank,gross:G,amt:a,by:'Siz'});pick.clear();toast('Ödeme işlendi, satışlar “Yattı” oldu.')});
+const u=()=>{const a=parse($('#amt').value);$('#hint').textContent=a>0&&a<=G?`Banka kesintisi ${tl(G-a)} (%${((G-a)/G*100).toLocaleString('tr-TR',{maximumFractionDigits:2})}), gidere yazılır.`:'Banka hareketinde görünen tutarı yazın.'};f.oninput=u;u();$('#amt').select()};
+const closeDay=k=>{const e=cash(k,S.date),f=open(`<h2>${esc(K(k).n)}, gün sonu</h2><p>Kasada olması gereken: <b class="num">${tl(e)}</b></p><label for="amt">Saydığınız nakit (₺)<input class="big num" id="amt" name="amt" inputmode="decimal" placeholder="0,00"></label><p class="note" id="hint">Kapanınca bu kasanın o günkü kayıtları kilitlenir.</p>`,v=>{const a=parse(v.amt);if(v.amt.trim()==''||!(a>=0))return'Saydığınız tutarı yazın.';S.closed[k+'|'+S.date]=a;toast('Kasa kapatıldı.')});f.oninput=()=>{const a=parse($('#amt').value);$('#hint').textContent=!(a>=0)?'Saydığınız tutarı yazın.':a==e?'Kasa tam.':a<e?'Kasada '+tl(e-a)+' eksik.':'Kasada '+tl(a-e)+' fazla.'}};
+const add=(t,s)=>{const n={stores:'Mağaza',kasa:'Kasa',banks:'Banka'}[t];open(`<h2>${n} ekle</h2><label for="nm">${n} adı<input id="nm" name="nm" autocomplete="off"></label>${t=='kasa'?amtF().replace('Tutar (₺)','Açılış nakdi (₺)'):''}`,v=>{const x=v.nm.trim();if(!x)return'Bir ad yazın.';if(t=='banks')S.banks.push(x);else if(t=='stores')S.stores.push({id:S.next++,n:x});else{const o=v.amt.trim()?parse(v.amt):0;if(!(o>=0))return'Açılış nakdini sayı olarak yazın.';S.kasa.push({id:S.next++,s:+s,n:x,open:o})}toast(n+' eklendi.')})};
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;if('x'in d)$('#dlg').close();else if(d.new)N[d.new]();else if(d.d){S.date=d.d=='0'?TODAY:shift(S.date,+d.d);draw()}else if(d.edit){const x=S.m.find(y=>y.id==d.edit);move(x.kind,x)}else if(d.bank){S.bank=d.bank;pick.clear();draw()}else if(d.close)closeDay(+d.close);else if(d.add)add(d.add,d.s);else if(b.id=='pay')pay()});
+$('#main').addEventListener('change',e=>{const t=e.target,d=t.dataset;if(t.id=='store'){S.store=+t.value;draw()}else if(t.id=='all'){pick=new Set(t.checked?pending(S.bank).map(x=>x.id):[]);draw()}else if(d.pick){t.checked?pick.add(+d.pick):pick.delete(+d.pick);draw()}else if(d.perm){S.people[d.perm].p[d.s]=+t.value;save();toast('Yetki güncellendi.')}});
+$('#main').addEventListener('input',e=>{const k=e.target.id;if(/^f(q|kind|method|bank|from|to)$/.test(k)){S.f[k.slice(1)]=e.target.value;results();save()}});
+addEventListener('hashchange',()=>{pick.clear();draw();scrollTo(0,0)});
+const start=d=>{S=d&&d.m?d:seed();draw()};
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data);
+}
+</script></body></html>

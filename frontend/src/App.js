@@ -70,6 +70,8 @@ const AssistantDiagnosticsPage = lazy(
   () => import(/* webpackChunkName: "admin-assistant" */ './pages/AssistantDiagnosticsPage')
 );
 
+const GunlukLayout = lazy(() => import(/* webpackChunkName: "admin-gunluk" */ './pages/gunluk/GunlukLayout'));
+
 // Store pages
 const HomePage = lazy(() => import(/* webpackChunkName: "store" */ './pages/store/HomePage'));
 const CategoryPage = lazy(() => import(/* webpackChunkName: "store" */ './pages/store/CategoryPage'));
@@ -263,7 +265,16 @@ function StoreRoutes() {
   );
 }
 
-function AdminRoutes({ authed, role }) {
+/** Where a signed-in user starts, and where a page closed to their role sends them. */
+const homeFor = (role) => {
+  if (role === 'ADMIN') return '/';
+  if (role === 'FINANCE') return '/gunluk';
+  if (role === 'STOCK_IN' || role === 'STOCK_OUT') return '/stock';
+  return '/login';
+};
+
+export function AdminRoutes({ authed, role }) {
+  const home = authed ? homeFor(role) : '/login';
   return (
     <Suspense fallback={<RouteFallback />}>
       <Routes>
@@ -274,13 +285,7 @@ function AdminRoutes({ authed, role }) {
         <Route path="/" element={<AdminLayout />}>
           <Route
             index
-            element={
-              authed && role === 'ADMIN' ? (
-                <Dashboard />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <Dashboard /> : <Navigate to={home} replace />}
           />
           <Route
             path="drivers"
@@ -288,49 +293,25 @@ function AdminRoutes({ authed, role }) {
               authed && (role === 'ADMIN' || role === 'STOCK_IN' || role === 'STOCK_OUT') ? (
                 <Fleet />
               ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
+                <Navigate to={home} replace />
               )
             }
           />
           <Route
             path="warehouses"
-            element={
-              authed && role === 'ADMIN' ? (
-                <Warehouses />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <Warehouses /> : <Navigate to={home} replace />}
           />
           <Route
             path="products"
-            element={
-              authed && role === 'ADMIN' ? (
-                <Products />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <Products /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/product-sets"
-            element={
-              authed && role === 'ADMIN' ? (
-                <ProductSets />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <ProductSets /> : <Navigate to={home} replace />}
           />
           <Route
             path="categories"
-            element={
-              authed && role === 'ADMIN' ? (
-                <Categories />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <Categories /> : <Navigate to={home} replace />}
           />
           <Route
             path="stock"
@@ -338,19 +319,13 @@ function AdminRoutes({ authed, role }) {
               authed && ['ADMIN', 'STOCK_IN', 'STOCK_OUT'].includes(role) ? (
                 <Stock />
               ) : (
-                <Navigate to="/login" replace />
+                <Navigate to={home} replace />
               )
             }
           />
           <Route
             path="stock-imports"
-            element={
-              authed && role === 'ADMIN' ? (
-                <StockImportHistory />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <StockImportHistory /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin-settings"
@@ -358,7 +333,7 @@ function AdminRoutes({ authed, role }) {
               authed && role === 'ADMIN' ? (
                 <AdminSettings allowedTabs={['users']} />
               ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
+                <Navigate to={home} replace />
               )
             }
           />
@@ -368,7 +343,7 @@ function AdminRoutes({ authed, role }) {
               authed && role === 'ADMIN' ? (
                 <AdminSettings allowedTabs={['brand']} />
               ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
+                <Navigate to={home} replace />
               )
             }
           />
@@ -378,270 +353,121 @@ function AdminRoutes({ authed, role }) {
               authed && role === 'ADMIN' ? (
                 <AdminSettings allowedTabs={['color']} />
               ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
+                <Navigate to={home} replace />
               )
             }
           />
           <Route
             path="desi"
-            element={
-              authed && role === 'ADMIN' ? (
-                <DesiCalculator />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <DesiCalculator /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/audit/:entityType/:entityId"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminAuditDetails />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminAuditDetails /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/notifications"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminNotifications />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminNotifications /> : <Navigate to={home} replace />}
           />
           <Route
             path="warehouses/:warehouseId/activity"
-            element={
-              authed && role === 'ADMIN' ? (
-                <WarehouseActivity />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <WarehouseActivity /> : <Navigate to={home} replace />}
           />
           {/* E-commerce admin */}
           <Route
             path="admin/orders"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminOrders />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminOrders /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/returns"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminReturns />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminReturns /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/delivery-receipts"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminDeliveryReceipts />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminDeliveryReceipts /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/cms"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminCms />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminCms /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/site-settings"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminSiteSettings />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminSiteSettings /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/customers"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminCustomers />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminCustomers /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/payments"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminPayments />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminPayments /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/payment-gateways"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminPaymentGateways />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminPaymentGateways /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/coupons"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminCoupons />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminCoupons /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/invoices"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminInvoices />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminInvoices /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/stock-movements"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminStockMovements />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminStockMovements /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/cargo-providers"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminCargoProviders />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminCargoProviders /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/support-tickets"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminSupportTickets />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminSupportTickets /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/reviews"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminReviews />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminReviews /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/contact-messages"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminContactMessages />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminContactMessages /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/sales-dashboard"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminSalesDashboard />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminSalesDashboard /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/help"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AdminHelp />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AdminHelp /> : <Navigate to={home} replace />}
+          />
+          {/* Günlük: one route, GunlukLayout picks the page (pages/gunluk/gunlukPages.js) */}
+          <Route
+            path="gunluk/*"
+            element={authed && homeFor(role) !== '/login' ? <GunlukLayout /> : <Navigate to={home} replace />}
           />
           {/* Cezeri v2: assistant management + observability */}
           <Route
             path="admin/assistant/documents"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AssistantDocumentsPage />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AssistantDocumentsPage /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/assistant/dashboard"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AssistantDashboardPage />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AssistantDashboardPage /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/assistant/logs"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AssistantLogsPage />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AssistantLogsPage /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/assistant/settings"
-            element={
-              authed && role === 'ADMIN' ? (
-                <AssistantSettingsPage />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
-            }
+            element={authed && role === 'ADMIN' ? <AssistantSettingsPage /> : <Navigate to={home} replace />}
           />
           <Route
             path="admin/assistant/diagnostics"
             element={
-              authed && role === 'ADMIN' ? (
-                <AssistantDiagnosticsPage />
-              ) : (
-                <Navigate to={authed ? '/stock' : '/login'} replace />
-              )
+              authed && role === 'ADMIN' ? <AssistantDiagnosticsPage /> : <Navigate to={home} replace />
             }
           />
         </Route>

@@ -6,7 +6,8 @@ package com.warehouse.enums;
 public enum RoleName {
     ADMIN,
     STOCK_IN,    // Can only add stock
-    STOCK_OUT;   // Can only remove stock
+    STOCK_OUT,   // Can only remove stock
+    FINANCE;     // Günlük only; no warehouse screens
 
     public String asAuthority() {
         return "ROLE_" + name();

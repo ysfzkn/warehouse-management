@@ -3,6 +3,7 @@ package com.warehouse.service.impl;
 import com.warehouse.entity.User;
 import com.warehouse.entity.UserRole;
 import com.warehouse.repository.UserRepository;
+import com.warehouse.repository.ledger.BranchGrantRepository;
 import com.warehouse.service.UserService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,10 +25,13 @@ public class UserServiceImpl implements UserService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final BranchGrantRepository branchGrantRepository;
 
-    public UserServiceImpl(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+    public UserServiceImpl(UserRepository userRepository, PasswordEncoder passwordEncoder,
+                           BranchGrantRepository branchGrantRepository) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.branchGrantRepository = branchGrantRepository;
     }
 
     @Override
@@ -70,6 +74,11 @@ public class UserServiceImpl implements UserService {
                 });
         user.setRole(role);
         userRepository.save(user);
+        if (role == UserRole.ADMIN) {
+            // Hidden and not editable while the person is an admin; kept, they would silently
+            // come back into force on a later demotion.
+            branchGrantRepository.deleteByUserId(userId);
+        }
         logger.info("User role changed successfully");
     }
 
@@ -90,6 +99,8 @@ public class UserServiceImpl implements UserService {
     @Override
     public void deleteUser(Long userId) {
         logger.info("Deleting user with id: {}", userId);
+        // The database cascades this too; done here so it does not depend on the schema.
+        branchGrantRepository.deleteByUserId(userId);
         userRepository.deleteById(userId);
         logger.info("User deleted successfully with id: {}", userId);
     }

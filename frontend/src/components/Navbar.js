@@ -4,13 +4,41 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { useWorkspace, domainForPath } from './WorkspaceContext';
 
+/** Workspaces in the top-bar switcher. `brand` is the title next to the logo. */
+const WORKSPACE_VIEWS = {
+  WMS: {
+    label: 'Depo',
+    title: 'Depo Yönetimi',
+    icon: 'fa-warehouse',
+    home: '/',
+    brand: 'Depo Yönetim Sistemi',
+    shortBrand: 'DYS',
+  },
+  ECOM: {
+    label: 'E-Ticaret',
+    title: 'E-Ticaret Yönetimi',
+    icon: 'fa-store',
+    home: '/admin/sales-dashboard',
+    brand: 'E-Ticaret Yönetimi',
+    shortBrand: 'ETY',
+  },
+  GUNLUK: {
+    label: 'Günlük',
+    title: 'Mağaza gelir ve giderleri',
+    icon: 'fa-book',
+    home: '/gunluk',
+    brand: 'Yönetim Paneli',
+    shortBrand: 'YP',
+  },
+};
+
 const Navbar = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { workspace, setWorkspace, isWms, isEcom, locked } = useWorkspace();
+  const { workspace, setWorkspace, isWms, isEcom, isGunluk, available } = useWorkspace();
   const [lowStockCount, setLowStockCount] = useState(0);
   const [unreadCount, setUnreadCount] = useState(0); // active workspace unread
-  const [otherUnread, setOtherUnread] = useState(0); // the other workspace's unread
+  const [domainUnread, setDomainUnread] = useState({ WMS: 0, ECOM: 0 }); // switcher badges; GUNLUK has no feed
   const [notifications, setNotifications] = useState([]);
   const [showNotif, setShowNotif] = useState(false);
   const [showUserDropdown, setShowUserDropdown] = useState(false);
@@ -28,9 +56,7 @@ const Navbar = () => {
   // so the SSE handler and the notification loader don't need to re-subscribe.
   const workspaceRef = useRef(workspace);
   const countsRef = useRef({ WMS: 0, ECOM: 0 });
-  // Per-domain unread for the switcher badges (active = unreadCount, other = otherUnread).
-  const wmsUnread = isWms ? unreadCount : otherUnread;
-  const ecomUnread = isEcom ? unreadCount : otherUnread;
+  const brand = WORKSPACE_VIEWS[workspace];
 
   const isJwtExpired = useCallback((token) => {
     try {
@@ -48,7 +74,7 @@ const Navbar = () => {
 
   const loadNotifications = useCallback(
     async ({ page = 0, reset = false, silent = false, signal = null } = {}) => {
-      if (role !== 'ADMIN') return;
+      if (role !== 'ADMIN' || workspaceRef.current === 'GUNLUK') return;
       if (!silent && notifLoadingRef.current && !reset) return;
       if (silent && notifRefreshingRef.current && !reset) return;
       if (silent) {
@@ -140,29 +166,31 @@ const Navbar = () => {
   // reflect the cached per-domain unread counts immediately.
   useEffect(() => {
     workspaceRef.current = workspace;
+    if (workspace === 'GUNLUK') setShowNotif(false); // no feed there; browser Back can leave it open
     if (role === 'ADMIN') {
       setUnreadCount(countsRef.current[workspace] || 0);
-      setOtherUnread(countsRef.current[workspace === 'WMS' ? 'ECOM' : 'WMS'] || 0);
+      setDomainUnread(countsRef.current);
       loadNotifications({ page: 0, reset: true, silent: true }).catch(() => {});
     }
   }, [workspace, role, loadNotifications]);
 
   // Auto-switch the workspace to match the page being viewed (e.g. opening an
   // order from a deep link puts you in the E-Ticaret workspace). Shared pages
-  // (settings, assistant, catalog) leave the current workspace untouched.
+  // (settings, assistant, catalog) leave the current workspace untouched, except Günlük: it has
+  // no notifications or product menu, so on a shared page both would be missing.
   useEffect(() => {
-    if (locked) return;
-    const d = domainForPath(location.pathname);
-    if (d && d !== workspace) setWorkspace(d);
+    const d = domainForPath(location.pathname) || (isGunluk ? 'WMS' : null);
+    if (d && d !== workspace && available.includes(d)) setWorkspace(d);
+    // `available` grows when a stock user's Günlük grant arrives after the first render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [location.pathname]);
+  }, [location.pathname, available]);
 
   // Explicit workspace switch from the top-bar toggle — jump to that workspace's home.
   const switchWorkspace = useCallback(
     (ws) => {
       if (ws === workspace) return;
       setWorkspace(ws);
-      navigate(ws === 'WMS' ? '/' : '/admin/sales-dashboard');
+      navigate(WORKSPACE_VIEWS[ws].home);
     },
     [workspace, setWorkspace, navigate]
   );
@@ -187,6 +215,8 @@ const Navbar = () => {
       handleLogout();
       return;
     }
+    // The stream carries stock and order counters; the server refuses it to the Günlük-only role.
+    if (role === 'FINANCE') return;
 
     let es = null;
     let closed = false;
@@ -205,8 +235,7 @@ const Navbar = () => {
           };
           const ws = workspaceRef.current;
           const active = countsRef.current[ws] || 0;
-          const other = countsRef.current[ws === 'WMS' ? 'ECOM' : 'WMS'] || 0;
-          setOtherUnread(other);
+          setDomainUnread(countsRef.current);
           setUnreadCount((prev) => {
             if (active !== prev) loadNotifications({ page: 0, reset: true, silent: true }).catch(() => {});
             return active;
@@ -560,6 +589,7 @@ const Navbar = () => {
                 {role === 'ADMIN' && 'Yönetici'}
                 {role === 'STOCK_IN' && 'Stok Giriş Sorumlusu'}
                 {role === 'STOCK_OUT' && 'Stok Çıkış Sorumlusu'}
+                {role === 'FINANCE' && 'Günlük Kullanıcısı'}
               </small>
             </div>
             <button
@@ -840,13 +870,38 @@ const Navbar = () => {
             margin-right: 0.5rem !important;
           }
         }
+
+        /* Üç alan düğmesi yazılarıyla birlikte dizüstü genişliğinde bildirim ve hesap
+           menüsünü ekran dışına itiyordu: bu aralıkta yalnızca ikon görünür. Depo alanında
+           yazılı hâli, kısa "admin" adıyla bile 1521px ister (ölçüldü); kalanı uzun adlara paydır. */
+        @media (min-width: 1200px) and (max-width: 1599.98px) {
+          .workspace-label {
+            display: none;
+          }
+        }
+
+        /* Telefonda yazılar üst çubuğu üç satıra çıkarıyordu. Düğme parmağa göre 44px kalır,
+           kutunun dolgusu kalkar ki çubuk yükselmesin. */
+        @media (max-width: 767.98px) {
+          .workspace-label {
+            display: none;
+          }
+          .workspace-switcher {
+            padding-block: 0 !important;
+          }
+          .workspace-switcher .btn {
+            justify-content: center;
+            min-width: 44px;
+            min-height: 44px;
+          }
+        }
       `}</style>
 
       <nav className="navbar navbar-expand-xl navbar-dark" style={navbarStyle}>
         <div className="container-fluid">
           <Link
             className="navbar-brand navbar-brand-custom d-flex align-items-center text-white"
-            to="/"
+            to={isGunluk ? brand.home : '/'}
             style={brandStyle}
           >
             <img
@@ -858,74 +913,64 @@ const Navbar = () => {
               alt="Logo"
               style={{ height: 32, marginRight: '0.75rem' }}
             />
-            <span className="d-none d-xl-inline">
-              {role === 'ADMIN' && isEcom ? 'E-Ticaret Yönetimi' : 'Depo Yönetim Sistemi'}
-            </span>
-            <span className="d-xl-none">{role === 'ADMIN' && isEcom ? 'ETY' : 'DYS'}</span>
+            <span className="d-none d-xl-inline">{brand.brand}</span>
+            <span className="d-xl-none">{brand.shortBrand}</span>
           </Link>
 
-          {/* ── Workspace switcher (Depo ⇄ E-Ticaret) — compact segmented pill ── */}
-          {role === 'ADMIN' && !locked && (
+          {/* ── Workspace switcher (Depo ⇄ E-Ticaret ⇄ Günlük) — compact segmented pill ── */}
+          {available.length > 1 && (
             <div
-              className="d-inline-flex align-items-center ms-2 ms-xl-3 p-1"
+              className="workspace-switcher d-inline-flex align-items-center ms-2 ms-xl-3 p-1"
               role="group"
               aria-label="Çalışma alanı"
               style={{ background: 'rgba(255,255,255,0.14)', borderRadius: 999, gap: 2 }}
             >
-              {[
-                {
-                  key: 'WMS',
-                  label: 'Depo',
-                  icon: 'fa-warehouse',
-                  active: isWms,
-                  badge: !isWms ? wmsUnread : 0,
-                },
-                {
-                  key: 'ECOM',
-                  label: 'E-Ticaret',
-                  icon: 'fa-store',
-                  active: isEcom,
-                  badge: !isEcom ? ecomUnread : 0,
-                },
-              ].map((w) => (
-                <button
-                  key={w.key}
-                  type="button"
-                  onClick={() => switchWorkspace(w.key)}
-                  title={w.key === 'WMS' ? 'Depo Yönetimi' : 'E-Ticaret Yönetimi'}
-                  className="btn btn-sm border-0 position-relative d-inline-flex align-items-center"
-                  style={{
-                    borderRadius: 999,
-                    padding: '5px 14px',
-                    whiteSpace: 'nowrap',
-                    fontWeight: 600,
-                    fontSize: 13,
-                    lineHeight: 1.2,
-                    transition: 'background 0.15s, color 0.15s',
-                    background: w.active ? '#fff' : 'transparent',
-                    color: w.active ? '#1e3a8a' : 'rgba(255,255,255,0.85)',
-                    boxShadow: w.active ? '0 1px 4px rgba(0,0,0,0.18)' : 'none',
-                  }}
-                >
-                  <i className={`fas ${w.icon} me-2`} style={{ fontSize: 12 }} />
-                  {w.label}
-                  {w.badge > 0 && (
-                    <span
-                      className="badge rounded-pill bg-danger"
-                      style={{ fontSize: 9, marginLeft: 6, padding: '2px 5px' }}
-                    >
-                      {w.badge}
-                    </span>
-                  )}
-                </button>
-              ))}
+              {available.map((key) => {
+                const { label, title, icon } = WORKSPACE_VIEWS[key];
+                const active = key === workspace;
+                const unread = active ? 0 : domainUnread[key] || 0;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => switchWorkspace(key)}
+                    title={title}
+                    aria-label={unread > 0 ? `${label}, ${unread} okunmamış bildirim` : label}
+                    aria-pressed={active}
+                    className="btn btn-sm border-0 position-relative d-inline-flex align-items-center"
+                    style={{
+                      borderRadius: 999,
+                      padding: '5px 14px',
+                      whiteSpace: 'nowrap',
+                      fontWeight: 600,
+                      fontSize: 13,
+                      lineHeight: 1.2,
+                      transition: 'background 0.15s, color 0.15s',
+                      background: active ? '#fff' : 'transparent',
+                      color: active ? '#1e3a8a' : 'rgba(255,255,255,0.85)',
+                      boxShadow: active ? '0 1px 4px rgba(0,0,0,0.18)' : 'none',
+                    }}
+                  >
+                    <i className={`fas ${icon}`} style={{ fontSize: 12 }} aria-hidden="true" />
+                    <span className="workspace-label ms-2">{label}</span>
+                    {unread > 0 && (
+                      <span
+                        className="badge rounded-pill bg-danger"
+                        style={{ fontSize: 9, marginLeft: 6, padding: '2px 5px' }}
+                      >
+                        {unread}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           )}
 
           {/* Bildirim + hesap: her zaman görünür (hamburger dışında). Masaüstünde
               order-xl-last ile en sağa; mobil/tablette toggler'ın hemen solunda. */}
           <div className="d-flex align-items-center position-relative mobile-user-actions order-xl-last ms-auto ms-xl-0">
-            {role === 'ADMIN' && (
+            {role === 'ADMIN' && !isGunluk && (
               <div className="position-relative me-3">
                 <button
                   className="btn btn-link text-white position-relative"
@@ -1002,7 +1047,20 @@ const Navbar = () => {
                 </li>
               )}
 
-              {role === 'ADMIN' && (
+              {isGunluk && (
+                <li className="nav-item">
+                  <Link
+                    className="nav-link nav-link-custom text-white"
+                    to="/gunluk"
+                    style={navLinkStyle('/gunluk')}
+                  >
+                    <i className="fas fa-book me-2"></i>
+                    Günlük
+                  </Link>
+                </li>
+              )}
+
+              {role === 'ADMIN' && !isGunluk && (
                 <li className="nav-item dropdown">
                   <button
                     // bg-transparent Bootstrap'te background-color:transparent !important; inline
@@ -1146,7 +1204,7 @@ const Navbar = () => {
                 </li>
               )}
 
-              {(role !== 'ADMIN' || isWms) && (
+              {isWms && (
                 <li className="nav-item">
                   <Link
                     className="nav-link nav-link-custom text-white position-relative d-inline-flex align-items-center"

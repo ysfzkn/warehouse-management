@@ -1,0 +1,975 @@
+/* Günlük modülü. Renkler yalnızca design-tokens.css değişkenlerinden gelir.
+   Panelin kök yazı boyu 16px'in altında; onaylı taslaktaki okunurluk için ölçüler px. */
+
+.gunluk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-5);
+  max-width: 1240px;
+  margin: 0 auto;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.gunluk h1 {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.15;
+}
+
+.gunluk h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+/* ── Alt menü: dar ekranda sayfa değil, menü kendi içinde kayar ── */
+.gunluk-nav {
+  display: flex;
+  gap: var(--sp-1);
+  overflow-x: auto;
+  /* Çubuk açık sekmenin alt çizgisini örtüyordu; parmakla ve sekme tuşuyla kaymaya devam eder. */
+  scrollbar-width: none;
+  padding: var(--sp-1) var(--sp-1) 0;
+  border-bottom: 1px solid var(--color-gray-200);
+}
+
+.gunluk-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.gunluk-nav a {
+  flex: none;
+  padding: 10px 14px;
+  border-bottom: 3px solid transparent;
+  color: var(--text-secondary);
+  font-size: 15px;
+  font-weight: var(--font-semibold);
+  text-decoration: none;
+}
+
+.gunluk-nav a:hover {
+  color: var(--text-primary);
+}
+
+.gunluk-nav a[aria-current] {
+  border-color: var(--color-primary-600);
+  color: var(--color-primary-600);
+}
+
+/* ── Ortak parçalar ── */
+.gunluk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.gunluk-card {
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--color-gray-200);
+  border-radius: 14px;
+  background: var(--surface-card);
+}
+
+.gunluk-muted {
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.gunluk-num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Yeşil ve kırmızı yalnızca gelir ve gider rakamlarında kullanılır. */
+.gunluk-in {
+  color: var(--color-success-text);
+}
+
+.gunluk-out {
+  color: var(--color-error-text);
+}
+
+.gunluk-tag {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--color-gray-100);
+  color: var(--color-gray-700);
+  font-size: 13px;
+  font-weight: var(--font-semibold);
+  white-space: nowrap;
+}
+
+.gunluk-tag-wait {
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+}
+
+.gunluk-tag-done {
+  background: var(--color-success-bg);
+  color: var(--color-success-text);
+}
+
+/* Geniş tablo kendi kutusunda kayar, sayfa kaymaz. */
+.gunluk-scroll {
+  overflow-x: auto;
+}
+
+.gunluk .btn,
+.gunluk .form-control,
+.gunluk .form-select {
+  min-height: 44px;
+  font-size: 16px;
+}
+
+/* index.css'in dolgusu okun yerini de kapatıyor, uzun ad okun altına giriyordu. */
+.gunluk .form-select {
+  padding-right: 40px;
+}
+
+.gunluk-loading {
+  display: grid;
+  gap: var(--sp-5);
+}
+
+.gunluk-loading .skeleton {
+  height: 160px;
+}
+
+.gunluk-loading .skeleton:first-of-type {
+  height: 44px;
+}
+
+@media (max-width: 760px) {
+  .gunluk h1 {
+    font-size: 24px;
+  }
+}
+
+/* ── Satırlar, alanlar ve tablolar ── */
+.gunluk p,
+.gunluk ul {
+  margin: 0;
+}
+
+.gunluk ul {
+  padding: 0;
+  list-style: none;
+}
+
+.gunluk-grow {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gunluk-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--sp-5);
+}
+
+.gunluk-lines li {
+  /* Gizli yazıların konum kutusu; yoksa sayfayı yana kaydırabilirler. */
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-gray-100);
+}
+
+.gunluk-lines li > :first-child {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gunluk-cash {
+  font-weight: var(--font-semibold);
+}
+
+.gunluk-lines + .btn,
+.gunluk-lines + p {
+  margin-top: var(--sp-3);
+}
+
+.gunluk .gunluk-row-btn {
+  font-size: 14px;
+}
+
+.gunluk .gunluk-empty {
+  padding: var(--sp-4) 0;
+  color: var(--text-secondary);
+}
+
+.gunluk-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) 26px;
+  font-size: 15px;
+}
+
+.gunluk .gunluk-error {
+  color: var(--color-error-text);
+  font-size: 14px;
+  font-weight: var(--font-semibold);
+}
+
+.gunluk-note {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--color-primary-50);
+  font-size: 15px;
+}
+
+.gunluk .gunluk-skeleton {
+  height: 160px;
+}
+
+/* Yetki tablosu: kişi sütunu ve mağaza adları yerinde kalır, seçimler altlarından kayar. */
+.gunluk-grants {
+  max-height: 70vh;
+  margin: var(--sp-3) 0;
+  overflow-y: auto;
+  scroll-padding: 48px 0 0 180px;
+}
+
+.gunluk-grants table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 15px;
+}
+
+.gunluk-grants th,
+.gunluk-grants td {
+  position: relative;
+  min-width: 164px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--color-gray-100);
+  background: var(--surface-card);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.gunluk-grants thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: var(--font-semibold);
+}
+
+.gunluk-grants th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 180px;
+  min-width: 120px;
+  max-width: 180px;
+  border-right: 1px solid var(--color-gray-200);
+}
+
+.gunluk-grants thead th:first-child {
+  z-index: 2;
+}
+
+/* ── Bugün: özet, defter ve kasalar ── */
+.gunluk-day-tools {
+  margin-left: auto;
+}
+
+.gunluk-day-tools .form-select {
+  width: auto;
+  max-width: 100%;
+}
+
+.gunluk-day {
+  position: relative;
+  min-width: 0;
+}
+
+.gunluk-day-body,
+.gunluk-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-5);
+}
+
+/* Yenilenirken içerik yerinden oynamasın diye akışın dışında durur. */
+.gunluk-refreshing {
+  position: absolute;
+  top: -14px;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  text-align: center;
+  pointer-events: none;
+}
+
+.gunluk-stale {
+  opacity: 0.45;
+}
+
+.gunluk-sum {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 0;
+}
+
+.gunluk-sum > div {
+  padding: 18px 22px;
+}
+
+.gunluk-sum > div + div {
+  border-left: 1px solid var(--color-gray-200);
+}
+
+.gunluk-sum strong {
+  display: block;
+  font-size: clamp(20px, 3.4vw, 34px);
+  line-height: 1.2;
+}
+
+.gunluk-sum > .gunluk-where {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--color-gray-200);
+  border-left: 0;
+}
+
+.gunluk-split {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  margin: 10px 0 12px;
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.gunluk-where .gunluk-keys i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 7px;
+  border-radius: 3px;
+}
+
+.gunluk-method-CASH {
+  background: var(--color-primary-900);
+}
+
+.gunluk-method-CARD {
+  background: var(--color-primary-500);
+}
+
+.gunluk-method-TRANSFER {
+  background: var(--color-gray-500);
+}
+
+.gunluk-book {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 0;
+  overflow: hidden;
+}
+
+.gunluk-book > section + section {
+  border-left: 1px solid var(--color-gray-200);
+}
+
+.gunluk-column-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--color-gray-200);
+}
+
+.gunluk-column-head .gunluk-num {
+  margin-left: auto;
+  font-size: 18px;
+  font-weight: var(--font-bold);
+}
+
+.gunluk .gunluk-book .gunluk-empty,
+.gunluk .gunluk-column-note {
+  padding: var(--sp-5) 18px;
+}
+
+.gunluk-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 11px 18px;
+  border: 0;
+  border-bottom: 1px solid var(--color-gray-100);
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+
+button.gunluk-row:hover {
+  background: var(--color-gray-50);
+}
+
+/* Satırın odak halkası, taşmayı gizleyen kartta kesilmesin. */
+button.gunluk-row:focus-visible {
+  outline: 3px solid var(--color-primary-500);
+  outline-offset: -3px;
+  box-shadow: none;
+}
+
+.gunluk-row b {
+  font-weight: var(--font-semibold);
+}
+
+.gunluk-row span > b {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+/* Kartın içindeki satırlar kartın kenar boşluğuna hizalanır. */
+.gunluk-two .gunluk-row {
+  padding-inline: 0;
+}
+
+.gunluk-rows + .btn,
+.gunluk-rows + p,
+.gunluk-card p + .btn {
+  margin-top: var(--sp-3);
+}
+
+.gunluk-under {
+  display: block;
+}
+
+.gunluk-lines li > .gunluk-line-below {
+  flex: 1 0 100%;
+}
+
+.gunluk-moves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-4);
+}
+
+.gunluk-moves .gunluk-row-btn {
+  padding-inline: 0;
+}
+
+/* Seçenekleri açık duran tek seçim */
+.gunluk-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+.gunluk-choices label {
+  position: relative;
+  text-align: center;
+}
+
+.gunluk-choices input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.gunluk-choices span {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  min-height: 46px;
+  padding: var(--sp-1);
+  border: 1px solid var(--color-gray-300);
+  border-radius: 10px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.gunluk-choices input:checked + span {
+  border-color: var(--color-primary-600);
+  background: var(--color-primary-50);
+  box-shadow: inset 0 0 0 1px var(--color-primary-600);
+  color: var(--color-primary-700);
+}
+
+.gunluk-choices input:focus-visible + span {
+  box-shadow: var(--focus-ring);
+}
+
+.gunluk-choices input:disabled + span {
+  opacity: 0.6;
+}
+
+.gunluk [aria-invalid='true'] .gunluk-choices span {
+  border-color: var(--color-error);
+}
+
+/* ── Banka takibi ── */
+.gunluk-banks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--sp-3);
+}
+
+.gunluk-bank {
+  min-width: 0;
+  padding: var(--sp-4);
+  border: 2px solid var(--color-gray-200);
+  border-radius: 14px;
+  background: var(--surface-card);
+  color: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.gunluk-bank[aria-pressed='true'] {
+  border-color: var(--color-primary-600);
+  background: var(--color-primary-50);
+}
+
+.gunluk-bank strong,
+.gunluk-bank .gunluk-muted {
+  display: block;
+}
+
+.gunluk-bank strong {
+  font-size: 24px;
+}
+
+/* Uzun listede kayarken seçilen toplam ve düğme görünür kalır. */
+.gunluk-pick-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: -18px -18px 0;
+  padding: 14px 18px 10px;
+  border-radius: 14px 14px 0 0;
+  background: var(--surface-card);
+}
+
+.gunluk-table {
+  width: 100%;
+  margin-top: var(--sp-2);
+  border-collapse: collapse;
+  font-size: 15px;
+}
+
+.gunluk-table th,
+.gunluk-table td {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--color-gray-100);
+}
+
+.gunluk-table td {
+  height: 48px;
+}
+
+.gunluk-table th {
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: var(--font-semibold);
+}
+
+.gunluk-table .gunluk-right {
+  text-align: right;
+}
+
+.gunluk-table s {
+  color: var(--text-secondary);
+}
+
+.gunluk-name {
+  overflow-wrap: anywhere;
+}
+
+.gunluk .gunluk-cell-btn {
+  padding: 0;
+  font-size: 15px;
+  text-align: left;
+}
+
+.gunluk .gunluk-narrow {
+  display: none;
+}
+
+/* Kutunun kendisi küçük, basılan yer parmağa göre. */
+.gunluk-pick {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: 0 -11px;
+  cursor: pointer;
+}
+
+.gunluk .form-check-input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  border: 2px solid var(--color-gray-500);
+}
+
+.gunluk .form-check-input:is(:checked, :indeterminate) {
+  border-color: var(--color-primary-600);
+}
+
+.gunluk .form-check-input:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+/* Klavyeyle yukarı dönerken odaktaki satır yapışkan çubuğun altında kalmasın. */
+.gunluk-pick-bar ~ .gunluk-scroll :is(input, button) {
+  scroll-margin-top: 90px;
+}
+
+.gunluk-range {
+  align-items: start;
+  margin-bottom: var(--sp-3);
+}
+
+/* Esneyen satırda tek başına bir satır kaplayan yazı */
+.gunluk-line {
+  flex: 1 0 100%;
+}
+
+.gunluk-pages {
+  margin-top: var(--sp-3);
+}
+
+.gunluk-pages .page-link {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+/* ── Giderler ── */
+.gunluk-period {
+  margin-bottom: 0;
+}
+
+/* Düğme, etiketlerin değil tarih alanlarının hizasında durur. */
+.gunluk-period .btn {
+  margin-top: 28px;
+}
+
+.gunluk .gunluk-spent {
+  margin: var(--sp-2) 0;
+}
+
+.gunluk-spent li {
+  display: grid;
+  /* Tutar sütunu sabittir; yazıya göre değişseydi her çubuk başka ölçekte çizilirdi. */
+  grid-template-columns: 160px minmax(0, 1fr) 190px;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 7px 0;
+}
+
+.gunluk-spent li > .gunluk-num {
+  text-align: right;
+}
+
+.gunluk-spent li > div > div {
+  height: 16px;
+  border-radius: 4px;
+  background: var(--color-primary-500);
+}
+
+.gunluk-spent li > div > .gunluk-spent-commission {
+  background: var(--color-gray-500);
+}
+
+.gunluk-row.gunluk-row-day {
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+}
+
+/* Başka yılın günü "25 Ara / 2025" diye iki satıra iner. */
+.gunluk-row-day > .gunluk-num:first-child {
+  white-space: normal;
+}
+
+.gunluk-rows-flush .gunluk-row {
+  padding-inline: 0;
+}
+
+/* ── Tüm hareketler: süzgeçler ── */
+.gunluk-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  align-items: start;
+  gap: var(--sp-3);
+}
+
+.gunluk-filters .gunluk-line {
+  grid-column: 1 / -1;
+}
+
+/* Geniş ekranda bütün süzgeçler görünür; düğme yalnızca telefondadır. */
+.gunluk-more {
+  display: contents;
+}
+
+.gunluk .gunluk-more-toggle {
+  display: none;
+}
+
+.gunluk-check {
+  display: flex;
+  align-items: center;
+  align-self: end;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.gunluk .gunluk-clear {
+  margin-top: var(--sp-2);
+  padding-inline: 0;
+}
+
+/* ── Pencereler: gövdeye çizilir, .gunluk kurallarını sınıfından alır ── */
+.gunluk.gunluk-overlay {
+  position: fixed;
+  inset: 0;
+  /* Üst çubuk ve menülerinin (1300) üstünde, oturum uyarısının (9998) altında. */
+  z-index: 1400;
+  align-content: center;
+  justify-items: center;
+  max-width: none;
+  margin: 0;
+  padding: var(--sp-3);
+  background: var(--surface-overlay);
+}
+
+body:has(.gunluk-overlay) {
+  overflow: hidden;
+}
+
+.gunluk-window {
+  width: min(520px, 100%);
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 16px;
+  outline: none;
+  background: var(--surface-card);
+  box-shadow: var(--shadow-xl);
+}
+
+.gunluk-window fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+  min-width: 0;
+  margin: 0;
+  padding: 22px;
+  border: 0;
+}
+
+.gunluk-window h2 {
+  overflow-wrap: anywhere;
+}
+
+.gunluk-actions {
+  justify-content: flex-end;
+}
+
+.gunluk-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+
+.gunluk-field > label,
+.gunluk-label {
+  font-size: 15px;
+  font-weight: var(--font-semibold);
+}
+
+.gunluk [aria-invalid='true'] {
+  border-color: var(--color-error);
+}
+
+.gunluk .gunluk-big {
+  min-height: 58px;
+  font-size: 28px;
+  font-weight: var(--font-bold);
+}
+
+.gunluk-history {
+  display: grid;
+  gap: var(--sp-2);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .gunluk-two,
+  .gunluk-book {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gunluk-sum > div {
+    padding: 14px 12px;
+  }
+
+  .gunluk-sum .gunluk-muted {
+    font-size: 13px;
+  }
+
+  .gunluk-book > section + section {
+    border-top: 8px solid var(--surface-bg);
+    border-left: 0;
+  }
+
+  /* Ekleme düğmeleri telefonda yan yana, tam genişlikte durur. */
+  .gunluk-day-tools {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .gunluk-day-tools .form-select {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  .gunluk-table th,
+  .gunluk-table td {
+    padding-inline: 6px;
+  }
+
+  .gunluk-table .gunluk-wide {
+    display: none;
+  }
+
+  .gunluk .gunluk-narrow {
+    display: block;
+  }
+
+  /* Beş rakam yerine dört; oran alt satıra inebilir ki "Hesaba geçen" ekranda kalsın. */
+  .gunluk-tight {
+    font-size: 14px;
+  }
+
+  .gunluk-tight th,
+  .gunluk-tight td {
+    padding-inline: 4px;
+    white-space: normal;
+  }
+
+  /* Tek başına kalan ekleme düğmesi yarım satırda durmasın. */
+  .gunluk-day-tools .btn:only-of-type {
+    grid-column: 1 / -1;
+  }
+
+  /* Adı ve tutarı üstte, çubuk altlarında tam genişlikte. */
+  .gunluk-spent li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .gunluk-spent li > div {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .gunluk-period .btn {
+    width: 100%;
+    margin-top: 0;
+  }
+
+  .gunluk-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Arama, tür ve kasa tam satır; tarihler ve kısa seçimler yan yana. */
+  .gunluk-filters > .gunluk-field:nth-child(-n + 2),
+  .gunluk-more > .gunluk-field:first-child,
+  .gunluk-check,
+  .gunluk .gunluk-more-toggle {
+    grid-column: 1 / -1;
+  }
+
+  .gunluk .gunluk-more-toggle {
+    display: block;
+  }
+
+  .gunluk-more:not(.gunluk-more-open) {
+    display: none;
+  }
+
+  .gunluk-pick-bar .btn-primary {
+    width: 100%;
+  }
+
+  .gunluk-pick-bar ~ .gunluk-scroll :is(input, button) {
+    scroll-margin-top: 190px;
+  }
+
+  /* Başlık üstte; altında seçim sayısı ve temizleme ya da iki tarih yan yana. */
+  .gunluk-pick-bar h2,
+  .gunluk-range h2 {
+    flex-basis: 100%;
+  }
+
+  .gunluk-range .gunluk-field {
+    flex: 1 1 130px;
+  }
+
+  .gunluk-grants {
+    scroll-padding-left: 120px;
+  }
+
+  .gunluk-grants th:first-child {
+    width: 120px;
+    max-width: 120px;
+  }
+}
+
+/* Üç büyük tutar yan yana sığmaz: alt alta, adı solda tutarı sağda. */
+@media (max-width: 480px) {
+  .gunluk-sum {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gunluk-sum > div:not(.gunluk-where) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 10px 16px;
+  }
+
+  .gunluk-sum > div + div {
+    border-top: 1px solid var(--color-gray-100);
+    border-left: 0;
+  }
+
+  .gunluk-sum > .gunluk-where {
+    padding: 14px 16px;
+  }
+
+  .gunluk-row {
+    grid-template-columns: 42px minmax(0, 1fr) auto;
+    padding-inline: 12px;
+  }
+}

@@ -391,6 +391,7 @@ const UserModal = ({ user, onClose, onSave, saving, error }) => {
                 <option value="ADMIN">Yönetici (Tam Yetki)</option>
                 <option value="STOCK_IN">Stok Giriş Sorumlusu</option>
                 <option value="STOCK_OUT">Stok Çıkış Sorumlusu</option>
+                <option value="FINANCE">Günlük Kullanıcısı</option>
               </select>
               <small className="text-muted d-block mt-1">
                 {form.role === 'ADMIN' && '✓ Tüm işlemleri yapabilir, Excel ile stok yükleyebilir'}
@@ -398,6 +399,8 @@ const UserModal = ({ user, onClose, onSave, saving, error }) => {
                   '✓ Sadece stok ekleme talebi oluşturabilir (Yönetici onayı gerekir)'}
                 {form.role === 'STOCK_OUT' &&
                   '✓ Sadece stok çıkarma talebi oluşturabilir (Yönetici onayı gerekir)'}
+                {form.role === 'FINANCE' &&
+                  '✓ Yalnızca Günlük ekranlarını görür. Mağaza yetkisini Günlük → Mağazalar ve yetkiler ekranından verin.'}
               </small>
             </div>
           </div>
@@ -439,6 +442,7 @@ const AdminSettings = ({ allowedTabs: allowedTabsProp }) => {
     if (r === 'ADMIN') return 'Yönetici';
     if (r === 'STOCK_IN') return 'Stok Giriş';
     if (r === 'STOCK_OUT') return 'Stok Çıkış';
+    if (r === 'FINANCE') return 'Günlük Kullanıcısı';
     return r || '-';
   };
 
@@ -1180,7 +1184,7 @@ const AdminSettings = ({ allowedTabs: allowedTabsProp }) => {
                           <td>{u.username}</td>
                           <td>
                             <span
-                              className={`badge ${u.role === 'ADMIN' ? 'bg-danger' : u.role === 'STOCK_IN' ? 'bg-success' : 'bg-warning'}`}
+                              className={`badge ${u.role === 'ADMIN' ? 'bg-danger' : u.role === 'STOCK_IN' ? 'bg-success' : u.role === 'FINANCE' ? 'bg-primary' : 'bg-warning'}`}
                             >
                               {roleLabel(u.role)}
                             </span>

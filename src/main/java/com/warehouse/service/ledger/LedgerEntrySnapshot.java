@@ -1,0 +1,59 @@
+package com.warehouse.service.ledger;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.warehouse.entity.ledger.Bank;
+import com.warehouse.entity.ledger.CashRegister;
+import com.warehouse.entity.ledger.ExpenseCategory;
+import com.warehouse.entity.ledger.LedgerEntry;
+import com.warehouse.enums.ledger.LedgerEntryType;
+import com.warehouse.enums.ledger.LedgerPaymentMethod;
+
+import java.math.BigDecimal;
+import java.util.Set;
+
+/**
+ * Bir hareketin geçmişe yazılan hâli. Mağaza kimlikleri, okuyanın görmediği kasanın adını
+ * gizlemek içindir. Tarih metin olarak tutulur ki JSON'da {@code 2026-12-28} görünsün.
+ */
+record LedgerEntrySnapshot(LedgerEntryType type, LedgerPaymentMethod method, String date, BigDecimal amount,
+                           Long registerId, String registerName, Long registerBranchId,
+                           Long counterRegisterId, String counterRegisterName, Long counterBranchId,
+                           Long bankId, String bankName, Long categoryId, String categoryName,
+                           String description) {
+
+    /** Görülmeyen mağazanın kasa adı yerine yazılan metin. */
+    static final String HIDDEN_BRANCH = "Başka mağaza";
+
+    static LedgerEntrySnapshot of(LedgerEntry entry) {
+        CashRegister register = entry.getRegister();
+        CashRegister counter = entry.getCounterRegister();
+        Bank bank = entry.getBank();
+        ExpenseCategory category = entry.getCategory();
+        return new LedgerEntrySnapshot(entry.getType(), entry.getMethod(), entry.getEntryDate().toString(),
+                entry.getAmount().setScale(LedgerAmounts.DECIMALS),
+                register == null ? null : register.getId(), register == null ? null : register.getName(),
+                register == null ? null : register.getBranch().getId(),
+                counter == null ? null : counter.getId(), counter == null ? null : counter.getName(),
+                counter == null ? null : counter.getBranch().getId(),
+                bank == null ? null : bank.getId(), bank == null ? null : bank.getName(),
+                category == null ? null : category.getId(), category == null ? null : category.getName(),
+                entry.getDescription());
+    }
+
+    /** Geçmişten okunan bir hâlde görünmeyen mağazaların kasa adlarını gizler. */
+    static void hideRegisterNames(JsonNode snapshot, Set<Long> visibleBranchIds) {
+        if (snapshot instanceof ObjectNode node) {
+            hideRegisterName(node, "registerBranchId", "registerName", visibleBranchIds);
+            hideRegisterName(node, "counterBranchId", "counterRegisterName", visibleBranchIds);
+        }
+    }
+
+    private static void hideRegisterName(ObjectNode node, String branchField, String nameField,
+                                         Set<Long> visibleBranchIds) {
+        JsonNode branchId = node.path(branchField);
+        if (branchId.isNumber() && !visibleBranchIds.contains(branchId.longValue())) {
+            node.put(nameField, HIDDEN_BRANCH);
+        }
+    }
+}
