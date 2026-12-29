@@ -957,7 +957,6 @@ public class StockTransferServiceImpl implements StockTransferService {
         }
         StockTransfer transfer = lockTransferOrThrow(transferId);
         requireEditableHandover(transfer, request.getExpectedUpdatedAt());
-        refuseSets(request.getItems());
 
         Warehouse oldWarehouse = transfer.getSourceWarehouse();
         Warehouse newWarehouse = findWarehouseOrThrow(request.getSourceWarehouseId());
@@ -965,6 +964,15 @@ public class StockTransferServiceImpl implements StockTransferService {
         String oldSlipNo = transfer.getPaperSlipNo();
         String newSlipNo = request.getPaperSlipNo() == null ? oldSlipNo : request.getPaperSlipNo().trim();
         boolean slipChanged = !Objects.equals(oldSlipNo, newSlipNo);
+        List<StockTransferItem> oldItems = new ArrayList<>(getTransferItemsOrFallback(transfer));
+        // Mal aynı kalıyorsa kalemlere ait hiçbir engel aranmaz. Aransaydı iadesi olan ya da stok
+        // satırı silinmiş makbuzun yanlış numarası düzeltilemez, o numaralı asıl fiş girilemezdi.
+        boolean slipOnly = slipChanged && !warehouseChanged
+                && sameLines(oldWarehouse, oldItems, request.getItems());
+        if (!slipOnly) {
+            requireEditableLines(transfer);
+            refuseSets(request.getItems());
+        }
         if (slipChanged && transfer.getScheduledDeliveryAt() != null) {
             throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
                     BusinessMessages.SLIP_CANNOT_BE_PLANNED);
@@ -972,7 +980,8 @@ public class StockTransferServiceImpl implements StockTransferService {
         if (newSlipNo != null && (slipChanged || warehouseChanged)) {
             paperSlips.requireUnused(newWarehouse.getId(), newSlipNo, transferId);
         }
-        List<StockTransferItem> oldItems = new ArrayList<>(getTransferItemsOrFallback(transfer));
+        if (slipOnly) return correctSlip(transfer, newSlipNo, request.getReason());
+
         List<StockTransferItem> newItems = resolveHandoverLines(request.getItems(), transfer);
         openMissingRows(newWarehouse, newItems);
         Order order = lockOrderAndStock(transfer.getOrderId(),
@@ -1010,6 +1019,7 @@ public class StockTransferServiceImpl implements StockTransferService {
             throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
                     "Kaydedilecek bir değişiklik yok.");
         }
+        if (!contentsChanged) return correctSlip(transfer, newSlipNo, request.getReason());
 
         transfer.setSourceWarehouse(newWarehouse);
         if (slipChanged) writePaperSlip(transfer, newSlipNo);
@@ -1017,12 +1027,7 @@ public class StockTransferServiceImpl implements StockTransferService {
         stockTransferRepository.flush();
         List<String> changes = new ArrayList<>();
         if (warehouseChanged) changes.add("Depo: " + oldWarehouse.getName() + " → " + newWarehouse.getName());
-        if (slipChanged) changes.add("Fiş no: " + (oldSlipNo == null ? "-" : oldSlipNo) + " → " + newSlipNo);
-        if (!contentsChanged) {
-            // Mal aynı: stok, siparişin payı ve kalemin sakladığı eksik yeniden hesaplanmaz.
-            recordHandoverEdit(transfer, changes, "", request.getReason());
-            return stockTransferRepository.findByIdWithRelations(transferId).orElse(transfer);
-        }
+        if (slipChanged) changes.add(slipChange(oldSlipNo, newSlipNo));
         if (order != null) {
             // Stok farkından önce: yeni kalemlerin kapattığı pay, yeterlilik kontrolünde
             // siparişe ayrılmış görünmemeli.
@@ -1058,6 +1063,40 @@ public class StockTransferServiceImpl implements StockTransferService {
         logger.info("Handover contents edited. transferId={}, warehouseChanged={}", saved.getId(), warehouseChanged);
 
         return stockTransferRepository.findByIdWithRelations(saved.getId()).orElse(saved);
+    }
+
+    /** Yalnızca fiş no: stok, siparişin payı ve kalemin sakladığı eksik yeniden hesaplanmaz. */
+    private StockTransfer correctSlip(StockTransfer transfer, String newSlipNo, String reason) {
+        String change = slipChange(transfer.getPaperSlipNo(), newSlipNo);
+        writePaperSlip(transfer, newSlipNo);
+        // Aynı fişi o anda bir başkası girdiyse kayıt burada durur.
+        stockTransferRepository.flush();
+        recordHandoverEdit(transfer, List.of(change), "", reason);
+        return stockTransferRepository.findByIdWithRelations(transfer.getId()).orElse(transfer);
+    }
+
+    private static String slipChange(String before, String after) {
+        return "Fiş no: " + (before == null ? "-" : before) + " → " + after;
+    }
+
+    /**
+     * İstekteki kalemler makbuzda yazılı olanlarla aynı mı: ürün, stok satırı ve adet. Satırı silinmiş
+     * kalem numarasız durur; form onu normal depoda ürünün oradaki satırıyla gönderir. Emanet depoda
+     * bu aynı kalem sayılmaz, oradaki satır başka bir müşterinindir.
+     */
+    private static boolean sameLines(Warehouse warehouse, List<StockTransferItem> written,
+                                     List<ServiceHandoverRequest.Item> requested) {
+        Map<ProductRow, Integer> difference = new HashMap<>();
+        written.forEach(item -> difference.merge(
+                new ProductRow(item.getProduct().getId(), item.getStockId()), item.getQuantity(), Integer::sum));
+        for (ServiceHandoverRequest.Item line : requested) {
+            ProductRow row = new ProductRow(line.getProductId(), line.getStockId());
+            if (!difference.containsKey(row) && !isConsignment(warehouse)) {
+                row = new ProductRow(line.getProductId(), null);
+            }
+            difference.merge(row, -line.getQuantity(), Integer::sum);
+        }
+        return difference.values().stream().allMatch(units -> units == 0);
     }
 
     /** Düzeltmenin denetim kaydı ile yönetici bildirimi; kalemler yalnızca denetim kaydına yazılır. */
@@ -1204,10 +1243,7 @@ public class StockTransferServiceImpl implements StockTransferService {
         return raised;
     }
 
-    /**
-     * Düzenlemenin önkoşulları. Her biri, farkın kimsenin defterini bozmadan
-     * hesaplanamadığı bir durum.
-     */
+    /** Fiş no dahil her düzeltmenin önkoşulları. */
     private void requireEditableHandover(StockTransfer transfer, LocalDateTime expectedUpdatedAt) {
         if (transfer.getTransferType() != TransferType.CUSTOMER_DELIVERY) {
             throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
@@ -1222,6 +1258,19 @@ public class StockTransferServiceImpl implements StockTransferService {
             throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
                     "Bu çıkış henüz stoktan düşülmemiş; sevkiyat formundan düzenleyin.");
         }
+        if (expectedUpdatedAt != null && transfer.getUpdatedAt() != null
+                && !transfer.getUpdatedAt().withNano(0).equals(expectedUpdatedAt.withNano(0))) {
+            throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
+                    "Bu çıkış siz formu açtıktan sonra başka biri tarafından değiştirildi. "
+                            + "Kaydı yenileyip tekrar deneyin.");
+        }
+    }
+
+    /**
+     * Kalem ya da depo değişikliğinin önkoşulları. Her biri, farkın kimsenin defterini bozmadan
+     * hesaplanamadığı bir durum.
+     */
+    private void requireEditableLines(StockTransfer transfer) {
         if (transfer.getReturnedQuantity() != null && transfer.getReturnedQuantity() > 0) {
             // İade, kalem başına geri gelen adedi tutuyor. Kalem değişirse o adetlerin
             // hangi satıra ait olduğu belirsizleşir.
@@ -1237,12 +1286,6 @@ public class StockTransferServiceImpl implements StockTransferService {
             throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
                     "Siparişe bağlı planlı çıkışın kalemleri değiştirilemez. Çıkışı iptal edip "
                             + "siparişten yeniden oluşturun.");
-        }
-        if (expectedUpdatedAt != null && transfer.getUpdatedAt() != null
-                && !transfer.getUpdatedAt().withNano(0).equals(expectedUpdatedAt.withNano(0))) {
-            throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
-                    "Bu çıkış siz formu açtıktan sonra başka biri tarafından değiştirildi. "
-                            + "Kaydı yenileyip tekrar deneyin.");
         }
     }
 

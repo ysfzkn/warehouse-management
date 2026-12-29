@@ -5,11 +5,15 @@ import com.warehouse.dto.DeliveryReceiptDto;
 import com.warehouse.dto.DeliveryReceiptFilter;
 import com.warehouse.dto.HandoverContentsUpdateRequest;
 import com.warehouse.dto.ServiceHandoverRequest;
+import com.warehouse.dto.TransferReturnRequest;
 import com.warehouse.entity.Order;
+import com.warehouse.entity.ProductType;
 import com.warehouse.entity.Stock;
 import com.warehouse.entity.StockTransferItem;
 import com.warehouse.entity.Warehouse;
 import com.warehouse.enums.OrderStatus;
+import com.warehouse.enums.TransferReturnReason;
+import com.warehouse.enums.WarehouseType;
 import com.warehouse.exception.ErrorCode;
 import com.warehouse.exception.WarehouseManagementException;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -383,6 +387,116 @@ class PaperSlipTest extends OrderReservationFixture {
                 "Elle fişi olan çıkış ileri tarihli olamaz; mal zaten çıkmıştır");
     }
 
+    // ─── Kalemleri kilitli makbuzda yalnızca fiş no ──────────────────────────
+
+    @Test
+    @DisplayName("İadesi olan makbuzun yanlış fiş no'su düzeltilir ve numara asıl fişe kalır")
+    void aReturnDoesNotBlockTheSlipNumber() {
+        Long mistyped = enter("110", washer, 2).transfer().getId();
+        giveBackOne(mistyped);
+
+        var edited = edit(mistyped, "101", washer, 2);
+
+        assertThat(edited.receipt().getPaperSlipNo()).isEqualTo("101");
+        assertThat(edited.transfer().getReturnedQuantity()).isEqualTo(1);
+        assertThat(receiptService.revisions(mistyped)).singleElement().satisfies(revision -> {
+            assertThat(revision.getPaperSlipBefore()).isEqualTo("110");
+            assertThat(revision.getPaperSlipAfter()).isEqualTo("101");
+        });
+        assertStock(washer, 9);
+        assertThat(enter("110", fridge).receipt().getPaperSlipNo()).isEqualTo("110");
+    }
+
+    @Test
+    @DisplayName("İadesi olan makbuzda fiş no ile birlikte adet, ürün ya da depo değiştirilemez")
+    void aReturnStillLocksTheLinesAndTheWarehouse() {
+        Stock elsewhere = stock(washer.getProduct(), warehouseB, 5, 0);
+        Long id = enter("110", washer, 2).transfer().getId();
+        giveBackOne(id);
+        String locked = "Bu çıkış için iade kaydı var; kalemleri artık değiştirilemez. "
+                + "Eksik/fazla ürünü iade ya da yeni bir çıkışla düzeltin.";
+
+        isRefused(() -> edit(id, "101", washer, 1), ErrorCode.VALIDATION_ERROR, locked);
+        isRefused(() -> edit(id, "101", fridge, 2), ErrorCode.VALIDATION_ERROR, locked);
+        isRefused(() -> edit(id, "101", elsewhere, 2), ErrorCode.VALIDATION_ERROR, locked);
+
+        assertStock(washer, 9);
+        // Satır numarası boşalmış kalem, başka depodaki satırla da aynı sayılmaz.
+        deleteRow(washer);
+        isRefused(() -> edit(id, "101", elsewhere, 2), ErrorCode.VALIDATION_ERROR, locked);
+
+        assertThat(receiptService.findByTransfer(id).getPaperSlipNo()).isEqualTo("110");
+        assertStock(elsewhere, 5);
+    }
+
+    @Test
+    @DisplayName("Emanet satırı silinmiş makbuzun fiş no'su düzeltilir, başka sahibin satırına geçilemez")
+    void aDeletedConsignmentRowDoesNotBlockTheSlipNumber() {
+        makeConsignment(warehouseA);
+        Long id = enter("110", washer, 10).transfer().getId();
+        deleteRow(washer);
+        Stock anotherOwner = stock(washer.getProduct(), warehouseA, 10, 0);
+
+        isRefused(() -> edit(id, "101", anotherOwner, 10), ErrorCode.PRODUCT_NOT_IN_WAREHOUSE,
+                ErrorCode.PRODUCT_NOT_IN_WAREHOUSE.getMessage());
+        var edited = editWithoutRow(id, "101", washer, 10);
+
+        assertThat(edited.receipt().getPaperSlipNo()).isEqualTo("101");
+        assertStock(anotherOwner, 10);
+    }
+
+    @Test
+    @DisplayName("Yalnızca fiş no düzeltilirken yöneticinin sildiği stok satırı geri açılmaz")
+    void aSlipCorrectionDoesNotReopenADeletedRow() {
+        Long id = enter("110", washer, 10).transfer().getId();
+        deleteRow(washer);
+
+        editWithoutRow(id, "101", washer, 10);
+
+        assertThat(receiptService.findByTransfer(id).getPaperSlipNo()).isEqualTo("101");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM stocks WHERE product_id = ?", Integer.class,
+                washer.getProduct().getId())).as("ürünün stok satırı").isZero();
+    }
+
+    @Test
+    @DisplayName("Silinen satırın yerine açılan satırı gönderen form, normal depoda aynı kalemi göndermiş sayılır")
+    void theReplacementOfADeletedRowIsTheSameLine() {
+        Long id = enter("110", washer, 2).transfer().getId();
+        giveBackOne(id);
+        deleteRow(washer);
+        Stock reopened = stock(washer.getProduct(), warehouseA, 4, 0);
+
+        assertThat(edit(id, "101", reopened, 2).receipt().getPaperSlipNo()).isEqualTo("101");
+
+        assertStock(reopened, 4);
+    }
+
+    @Test
+    @DisplayName("Set yazılmış eski makbuzun fiş no'su düzeltilir, seti yine değiştirilemez")
+    void aSetOnAnOldReceiptDoesNotBlockTheSlipNumber() {
+        Long id = enter("110", washer, 2).transfer().getId();
+        jdbc.update("UPDATE products SET product_type = ? WHERE id = ?", ProductType.BUNDLE.name(),
+                washer.getProduct().getId());
+
+        assertThatThrownBy(() -> edit(id, "101", washer, 3)).hasMessageContaining("setin içindeki ürünleri");
+        assertThat(edit(id, "101", washer, 2).receipt().getPaperSlipNo()).isEqualTo("101");
+
+        assertStock(washer, 8);
+    }
+
+    @Test
+    @DisplayName("Başkasının o arada değiştirdiği makbuzda yalnızca fiş no da eski formdan yazılamaz")
+    void aStaleFormCannotOverwriteTheSlipNumber() {
+        var saved = enter("110", washer, 2);
+        HandoverContentsUpdateRequest stale = edition("101", washer, 2);
+        stale.setExpectedUpdatedAt(LocalDateTime.now().minusHours(1));
+
+        assertThatThrownBy(() -> handoverService.editContents(saved.transfer().getId(), stale, "admin"))
+                .hasMessageContaining("başka biri tarafından değiştirildi");
+
+        assertThat(receiptService.findByTransfer(saved.transfer().getId()).getPaperSlipNo()).isEqualTo("110");
+    }
+
     @Test
     void onlyAnAdminCorrectsTheSlipNumber() throws Exception {
         Long id = enter("Ş-12", washer).transfer().getId();
@@ -403,7 +517,13 @@ class PaperSlipTest extends OrderReservationFixture {
     // ─── Yollar ──────────────────────────────────────────────────────────────
 
     private ServiceHandoverService.Result enter(String slipNo, Stock row) {
-        return save(slip(slipNo, row));
+        return enter(slipNo, row, 1);
+    }
+
+    private ServiceHandoverService.Result enter(String slipNo, Stock row, int quantity) {
+        ServiceHandoverRequest request = slip(slipNo, row);
+        request.getItems().get(0).setQuantity(quantity);
+        return save(request);
     }
 
     private ServiceHandoverService.Result save(ServiceHandoverRequest request) {
@@ -411,12 +531,45 @@ class PaperSlipTest extends OrderReservationFixture {
     }
 
     private ServiceHandoverService.Result edit(Long transferId, String slipNo, Stock row, int quantity) {
+        return handoverService.editContents(transferId, edition(slipNo, row, quantity), "admin");
+    }
+
+    /** Stok satırı silinmiş kalem, sevkiyatta satır numarasız durur ve öyle geri gönderilir. */
+    private ServiceHandoverService.Result editWithoutRow(Long transferId, String slipNo, Stock row, int quantity) {
+        HandoverContentsUpdateRequest request = edition(slipNo, row, quantity);
+        request.getItems().get(0).setStockId(null);
+        return handoverService.editContents(transferId, request, "admin");
+    }
+
+    private static HandoverContentsUpdateRequest edition(String slipNo, Stock row, int quantity) {
         HandoverContentsUpdateRequest request = new HandoverContentsUpdateRequest();
         request.setSourceWarehouseId(row.getWarehouse().getId());
         request.setItems(List.of(line(row, quantity)));
         request.setPaperSlipNo(slipNo);
         request.setReason("yanlış yazılmış");
-        return handoverService.editContents(transferId, request, "admin");
+        return request;
+    }
+
+    private void giveBackOne(Long transferId) {
+        TransferReturnRequest.Item line = new TransferReturnRequest.Item();
+        line.setTransferItemId(jdbc.queryForObject(
+                "SELECT id FROM stock_transfer_items WHERE stock_transfer_id = ?", Long.class, transferId));
+        line.setQuantity(1);
+        TransferReturnRequest request = new TransferReturnRequest();
+        request.setReason(TransferReturnReason.SURPLUS);
+        request.setItems(List.of(line));
+        transferService.recordReturn(transferId, request);
+    }
+
+    private void makeConsignment(Warehouse warehouse) {
+        jdbc.update("UPDATE warehouses SET warehouse_type = ? WHERE id = ?",
+                WarehouseType.EMANET_DEPO.name(), warehouse.getId());
+    }
+
+    /** Yabancı anahtar üretimde kalemin satır numarasını boşaltır. */
+    private void deleteRow(Stock row) {
+        jdbc.update("UPDATE stock_transfer_items SET stock_id = NULL WHERE stock_id = ?", row.getId());
+        jdbc.update("DELETE FROM stocks WHERE id = ?", row.getId());
     }
 
     private static ServiceHandoverRequest slip(String slipNo, Stock row) {
