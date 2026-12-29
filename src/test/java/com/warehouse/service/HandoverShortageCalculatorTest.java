@@ -89,6 +89,43 @@ class HandoverShortageCalculatorTest {
     }
 
     @Test
+    @DisplayName("Rezervesi elle ya da Excel'le sıfırlanmış satırda siparişin payı fazladan mal sayılmaz")
+    void claimBeyondTheReservationAddsNoUnits() {
+        Stock row = row(100L, WASHER, store, 1, 0);
+
+        assertThat(calculate(List.of(new Demand(row, 2, 2)))).containsExactly(
+            new StockShortageDto(100L, WASHER, "Ürün 10", "Depo 1", 1, 2, 1, 1, false));
+    }
+
+    @Test
+    @DisplayName("Pay, rezervenin kalan kısmı kadar sayılır")
+    void claimCountsUpToWhatIsStillReserved() {
+        Stock row = row(100L, WASHER, store, 2, 1);
+
+        assertThat(calculate(List.of(new Demand(row, 2, 2)))).isEmpty();
+        assertThat(calculate(List.of(new Demand(row, 3, 2)))).extracting(StockShortageDto::shortage)
+            .containsExactly(1);
+    }
+
+    @Test
+    @DisplayName("Aynı pay iki satıra birden yazılsa da raftaki maldan fazlası var sayılmaz")
+    void claimRepeatedOnTwoLinesDoesNotHideTheShortage() {
+        Stock row = row(100L, WASHER, store, 2, 2);
+
+        assertThat(calculate(List.of(new Demand(row, 2, 2), new Demand(row, 2, 2)))).containsExactly(
+            new StockShortageDto(100L, WASHER, "Ürün 10", "Depo 1", 2, 4, 2, 2, false));
+    }
+
+    @Test
+    @DisplayName("Rezervesi sıfırlanmış emanet satırında pay, eksiye düşme yasağını aşamaz")
+    void claimBeyondTheReservationIsBlockedInConsignment() {
+        Stock row = row(100L, WASHER, warehouse(2L, WarehouseType.EMANET_DEPO), 1, 0);
+
+        assertThat(calculate(List.of(new Demand(row, 2, 2)))).containsExactly(
+            new StockShortageDto(100L, WASHER, "Ürün 10", "Depo 2", 1, 2, 1, 1, true));
+    }
+
+    @Test
     @DisplayName("Toplamı int sınırını aşan adetler eksiği gizlemez")
     void hugeQuantitiesDoNotWrapAround() {
         Stock row = row(100L, WASHER, store, 3, 0);

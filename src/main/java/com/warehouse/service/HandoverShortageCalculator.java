@@ -29,6 +29,8 @@ public final class HandoverShortageCalculator {
      * @param row malın çıkacağı satır; ürünün depoda kaydı yoksa henüz kaydedilmemiş, 0 adetli satır
      * @param ownClaim satırın rezervesinde bu kaleme ait adet: siparişin payı ve bu sevkiyatın
      *                 kendi rezervesi. Kalemler toplandığı için aynı pay iki kaleme birden yazılmaz.
+     *                 Toplamın yalnızca satırda hâlâ rezerve duran kadarı sayılır: rezerve elle ya
+     *                 da Excel'le düşürülünce pay açık kalır, fazlası olmayan malı var gösterirdi.
      */
     public record Demand(Stock row, int quantity, int ownClaim) {}
 
@@ -53,13 +55,17 @@ public final class HandoverShortageCalculator {
 
     private static StockShortageDto judge(List<Demand> demandsOnRow) {
         Stock row = demandsOnRow.getFirst().row();
-        int ownClaim = demandsOnRow.stream().mapToInt(Demand::ownClaim).sum();
-        int available = row.getAvailableQuantity() + ownClaim;
+        int available = row.getAvailableQuantity() + claimStillReserved(row, demandsOnRow);
         // İstekte üst sınır yok; int toplamı taşarsa eksik 0 görünürdü.
         int requested = Math.clamp(demandsOnRow.stream().mapToLong(Demand::quantity).sum(), 0, Integer.MAX_VALUE);
         int shortage = Math.max(0, requested - Math.max(0, available));
         return new StockShortageDto(row.getId(), row.getProduct().getId(), row.getProduct().getName(),
             row.getWarehouse().getName(), available, requested, shortage, Math.max(0, row.getQuantity()),
             row.getWarehouse().getWarehouseType() == WarehouseType.EMANET_DEPO);
+    }
+
+    private static int claimStillReserved(Stock row, List<Demand> demandsOnRow) {
+        int reserved = row.getReservedQuantity() != null ? Math.max(0, row.getReservedQuantity()) : 0;
+        return Math.clamp(demandsOnRow.stream().mapToLong(Demand::ownClaim).sum(), 0, reserved);
     }
 }
