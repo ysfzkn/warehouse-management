@@ -48,8 +48,8 @@ public final class BusinessMessages {
                     + "Her biri için \"Stoktan düş\" ya da \"Yalnızca makbuza yaz\" seçin.";
     public static final String SLIP_STOCK_NOT_CORRECTED =
             "%s yalnızca makbuza yazılamaz: fiş tarihinden sonra bu depodaki stoğu elle değiştirilmemiş.";
-    public static final String RECORD_ONLY_NEEDS_NEW_SLIP =
-            "\"Yalnızca makbuza yaz\" yalnızca elle fiş girilirken seçilebilir";
+    public static final String RECORD_ONLY_NEEDS_NEW_UNITS =
+            "\"Yalnızca makbuza yaz\" yalnızca elle fişe yeni yazılan adet için seçilebilir";
     public static final String SLIP_MATCHES_DELIVERED_ORDER =
             "Bu müşterinin bu ürünler için teslim edilmiş siparişi var; mal teslimde stoktan düşmüş olabilir. "
                     + "Siparişi seçin ya da bağlamadan devam edin.";

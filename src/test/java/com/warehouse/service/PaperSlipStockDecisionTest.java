@@ -40,6 +40,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Stream;
 
 import static com.warehouse.enums.SlipStockDecision.DEDUCT;
 import static com.warehouse.enums.SlipStockDecision.RECORD_ONLY;
@@ -350,14 +351,132 @@ class PaperSlipStockDecisionTest extends OrderReservationFixture {
     }
 
     @Test
-    @DisplayName("Seçim makbuz düzeltilirken değiştirilemez; yok sayılsaydı mal kullanıcının istemediği hâlde düşerdi")
-    void theDecisionIsOnlyMadeOnEntry() {
+    @DisplayName("Girilmiş adedin seçimi düzeltmede değişmez; yok sayılsaydı kullanıcı malın geri geldiğini sanırdı")
+    void enteredUnitsKeepTheirDecision() {
+        correct(washer, 2);
+        Long id = enter(null, line(washer, 2, DEDUCT), line(fridge, 2));
+
+        isRefused(() -> edit(id, warehouseA, line(washer, 2, RECORD_ONLY), line(fridge, 2)),
+                ErrorCode.VALIDATION_ERROR);
+        isRefused(() -> edit(id, warehouseA, line(washer, 1, RECORD_ONLY), line(fridge, 2)),
+                ErrorCode.VALIDATION_ERROR);
+
+        assertStock(washer, 1, 0);
+    }
+
+    // ─── Makbuz düzeltilirken eklenen mal ────────────────────────────────────
+
+    @Test
+    @DisplayName("Fişe sonradan eklenen ürünün stoğu elle düzeltilmişse seçim istenir, seçilen uygulanır")
+    void aProductAddedInAnEditNeedsADecision() {
+        Long id = enter(null, line(washer, 1));
+        correct(fridge, 2);
+
+        assertThatThrownBy(() -> edit(id, warehouseA, line(washer, 1), line(fridge, 2)))
+                .isInstanceOfSatisfying(WarehouseManagementException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.SLIP_STOCK_DECISION_REQUIRED))
+                .hasMessageContaining("Buzdolabı").hasMessageNotContaining("Çamaşır");
+        assertStock(fridge, 3, 0);
+
+        edit(id, warehouseA, line(washer, 1), line(fridge, 2, RECORD_ONLY));
+
+        assertStock(washer, 4, 0);
+        assertStock(fridge, 3, 0);
+        assertThat(units(id, "untouched_quantity")).containsExactly(0, 2);
+        transferService.deleteTransfer(id, "kod");
+        assertStock(washer, 5, 0);
+        assertStock(fridge, 3, 0);
+    }
+
+    @Test
+    void aProductAddedWithDeductLowersTheStock() {
+        Long id = enter(null, line(washer, 1));
+        correct(fridge, 2);
+
+        edit(id, warehouseA, line(washer, 1), line(fridge, 2, DEDUCT));
+
+        assertStock(fridge, 1, 0);
+    }
+
+    @Test
+    @DisplayName("Düzeltmesi olmayan ürün sorulmadan eklenir; \"yalnızca makbuza yaz\" orada da kabul edilmez")
+    void aProductAddedWithoutACorrectionIsDeducted() {
+        Long id = enter(null, line(washer, 1));
+        isRefused(() -> edit(id, warehouseA, line(washer, 1), line(fridge, 2, RECORD_ONLY)),
+                ErrorCode.VALIDATION_ERROR);
+
+        edit(id, warehouseA, line(washer, 1), line(fridge, 2));
+
+        assertStock(fridge, 3, 0);
+    }
+
+    @Test
+    @DisplayName("Adedi değişmeyen ürün, stoğu düzeltilmiş olsa da başka ürün eklenirken sorulmaz")
+    void anUnchangedLineIsNotAskedAgain() {
         correct(washer, 2);
         Long id = enter(null, line(washer, 2, DEDUCT));
 
-        isRefused(() -> edit(id, warehouseA, line(washer, 3, RECORD_ONLY)), ErrorCode.VALIDATION_ERROR);
+        edit(id, warehouseA, line(washer, 2), line(fridge, 1));
 
         assertStock(washer, 1, 0);
+        assertStock(fridge, 4, 0);
+    }
+
+    @Test
+    @DisplayName("Artırılan adet için de seçim istenir; seçim yalnızca eklenen adede işler")
+    void raisedUnitsNeedADecision() {
+        Long id = enter(null, line(washer, 2));
+        correct(washer, 1);
+        assertStock(washer, 2, 0);
+        isRefused(() -> edit(id, warehouseA, line(washer, 3)), ErrorCode.SLIP_STOCK_DECISION_REQUIRED);
+
+        edit(id, warehouseA, line(washer, 3, RECORD_ONLY));
+
+        assertStock(washer, 2, 0);
+        assertThat(units(id, "untouched_quantity")).containsExactly(1);
+        transferService.deleteTransfer(id, "kod");
+        assertStock(washer, 4, 0);
+    }
+
+    @Test
+    @DisplayName("Mal, stoğu fişten sonra düzeltilmiş depoya alınınca da seçim istenir")
+    void movingToACorrectedWarehouseNeedsADecision() {
+        Stock elsewhere = stock(washer.getProduct(), warehouseB, 5, 0);
+        Long id = enter(null, line(washer, 2));
+        correct(elsewhere, 2);
+        isRefused(() -> edit(id, warehouseB, line(elsewhere, 2)), ErrorCode.SLIP_STOCK_DECISION_REQUIRED);
+
+        edit(id, warehouseB, line(elsewhere, 2, RECORD_ONLY));
+
+        assertStock(washer, 5, 0);
+        assertStock(elsewhere, 3, 0);
+    }
+
+    @Test
+    @DisplayName("Eklenen ürünün teslimde düşmüş adedi sorulmaz ve düşmez")
+    void anAddedProductOfTheDeliveredOrderNeedsNoDecision() {
+        Stock oven = stock(product("Fırın"), warehouseA, 5, 1);
+        Order order = delivered(2, share(oven, 1));
+        Long id = enter(order, line(oven, 1));
+        correct(fridge, 1);
+
+        edit(id, warehouseA, line(oven, 1), line(fridge, 2));
+
+        assertStock(oven, 4, 0);
+        assertStock(fridge, 2, 0);
+    }
+
+    @Test
+    void anOrdinaryReceiptHasNoDecisionInAnEdit() {
+        ServiceHandoverRequest ordinary = slip(null, line(washer, 1));
+        ordinary.setPaperSlipNo(null);
+        Long id = save(ordinary);
+        correct(fridge, 2);
+
+        isRefused(() -> edit(id, warehouseA, line(washer, 1), line(fridge, 2, RECORD_ONLY)),
+                ErrorCode.VALIDATION_ERROR);
+
+        assertStock(fridge, 3, 0);
     }
 
     @Test
@@ -492,6 +611,48 @@ class PaperSlipStockDecisionTest extends OrderReservationFixture {
     }
 
     @Test
+    @DisplayName("\"Yalnızca makbuza yaz\" da önce teslimde düşen adedi anlatır, müşteriye ayrılan malı serbest bırakmaz")
+    void recordOnlyIsAlsoMatchedWithDeliveredUnitsBeforeReturnedOnes() {
+        Stock oven = stock(product("Fırın"), warehouseA, 5, 2);
+        Order order = deliveredWithOneBack(oven, 2);
+        assertStock(oven, 4, 1);
+
+        Long id = enter(order, line(oven, 1, RECORD_ONLY));
+
+        assertStock(oven, 4, 1);
+        assertThat(openUnits(order)).isEqualTo(1);
+        assertThat(units(id, "deducted_by_order")).containsExactly(1);
+        assertThat(units(id, "untouched_quantity")).containsExactly(0);
+    }
+
+    @Test
+    @DisplayName("Farklı seçimli iki satırın ikisi de teslimde düşen adetle eşleşir")
+    void bothLinesAreMatchedWithDeliveredUnitsBeforeReturnedOnes() {
+        Stock oven = stock(product("Fırın"), warehouseA, 5, 3);
+        Order order = deliveredWithOneBack(oven, 3);
+        assertStock(oven, 3, 1);
+
+        Long id = enter(order, line(oven, 1, RECORD_ONLY), line(oven, 1, DEDUCT));
+
+        assertStock(oven, 3, 1);
+        assertThat(units(id, "deducted_by_order")).containsExactly(1, 1);
+    }
+
+    @Test
+    @DisplayName("Teslimde düşen adet yetmezse önce stoktan düşecek satıra yazılır")
+    void theLineThatWouldDeductTakesTheDeliveredUnitFirst() {
+        Stock oven = stock(product("Fırın"), warehouseA, 5, 2);
+        Order order = deliveredWithOneBack(oven, 2);
+        correct(oven, 1);
+
+        Long id = enter(order, line(oven, 1, RECORD_ONLY), line(oven, 1, DEDUCT));
+
+        assertStock(oven, 3, 0);
+        assertThat(units(id, "deducted_by_order")).containsExactly(0, 1);
+        assertThat(units(id, "untouched_quantity")).containsExactly(1, 0);
+    }
+
+    @Test
     @DisplayName("Fiş artırılınca eklenen adet de önce teslimde düşen adetle eşleşir")
     void raisingTheSlipAlsoMatchesDeliveredUnitsFirst() {
         Stock oven = stock(product("Fırın"), warehouseA, 5, 3);
@@ -506,6 +667,177 @@ class PaperSlipStockDecisionTest extends OrderReservationFixture {
 
         assertStock(oven, 3, 1);
         assertThat(openUnits(order)).isEqualTo(1);
+    }
+
+    // ─── Aynı teslimatı anlatan iki fişten biri kalkarsa ─────────────────────
+
+    @Test
+    @DisplayName("Önce yanlış fiş, sonra doğrusu girilmişse yanlış silinince stok tek fiş girilmiş gibi olur")
+    void deletingTheFirstSlipHandsTheDeliveredUnitsToTheSecond() {
+        Order order = delivered(3);
+        Long mistaken = enter(order, line(fridge, 2));
+        Long right = enter(order, line(fridge, 3));
+        assertStock(fridge, 0, 0);
+
+        transferService.deleteTransfer(mistaken, "kod");
+
+        assertStock(fridge, 2, 0);
+        assertThat(units(right, "deducted_by_order")).containsExactly(3);
+        assertThat(units(right, "order_quantity")).containsExactly(3);
+        assertThat(jdbc.queryForList("SELECT quantity FROM audit_logs WHERE transfer_id = ? AND action = 'STOCK_ADD'",
+                Integer.class, right)).as("stoğa dönen adedin kaydı").containsExactly(2);
+        assertThatThrownBy(() -> enter(order, line(fridge, 1))).hasMessage(BusinessMessages.ORDER_STATUS_CHANGED);
+        transferService.deleteTransfer(right, "kod");
+        assertStock(fridge, 2, 0);
+    }
+
+    @Test
+    @DisplayName("Örtüşen iki fişten hangisi silinirse silinsin stok aynıdır")
+    void eitherOverlappingSlipCanBeDeleted() {
+        Order order = delivered(3);
+        Long first = enter(order, line(fridge, 2));
+        Long second = enter(order, line(fridge, 2));
+        assertStock(fridge, 1, 0);
+
+        transferService.deleteTransfer(second, "kod");
+        assertStock(fridge, 2, 0);
+
+        enter(order, line(fridge, 2));
+        assertStock(fridge, 1, 0);
+        transferService.deleteTransfer(first, "kod");
+        assertStock(fridge, 2, 0);
+    }
+
+    @Test
+    @DisplayName("Yanlış fiş azaltılınca ya da ürünü değişince boşalan adet öbür fişe geçer")
+    void loweringTheFirstSlipHandsTheDeliveredUnitsToTheSecond() {
+        Order order = delivered(3);
+        Long mistaken = enter(order, line(fridge, 2));
+        Long right = enter(order, line(fridge, 3));
+        assertStock(fridge, 0, 0);
+
+        edit(mistaken, warehouseA, line(fridge, 1));
+        assertStock(fridge, 1, 0);
+        assertThat(units(right, "deducted_by_order")).containsExactly(2);
+
+        edit(mistaken, warehouseA, line(washer, 1));
+        assertStock(fridge, 2, 0);
+        assertStock(washer, 4, 0);
+    }
+
+    @Test
+    @DisplayName("Doğru fiş başka depodan girilmişse boşalan adet o deponun stoğuna döner")
+    void theUnitsGoBackToTheRowTheOtherSlipDeducted() {
+        Stock elsewhere = stock(fridge.getProduct(), warehouseB, 5, 0);
+        Order order = delivered(3);
+        Long mistaken = enter(order, line(fridge, 2));
+        ServiceHandoverRequest right = slip(order, line(elsewhere, 2));
+        right.setSourceWarehouseId(warehouseB.getId());
+        save(right);
+        assertStock(elsewhere, 4, 0);
+
+        transferService.deleteTransfer(mistaken, "kod");
+
+        assertStock(fridge, 2, 0);
+        assertStock(elsewhere, 5, 0);
+    }
+
+    @Test
+    @DisplayName("Boşalan adet önce stoktan düşmüş satıra, artanı yalnızca makbuza yazılmış satıra geçer")
+    void theDeductedLineTakesTheFreedUnitsFirst() {
+        Order order = delivered(3);
+        Long mistaken = enter(order, line(fridge, 2));
+        correct(fridge, 1);
+        Long right = enter(order, line(fridge, 2, RECORD_ONLY), line(fridge, 2, DEDUCT));
+        assertStock(fridge, 0, 0);
+
+        transferService.deleteTransfer(mistaken, "kod");
+
+        assertStock(fridge, 1, 0);
+        assertThat(units(right, "deducted_by_order")).containsExactly(1, 2);
+        assertThat(units(right, "untouched_quantity")).containsExactly(1, 0);
+    }
+
+    @Test
+    @DisplayName("Öbür fişten iade alınmışsa boşalan adet, siparişe yeniden ayrılacak malı da tamamlar")
+    void theOtherSlipMayAlreadyHaveAReturn() {
+        Order order = delivered(3);
+        Long mistaken = enter(order, line(fridge, 2));
+        Long right = enter(order, line(fridge, 3));
+        giveBack(right, 2, TransferReturnOrderOutcome.KEEP_ORDER);
+        assertStock(fridge, 2, 1);
+
+        transferService.deleteTransfer(mistaken, "kod");
+
+        // Yalnız doğru fiş girilseydi: teslimden 2 kalır, iki adet döner ve ikisi de siparişe ayrılırdı.
+        assertStock(fridge, 4, 2);
+        assertThat(openUnits(order)).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("Boşalan adet, eksiye düşmüş fişin eksiğini de kapatır")
+    void theFreedUnitsCloseTheShortageOfTheOtherSlip() {
+        Order order = delivered(3);
+        Long mistaken = enter(order, line(fridge, 2));
+        ServiceHandoverRequest request = slip(order, line(fridge, 4));
+        request.setAcknowledgedShortages(List.of(new AcknowledgedShortage(fridge.getProduct().getId(), 1)));
+        Long right = save(request);
+        assertStock(fridge, -1, 0);
+        assertThat(units(right, "shortage_quantity")).containsExactly(1);
+
+        transferService.deleteTransfer(mistaken, "kod");
+
+        assertStock(fridge, 1, 0);
+        assertThat(units(right, "shortage_quantity")).containsExactly(0);
+    }
+
+    @Test
+    @DisplayName("Teslimde düşen adedi tutan plan iptal edilince de adet fişe geçer")
+    void cancellingAPlanHandsTheDeliveredUnitsToTheSlip() {
+        Stock oven = stock(product("Fırın"), warehouseA, 5, 3);
+        Order order = order(ayse, OrderStatus.PREPARING, share(oven, 3));
+        Long planned = plan(order, warehouseA, oven.getProduct(), 2).transfer().getId();
+        deliverFromPanel(order);
+        enter(order, line(oven, 3));
+        assertStock(oven, 0, 0);
+
+        transferService.cancelTransfer(planned, "vazgeçildi");
+
+        assertStock(oven, 2, 0);
+    }
+
+    @Test
+    @DisplayName("Silme, silinen fişte olmayan ürünün müşteriye yeniden ayrılmış malını serbest bırakmaz")
+    void deletingASlipLeavesTheReservedReturnOfAnotherProduct() {
+        Stock oven = stock(product("Fırın"), warehouseA, 5, 2);
+        Stock hood = stock(product("Davlumbaz"), warehouseA, 5, 1);
+        Order order = order(ayse, OrderStatus.PREPARING, share(oven, 2), share(hood, 1));
+        Long ovens = handOver(order, null, warehouseA, oven.getProduct(), 3).transfer().getId();
+        giveBack(ovens, 1, TransferReturnOrderOutcome.KEEP_ORDER);
+        assertStock(oven, 3, 1);
+        Long hoods = enter(order, line(hood, 1));
+
+        transferService.deleteTransfer(hoods, "kod");
+
+        assertStock(oven, 3, 1);
+        assertStock(hood, 5, 1);
+    }
+
+    @Test
+    @DisplayName("Silinen fişten önce çıkmış makbuzun siparişi aşan adedi o fiş yüzünden düşmemiştir, stoğa dönmez")
+    void anEarlierReceiptKeepsItsExtraUnits() {
+        Stock oven = stock(product("Fırın"), warehouseA, 5, 2);
+        Order order = order(ayse, OrderStatus.PREPARING, share(oven, 2));
+        Long returned = handOver(order, null, warehouseA, oven.getProduct(), 1).transfer().getId();
+        handOver(order, null, warehouseA, oven.getProduct(), 2);
+        giveBack(returned, 1, TransferReturnOrderOutcome.KEEP_ORDER);
+        deliverFromPanel(order);
+        assertStock(oven, 2, 0);
+        Long mistaken = enter(order, line(oven, 1));
+
+        transferService.deleteTransfer(mistaken, "kod");
+
+        assertStock(oven, 2, 0);
     }
 
     @Test
@@ -626,10 +958,20 @@ class PaperSlipStockDecisionTest extends OrderReservationFixture {
     }
 
     /** Panelden teslim edilmiş buzdolabı siparişi: mal teslimde stoktan düşmüştür. */
-    private Order delivered(int quantity) {
+    private Order delivered(int quantity, OrderLine... others) {
         jdbc.update("UPDATE stocks SET reserved_quantity = ? WHERE id = ?", quantity, fridge.getId());
-        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, quantity));
+        Order order = order(ayse, OrderStatus.PREPARING,
+                Stream.concat(Stream.of(share(fridge, quantity)), Arrays.stream(others)).toArray(OrderLine[]::new));
         deliverFromPanel(order);
+        return order;
+    }
+
+    /** Bir adedi makbuzla, kalanı panelden teslim edilmiş; makbuzdaki geri gelip yeniden ayrılmış sipariş. */
+    private Order deliveredWithOneBack(Stock row, int quantity) {
+        Order order = order(ayse, OrderStatus.PREPARING, share(row, quantity));
+        Long receipt = handOver(order, null, warehouseA, row.getProduct(), 1).transfer().getId();
+        deliverFromPanel(order);
+        giveBack(receipt, 1, TransferReturnOrderOutcome.KEEP_ORDER);
         return order;
     }
 

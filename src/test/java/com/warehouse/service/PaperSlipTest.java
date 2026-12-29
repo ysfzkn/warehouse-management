@@ -556,6 +556,8 @@ class PaperSlipTest extends OrderReservationFixture {
                 "SELECT id FROM stock_transfer_items WHERE stock_transfer_id = ?", Long.class, transferId));
         line.setQuantity(1);
         TransferReturnRequest request = new TransferReturnRequest();
+        // Aynı saat vuruşunda girilen iade, yuvarlanan çıkış saatinden önce görünebilir.
+        request.setReturnedAt(LocalDateTime.now().plusSeconds(1));
         request.setReason(TransferReturnReason.SURPLUS);
         request.setItems(List.of(line));
         transferService.recordReturn(transferId, request);

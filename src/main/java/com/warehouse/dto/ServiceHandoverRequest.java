@@ -127,8 +127,8 @@ public class ServiceHandoverRequest {
 
         /**
          * Elle fişin tarihinden sonra stok elle düzeltildiyse ne yapılacağı; düzeltme yoksa {@code null}
-         * kalabilir. Düzeltme varken {@code null} gelirse kayıt durur ve seçim istenir. Yalnızca yeni
-         * girilen fişte sorulur: makbuz düzeltilirken kalem, girilirken yapılan seçimi korur.
+         * kalabilir. Düzeltme varken {@code null} gelirse kayıt durur ve seçim istenir. Fişin
+         * makbuzu düzeltilirken yalnızca yeni eklenen adede işler: girilmiş adet ilk seçimini korur.
          */
         private SlipStockDecision stockDecision;
     }

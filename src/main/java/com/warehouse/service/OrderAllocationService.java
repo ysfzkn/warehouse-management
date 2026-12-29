@@ -39,6 +39,7 @@ import java.util.TreeSet;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Siparişin hangi stok satırından kaç adet ayırdığının tek kaydı.
@@ -300,7 +301,8 @@ public class OrderAllocationService {
     /**
      * Bağlı sevkiyatın stok okumadan önceki tek kilit adımı: önce sipariş, sonra sevkiyatın ve
      * payların bütün satırları numara sırasıyla. Satırlar parça parça kilitlenseydi iki sevkiyat
-     * birbirini bekleyebilirdi.
+     * birbirini bekleyebilirdi. Çıkmış sevkiyatların satırları da kilitlenir: biri silinince boşalan
+     * adet öbürünün satırına dönebilir.
      */
     @Transactional
     public void lockForShipment(Long orderId, Collection<Long> sourceStockIds) {
@@ -311,7 +313,8 @@ public class OrderAllocationService {
 
         Set<Long> stockIds = new TreeSet<>(sourceStockIds);
         open.forEach(share -> stockIds.add(share.getStockId()));
-        shipmentItems.findOnTheRoadByOrderId(orderId).stream()
+        Stream.concat(shipmentItems.findOnTheRoadByOrderId(orderId).stream(),
+                shipmentItems.findCompletedByOrderId(orderId).stream())
             .map(StockTransferItem::getStockId).filter(Objects::nonNull).forEach(stockIds::add);
         if (!stockIds.isEmpty()) stocks.findAllByIdForUpdate(stockIds);
     }
