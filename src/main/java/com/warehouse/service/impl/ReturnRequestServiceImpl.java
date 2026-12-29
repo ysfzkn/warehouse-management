@@ -297,6 +297,10 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
     @Override
     public ReturnRequest markReceived(Long id, String adminNote) {
         ReturnRequest rr = getByIdForAdmin(id);
+        // Status is read again under the order lock: a second click, or another admin, may have
+        // received the same goods while this one waited, and they would go into stock twice.
+        Order order = lockOrder(rr);
+        entityManager.refresh(rr);
         if (rr.getStatus() != ReturnStatus.APPROVED && rr.getStatus() != ReturnStatus.CARGO_WAITING) {
             throw new WarehouseManagementException(ErrorCode.RETURN_INVALID_TRANSITION);
         }
@@ -304,10 +308,8 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
         appendAdminNote(rr, adminNote);
         ReturnRequest saved = returnRepo.save(rr);
 
-        Order order = lockOrder(rr);
-        if (order != null) returnedGoods.receive(rr);
-
         if (order != null) {
+            returnedGoods.receive(rr);
             OrderStatus old = order.getStatus();
             order.setStatus(OrderStatus.RETURNED);
             orderRepo.save(order);

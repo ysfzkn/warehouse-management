@@ -15,6 +15,7 @@ import com.warehouse.enums.ReturnReason;
 import com.warehouse.enums.ReturnStatus;
 import com.warehouse.enums.TransferReturnOrderOutcome;
 import com.warehouse.enums.TransferReturnReason;
+import com.warehouse.exception.ErrorCode;
 import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.service.OrderAllocationService.AllocationLine;
 import com.warehouse.service.ReturnRequestService.ReturnItemRequest;
@@ -38,6 +39,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -203,6 +205,20 @@ class ReturnedOrderStockTest extends OrderReservationFixture {
         assertThat(allocationRepository.findByOrderId(order.getId())).isEmpty();
     }
 
+    @Test
+    @DisplayName("Pay kaydından önce teslim edilmiş setin iadesi stoğa dokunmaz ama talep kapanabilir")
+    void anOldSetWithoutAnyStockRowCanStillBeReceived() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 7, 0);
+        Order order = orderRepository.save(newOrder(ayse, OrderStatus.DELIVERED));
+        item(order, product("Beyaz Eşya Seti"), 1, null, null, snapshotOf(allocation(fridge, 1)));
+        deliveredEarlier(order);
+
+        ReturnRequest received = receive(approvedReturn(order, 1));
+
+        assertThat(received.getStatus()).as("para iadesi ancak bu durumda açılır").isEqualTo(ReturnStatus.RECEIVED);
+        assertStock(fridge, 7, 0);
+    }
+
     // ─── Aynı mal iki kez eklenmez ───────────────────────────────────────────
 
     @Test
@@ -260,22 +276,113 @@ class ReturnedOrderStockTest extends OrderReservationFixture {
         assertStock(oven, 10, 0);
     }
 
-    @ParameterizedTest(name = "sevkiyatla {0} adet döndü, sipariş panelden kapatıldı: {1}")
-    @CsvSource({"3,false", "1,false", "3,true", "1,true"})
+    @ParameterizedTest(name = "talep {0} adet, sonra sevkiyatla {1} adet döndü, sipariş panelden kapatıldı: {3}")
+    @CsvSource({"3,3,10,false", "3,1,10,false", "1,3,10,false", "1,2,9,false",
+            "3,3,10,true", "3,1,10,true", "1,3,10,true", "1,2,9,true"})
     @DisplayName("Siparişi açık bırakan iadeden sonra da mal bir kez geri gelmiş olur")
-    void keepingTheOrderStillNetsOut(int broughtBack, boolean closedFromThePanel) {
+    void keepingTheOrderStillNetsOut(int requested, int broughtBack, int after, boolean closedFromThePanel) {
         Product fridge = product("Buzdolabı");
         Stock inA = stock(fridge, warehouseA, 10, 3);
         Order order = order(ayse, OrderStatus.PREPARING, share(inA, 3));
         Long shipped = handOver(order, null, warehouseA, fridge, 3).transfer().getId();
-        Long request = approvedReturn(order, 3);
+        Long request = approvedReturn(order, requested);
         bringBack(shipped, broughtBack, TransferReturnOrderOutcome.KEEP_ORDER);
         assertStock(inA, 7 + broughtBack, broughtBack);
         if (closedFromThePanel) changeStatus(order, OrderStatus.RETURNED);
 
         receive(request);
 
+        assertStock(inA, after, 0);
+    }
+
+    @ParameterizedTest(name = "önce sevkiyatla {0} adet döndü")
+    @CsvSource({"2", "3"})
+    @DisplayName("Sevkiyatla dönmüş maldan sonra istenen iade, yalnızca hâlâ dışarıda olanı ekler")
+    void aLaterRequestAddsOnlyWhatIsStillOut(int broughtBack) {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10, 3);
+        Order order = order(ayse, OrderStatus.PREPARING, share(inA, 3));
+        Long shipped = handOver(order, null, warehouseA, fridge, 3).transfer().getId();
+        bringBack(shipped, broughtBack, TransferReturnOrderOutcome.KEEP_ORDER);
+
+        receive(approvedReturn(order, 1));
+
         assertStock(inA, 10, 0);
+        assertThat(openUnits(order)).isZero();
+    }
+
+    @Test
+    @DisplayName("Kapıda reddedilip depoya dönen ürün, siparişin başka ürünü iade edilince stoktan düşmez")
+    void returningOneLineLeavesTheGoodsOfAnotherOnTheShelf() {
+        Product hob = product("Ocak");
+        Product fridge = product("Buzdolabı");
+        Stock hobs = stock(hob, warehouseA, 10, 1);
+        Stock fridges = stock(fridge, warehouseA, 10, 3);
+        Order order = order(ayse, OrderStatus.PREPARING, share(hobs, 1), share(fridges, 3));
+        handOver(order, null, warehouseA, hob, 1);
+        Long refused = handOver(order, null, warehouseA, fridge, 3).transfer().getId();
+        bringBack(refused, 3, TransferReturnOrderOutcome.KEEP_ORDER);
+
+        receive(approvedReturn(order, 1));
+
+        assertStock(hobs, 10, 0);
+        assertStock(fridges, 10, 0);
+    }
+
+    @Test
+    @DisplayName("Depoya dönen mal kargoyla yeniden gönderildiyse dışarıda sayılır")
+    void goodsSentAgainByCargoAreStillOut() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10, 3);
+        Order order = order(ayse, OrderStatus.PREPARING, share(inA, 3));
+        Long shipped = handOver(order, null, warehouseA, fridge, 3).transfer().getId();
+        bringBack(shipped, 3, TransferReturnOrderOutcome.KEEP_ORDER);
+        jdbc.update("UPDATE orders SET cargo_tracking_no = 'TK1' WHERE id = ?", order.getId());
+
+        receive(approvedReturn(order, 1));
+
+        assertStock(inA, 8, 0);
+    }
+
+    @Test
+    @DisplayName("Depoya dönen malın yeni bir plana söz verilen kısmı serbest kalmaz, plan kapanınca bir kez düşer")
+    void goodsPromisedToANewPlanAreNotReleased() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10, 5);
+        Order order = order(ayse, OrderStatus.PREPARING, share(inA, 5));
+        Long shipped = handOver(order, null, warehouseA, fridge, 5).transfer().getId();
+        bringBack(shipped, 3, TransferReturnOrderOutcome.KEEP_ORDER);
+        Long plan = plan(order, warehouseA, fridge, 2).transfer().getId();
+
+        receive(approvedReturn(order, 2));
+
+        assertStock(inA, 8, 0);
+        transferService.completeTransfer(plan, null);
+        assertStock(inA, 8, 0);
+    }
+
+    @Test
+    @DisplayName("Aynı talep aynı anda iki kez teslim alınırsa mal bir kez eklenir")
+    void simultaneousReceiptsAddTheGoodsOnce() throws Exception {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10, 3);
+        Order order = order(ayse, OrderStatus.SHIPPED, share(inA, 3));
+        deliverFromPanel(order);
+        Long request = approvedReturn(order, 3);
+        AtomicInteger refused = new AtomicInteger();
+        Runnable receive = () -> {
+            try {
+                receive(request);
+            } catch (WarehouseManagementException e) {
+                assertThat(e.getErrorCode()).isEqualTo(ErrorCode.RETURN_INVALID_TRANSITION);
+                refused.incrementAndGet();
+            }
+        };
+
+        together(receive, receive);
+
+        assertStock(inA, 10, 0);
+        assertThat(refused).hasValue(1);
     }
 
     @Test
@@ -305,6 +412,24 @@ class ReturnedOrderStockTest extends OrderReservationFixture {
     }
 
     // ─── Panelden kapanan sipariş ────────────────────────────────────────────
+
+    @ParameterizedTest
+    @EnumSource(value = ReturnStatus.class, names = {"PENDING", "APPROVED", "CARGO_WAITING"})
+    @DisplayName("Malı beklenen iade talebi varken panelden kapatılan siparişin müşterideki malı satışa açılmaz")
+    void closingAnOrderWithAnAwaitedReturnDoesNotFreeTheCustomersGoods(ReturnStatus waiting) {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 5, 5);
+        Order order = order(ayse, OrderStatus.SHIPPED, share(inA, 5));
+        Long request = approvedReturn(order, 1);
+        jdbc.update("UPDATE return_requests SET status = ? WHERE id = ?", waiting.name(), request);
+
+        changeStatus(order, OrderStatus.RETURNED);
+
+        assertStock(inA, 0, 0);
+        jdbc.update("UPDATE return_requests SET status = 'APPROVED' WHERE id = ?", request);
+        receive(request);
+        assertStock(inA, 1, 0);
+    }
 
     @ParameterizedTest
     @EnumSource(value = OrderStatus.class, names = {"SHIPPED", "DELIVERED"})
@@ -461,15 +586,18 @@ class ReturnedOrderStockTest extends OrderReservationFixture {
     }
 
     private OrderItem setLine(Order order, int sets, AllocationLine... members) {
+        OrderItem line = item(order, product("Beyaz Eşya Seti"), sets, null, null, snapshotOf(members));
+        allocationService.record(line, List.of(members));
+        return line;
+    }
+
+    private static Map<String, Object> snapshotOf(AllocationLine... members) {
         List<Map<String, Object>> reserved = new ArrayList<>();
         for (AllocationLine member : members) {
             reserved.add(Map.of("productId", member.productId(), "stockId", member.stockId(),
                     "warehouseId", member.warehouseId(), "quantity", member.quantity()));
         }
-        OrderItem line = item(order, product("Beyaz Eşya Seti"), sets, null, null,
-                Map.of("name", "Set", OrderAllocationService.SNAPSHOT_RESERVED_MEMBERS, reserved));
-        allocationService.record(line, List.of(members));
-        return line;
+        return Map.of("name", "Set", OrderAllocationService.SNAPSHOT_RESERVED_MEMBERS, reserved);
     }
 
     private Stock consigned(Product product, String owner, int quantity, int reserved) {

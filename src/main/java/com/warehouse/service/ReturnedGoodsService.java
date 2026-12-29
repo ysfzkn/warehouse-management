@@ -9,13 +9,17 @@ import com.warehouse.entity.ReturnRequestItem;
 import com.warehouse.entity.Stock;
 import com.warehouse.entity.StockEvent;
 import com.warehouse.entity.StockTransferItem;
+import com.warehouse.entity.TransferReturnItem;
+import com.warehouse.enums.ReturnStatus;
 import com.warehouse.enums.StockEventSource;
 import com.warehouse.enums.StockEventType;
 import com.warehouse.repository.OrderStockAllocationRepository;
 import com.warehouse.repository.ProductRepository;
+import com.warehouse.repository.ReturnRequestRepository;
 import com.warehouse.repository.StockEventRepository;
 import com.warehouse.repository.StockRepository;
 import com.warehouse.repository.StockTransferItemRepository;
+import com.warehouse.repository.TransferReturnRepository;
 import com.warehouse.repository.WarehouseRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +34,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeSet;
 import java.util.function.Function;
+import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 
 /**
@@ -44,9 +49,16 @@ public class ReturnedGoodsService {
 
     private static final Logger logger = LoggerFactory.getLogger(ReturnedGoodsService.class);
 
+    /** Malı henüz teslim alınmamış, reddedilmemiş talepler. */
+    private static final List<ReturnStatus> AWAITS_GOODS = List.of(
+        ReturnStatus.PENDING, ReturnStatus.APPROVED, ReturnStatus.CARGO_WAITING);
+    private static final String RETURN_REASON = "iade";
+
     private final OrderAllocationService orderAllocations;
     private final OrderStockAllocationRepository allocations;
     private final StockTransferItemRepository shipmentItems;
+    private final TransferReturnRepository shipmentReturns;
+    private final ReturnRequestRepository requests;
     private final StockRepository stocks;
     private final StockEventRepository stockEvents;
     private final ProductRepository products;
@@ -54,12 +66,15 @@ public class ReturnedGoodsService {
     private final ReturnStockRows returnRows;
 
     public ReturnedGoodsService(OrderAllocationService orderAllocations, OrderStockAllocationRepository allocations,
-                                StockTransferItemRepository shipmentItems, StockRepository stocks,
+                                StockTransferItemRepository shipmentItems, TransferReturnRepository shipmentReturns,
+                                ReturnRequestRepository requests, StockRepository stocks,
                                 StockEventRepository stockEvents, ProductRepository products,
                                 WarehouseRepository warehouses, ReturnStockRows returnRows) {
         this.orderAllocations = orderAllocations;
         this.allocations = allocations;
         this.shipmentItems = shipmentItems;
+        this.shipmentReturns = shipmentReturns;
+        this.requests = requests;
         this.stocks = stocks;
         this.stockEvents = stockEvents;
         this.products = products;
@@ -71,27 +86,22 @@ public class ReturnedGoodsService {
      * Talebin malını çıktığı satırlara ekler. Sevkiyat iadesiyle zaten geri gelmiş adet yeniden
      * eklenmez.
      *
-     * <p>Hiç teslim edilmeden dönen ya da sevkiyattan dönüp siparişe yeniden ayrılmış mal hâlâ
-     * rezervededir: önce çıkmış sayılır, sonra geri girer; böylece rezervesi kapanır.</p>
-     *
      * <p>Siparişi çağıran kilitler, stok satırları burada numara sırasıyla tek seferde kilitlenir.</p>
      */
     @Transactional
     public void receive(ReturnRequest request) {
         Order order = request.getOrder();
         Map<Long, Stock> rows = lockRows(order, request);
-        orderAllocations.deliverRemaining(order);
+        settleOpenShares(order);
 
         List<OrderStockAllocation> shares = allocations.findByOrderId(order.getId());
         Map<Long, Integer> stillOut = shares.stream().collect(Collectors.toMap(
             OrderStockAllocation::getId, OrderStockAllocation::getShippedQuantity));
-        Map<Long, Integer> alreadyBack = broughtBackByShipments(order, shares);
+        Map<Long, Integer> alreadyBack = broughtBackSinceRequest(request, shares);
         for (ReturnRequestItem item : request.getItems()) {
             OrderItem line = item.getOrderItem();
             if (shares.stream().noneMatch(share -> isOf(share, line))) {
-                // Pay kaydından önce teslim edilmiş sipariş: malın çıktığı tek bilinen satır kalemindir.
-                Stock row = rows.get(line.getStockId());
-                if (row != null) putBack(request, item.getProduct().getId(), row, item.getQuantity());
+                putBackToLineRow(request, item, rows);
                 continue;
             }
             OrderAllocationService.orderedUnits(line).forEach((productId, ordered) -> {
@@ -100,6 +110,48 @@ public class ReturnedGoodsService {
                 putBackToShares(request, line, productId, units, shares, stillOut, rows);
             });
         }
+    }
+
+    /**
+     * Panelden iade edildi ya da parası iade edildi yapılan siparişin açık paylarını kapatır; mal rafta
+     * sayılır. Malı beklenen bir iade talebi varsa yalnızca raftaki serbest kalır, müşterideki çıkmış
+     * sayılır: hepsi bırakılsaydı müşteride kalan mal satışa açılır, "Teslim Alındı" da bunu düzeltemezdi.
+     *
+     * <p>Sipariş durumu değişmeden önce çağrılır; siparişi çağıran kilitler.</p>
+     */
+    @Transactional
+    public void closeOrder(Order order) {
+        if (requests.findByOrderIdAndStatusIn(order.getId(), AWAITS_GOODS).isEmpty()) {
+            orderAllocations.releaseRemaining(order, RETURN_REASON);
+        } else {
+            settleOpenShares(order);
+        }
+    }
+
+    /**
+     * Sevkiyatla geri gelip yeniden ayrılmış mal raftadır, serbest kalır; kalan açık paylar sevkiyat
+     * kaydı olmadan kargoyla çıkmıştır, stoktan düşer.
+     */
+    private void settleOpenShares(Order order) {
+        // Kargo takip numarası varsa geri gelen mal kargoyla yeniden gönderilmiş olabilir; çıkış anı
+        // saklanmadığından satışa açılmaz.
+        if (order.getCargoTrackingNo() == null || order.getCargoTrackingNo().isBlank()) {
+            orderAllocations.releaseReturned(order, broughtBack(order, item -> 0), RETURN_REASON);
+        }
+        orderAllocations.deliverRemaining(order);
+    }
+
+    /** Pay kaydından önce teslim edilmiş sipariş: malın çıktığı tek bilinen satır kalemindir. */
+    private void putBackToLineRow(ReturnRequest request, ReturnRequestItem item, Map<Long, Stock> rows) {
+        // Eski set kalemi satır taşımaz; teslimi de stoktan düşmemiştir.
+        Long stockId = item.getOrderItem().getStockId();
+        Stock row = stockId == null ? null : rows.get(stockId);
+        if (row == null) {
+            logger.warn("İade {} ürün {}: malın çıktığı stok satırı bilinmiyor, stoğa eklenmedi",
+                request.getReturnNumber(), item.getProduct().getId());
+            return;
+        }
+        putBack(request, item.getProduct().getId(), row, item.getQuantity());
     }
 
     private Map<Long, Stock> lockRows(Order order, ReturnRequest request) {
@@ -115,17 +167,34 @@ public class ReturnedGoodsService {
     }
 
     /**
-     * Ürün başına, siparişin sevkiyat iadesiyle geri gelmiş ve yeniden çıkmamış adedi.
+     * Ürün başına, siparişin payından çıkıp sevkiyat iadesiyle geri gelen adet. Kalemin
+     * {@code notCounted} kadarı sayılmaz; siparişin payı her zaman önce geri gelir.
+     */
+    private Map<Long, Integer> broughtBack(Order order, ToIntFunction<StockTransferItem> notCounted) {
+        Map<Long, Integer> returned = new HashMap<>();
+        for (StockTransferItem item : shipmentItems.findCompletedByOrderId(order.getId())) {
+            int ofOrder = Math.min(item.getReturnedQuantity(), item.getOrderQuantity())
+                - Math.min(notCounted.applyAsInt(item), item.getOrderQuantity());
+            returned.merge(item.getProduct().getId(), ofOrder, Integer::sum);
+        }
+        return returned;
+    }
+
+    /**
+     * Ürün başına, talep açıldıktan sonra sevkiyat iadesiyle geri gelmiş ve yeniden çıkmamış adet.
+     * Talepten önce dönen mal talebin malı değildir: müşteri elinde olmayanı iade edemez.
      *
      * <p>Dönen adet tek başına yetmez: siparişi açık bırakan iadeden sonra mal yeniden çıkmış
      * olabilir. Dışarıda olmayan adet de yetmez: hiç çıkmadan serbest bırakılanı da kapsar.</p>
      */
-    private Map<Long, Integer> broughtBackByShipments(Order order, List<OrderStockAllocation> shares) {
-        Map<Long, Integer> returned = new HashMap<>();
-        for (StockTransferItem item : shipmentItems.findCompletedByOrderId(order.getId())) {
-            returned.merge(item.getProduct().getId(),
-                Math.min(item.getReturnedQuantity(), item.getOrderQuantity()), Integer::sum);
-        }
+    private Map<Long, Integer> broughtBackSinceRequest(ReturnRequest request, List<OrderStockAllocation> shares) {
+        Order order = request.getOrder();
+        Map<Long, Integer> sinceRequest = shipmentReturns
+            .findItemsRecordedAfter(order.getId(), request.getCreatedAt()).stream()
+            .collect(Collectors.toMap(item -> item.getTransferItem().getId(), TransferReturnItem::getQuantity,
+                Integer::sum));
+        Map<Long, Integer> returned = broughtBack(order,
+            item -> item.getReturnedQuantity() - sinceRequest.getOrDefault(item.getId(), 0));
         Map<Long, Integer> notOut = new HashMap<>();
         shares.stream().map(OrderStockAllocation::getOrderItem)
             .collect(Collectors.toMap(OrderItem::getId, OrderAllocationService::orderedUnits, (first, same) -> first))

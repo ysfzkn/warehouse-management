@@ -727,22 +727,50 @@ public class OrderAllocationService {
         orders.findByIdForUpdate(order.getId());
         List<OrderStockAllocation> open = openAllocations(order);
         Map<Long, Stock> rows = lockRows(open);
-        for (OrderStockAllocation share : open) {
-            int units = share.remaining();
-            share.setReleasedQuantity(share.getReleasedQuantity() + units);
-            rowOf(share, rows).ifPresent(stock -> {
-                int oldReserved = reservedOf(stock);
-                stock.setReservedQuantity(Math.max(0, oldReserved - units));
-                logEvent(order, StockEventType.RELEASED, share.getProductId(), stock.getId(),
-                    oldReserved, stock.getReservedQuantity(), reason + " — " + units + " adet serbest");
-            });
-        }
+        open.forEach(share -> freeUnits(order, share, rows, share.remaining(), reason));
         stocks.saveAll(rows.values());
         allocations.saveAll(open);
         for (OrderItem item : untrackedItems(order)) {
             logEvent(order, StockEventType.RELEASED, item.getProduct().getId(), null, item.getQuantity(), 0,
                 reason + " — " + item.getQuantity() + " adet serbest (stok kaydı yok)");
         }
+    }
+
+    /**
+     * Sevkiyatla geri gelip siparişe yeniden ayrılmış malı siparişten çözer; mal raftadır.
+     *
+     * <p>En yeni paydan başlar: geri gelen mal yeni bir pay açar ({@link #restore}). Yoldaki
+     * sevkiyata söz verilmiş adede dokunmaz; o mal yeniden çıkıyordur.</p>
+     *
+     * @param cameBack ürün başına geri gelen adet
+     */
+    @Transactional
+    public void releaseReturned(Order order, Map<Long, Integer> cameBack, String reason) {
+        orders.findByIdForUpdate(order.getId());
+        List<OrderStockAllocation> newestFirst = openAllocations(order).stream()
+            .sorted(Comparator.comparing(OrderStockAllocation::getId).reversed()).toList();
+        Map<Long, Stock> rows = lockRows(newestFirst);
+        Map<Long, Integer> left = new HashMap<>(cameBack);
+        for (OrderStockAllocation share : newestFirst) {
+            Long productId = share.getProductId();
+            int free = freeByRow(order.getId(), productId).getOrDefault(share.getStockId(), 0);
+            int units = Math.min(Math.min(left.getOrDefault(productId, 0), share.remaining()), free);
+            if (units <= 0) continue;
+            left.merge(productId, -units, Integer::sum);
+            freeUnits(order, share, rows, units, reason);
+        }
+        stocks.saveAll(rows.values());
+        allocations.saveAll(newestFirst);
+    }
+
+    private void freeUnits(Order order, OrderStockAllocation share, Map<Long, Stock> rows, int units, String reason) {
+        share.setReleasedQuantity(share.getReleasedQuantity() + units);
+        rowOf(share, rows).ifPresent(stock -> {
+            int oldReserved = reservedOf(stock);
+            stock.setReservedQuantity(Math.max(0, oldReserved - units));
+            logEvent(order, StockEventType.RELEASED, share.getProductId(), stock.getId(),
+                oldReserved, stock.getReservedQuantity(), reason + " — " + units + " adet serbest");
+        });
     }
 
     /**

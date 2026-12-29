@@ -1,10 +1,13 @@
 package com.warehouse.repository;
 
 import com.warehouse.entity.TransferReturn;
+import com.warehouse.entity.TransferReturnItem;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 @Repository
@@ -23,4 +26,10 @@ public interface TransferReturnRepository extends JpaRepository<TransferReturn, 
          ORDER BY r.returnedAt DESC, r.id DESC
     """)
     List<TransferReturn> findByTransferId(Long transferId);
+
+    /** Siparişin sevkiyatlarından, verilen andan sonra kaydedilmiş iade kalemleri. */
+    @Query("SELECT i FROM TransferReturnItem i WHERE i.transferReturn.transfer.orderId = :orderId "
+        + "AND i.transferItem IS NOT NULL AND i.transferReturn.createdAt > :since")
+    List<TransferReturnItem> findItemsRecordedAfter(@Param("orderId") Long orderId,
+                                                    @Param("since") LocalDateTime since);
 }

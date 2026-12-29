@@ -78,6 +78,7 @@ public class AdminOrderController {
     private final com.warehouse.service.CouponService couponService;
     private final com.warehouse.service.OrderDeliveryService orderDeliveryService;
     private final com.warehouse.service.OrderAllocationService orderAllocationService;
+    private final com.warehouse.service.ReturnedGoodsService returnedGoodsService;
 
     public AdminOrderController(OrderRepository orderRepository,
                                  OrderItemRepository orderItemRepository,
@@ -96,7 +97,8 @@ public class AdminOrderController {
                                  com.warehouse.mapper.StockTransferMapper stockTransferMapper,
                                  com.warehouse.service.CouponService couponService,
                                  com.warehouse.service.OrderDeliveryService orderDeliveryService,
-                                 com.warehouse.service.OrderAllocationService orderAllocationService) {
+                                 com.warehouse.service.OrderAllocationService orderAllocationService,
+                                 com.warehouse.service.ReturnedGoodsService returnedGoodsService) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
         this.statusHistoryRepository = statusHistoryRepository;
@@ -115,6 +117,7 @@ public class AdminOrderController {
         this.couponService = couponService;
         this.orderDeliveryService = orderDeliveryService;
         this.orderAllocationService = orderAllocationService;
+        this.returnedGoodsService = returnedGoodsService;
     }
 
     @GetMapping
@@ -378,7 +381,7 @@ public class AdminOrderController {
         }
         if (closedAsReturned) {
             // Units that never left, or came back to be sent again, are not waited for any more.
-            orderAllocationService.releaseRemaining(order, "iade");
+            returnedGoodsService.closeOrder(order);
         }
 
         order.setStatus(newStatus);
