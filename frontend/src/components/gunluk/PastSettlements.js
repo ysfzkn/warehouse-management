@@ -3,12 +3,13 @@ import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { isReversedRange } from '../../utils/date';
 import ErrorState from '../ErrorState';
 import PaginationControls from '../PaginationControls';
-import LedgerField from './LedgerField';
+import DateRange from './DateRange';
 import LedgerLoading from './LedgerLoading';
 import RefreshProblem from './RefreshProblem';
 import SettlementTable from './SettlementTable';
 
 function Results({ list, onOpen, disabled }) {
+  const { me } = useLedgerSetup();
   const { data, stale, refreshing, error, reload, page, setPage } = list;
   if (error && (!data || stale)) {
     return <ErrorState compact title="Ödemeler yüklenemedi" description={error} onRetry={reload} />;
@@ -24,7 +25,12 @@ function Results({ list, onOpen, disabled }) {
         {data.content.length > 0 ? (
           <SettlementTable settlements={data.content} onOpen={onOpen} disabled={disabled} />
         ) : (
-          <p className="gunluk-empty">Bu tarihlerde bu bankadan işlenmiş ödeme yok.</p>
+          <p className="gunluk-empty">
+            {me.admin
+              ? 'Bu tarihlerde bu bankadan işlenmiş ödeme yok.'
+              : 'Bu tarihlerde görebildiğiniz bir ödeme yok. İçinde görmediğiniz mağazaların satışı olan ' +
+                'ödemeler burada listelenmez.'}
+          </p>
         )}
       </div>
       <PaginationControls
@@ -44,32 +50,15 @@ function Results({ list, onOpen, disabled }) {
 export default function PastSettlements({ bankName, range, onRange, list, onOpen, disabled }) {
   const { me } = useLedgerSetup();
   const titleId = useId();
-  const { from, to } = range;
-  const reversed = isReversedRange(range);
   return (
     <section className="gunluk-card" aria-labelledby={titleId}>
       <div className="gunluk-bar gunluk-range">
         <h2 id={titleId} className="gunluk-grow">
           {bankName}, yatan toplu ödemeler
         </h2>
-        <LedgerField
-          label="Başlangıç"
-          type="date"
-          max={me.today}
-          value={from}
-          onChange={(value) => onRange({ from: value, to })}
-          problem={reversed ? 'Başlangıç, bitişten sonra olamaz.' : ''}
-          showProblem
-        />
-        <LedgerField
-          label="Bitiş"
-          type="date"
-          max={me.today}
-          value={to}
-          onChange={(value) => onRange({ from, to: value })}
-        />
+        <DateRange range={range} onRange={onRange} max={me.today} />
       </div>
-      {!reversed && <Results list={list} onOpen={onOpen} disabled={disabled} />}
+      {!isReversedRange(range) && <Results list={list} onOpen={onOpen} disabled={disabled} />}
     </section>
   );
 }

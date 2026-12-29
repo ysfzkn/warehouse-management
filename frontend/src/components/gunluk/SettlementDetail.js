@@ -138,7 +138,8 @@ export default function SettlementDetail({ entry, onSaved, onClose, onReload }) 
 
   const closeWindow = () => {
     close();
-    if (problem) onReload(); // Arkadaki satır artık olmayan bir ödemeyi gösteriyor olabilir.
+    // Arkadaki satır artık olmayan bir ödemeyi gösteriyor olabilir.
+    if (problem || settlement?.entry.cancelledAt) onReload();
   };
 
   const step = undoing

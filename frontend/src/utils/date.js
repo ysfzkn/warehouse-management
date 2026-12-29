@@ -25,6 +25,9 @@ export const shiftIsoDate = (value, days) => {
   return date.toISOString().slice(0, 10);
 };
 
+/** Yılı da tamamlanmış bir gün mü; tarih alanı yıl yazılırken "0002-12-15" gibi değerler verir. */
+export const isWrittenDate = (value) => /^2\d{3}-\d{2}-\d{2}$/.test(value);
+
 /** { from, to } aralığı ters mi. Boş uç "süzgeç yok" demektir, ters sayılmaz. */
 export const isReversedRange = ({ from, to }) => !!from && !!to && from > to;
 

@@ -3,12 +3,14 @@ import React, { useId, useState } from 'react';
 /**
  * Etiketli alan. problem, değerin o anki hatasıdır; yazılmış bir alandan çıkınca ya da
  * showProblem (kaydetme denendi) verilince alanın altında görünür. onChange yeni değeri alır.
+ * invalidBy: birkaç alanın ortak hatası başka yerde yazıyorsa onun id'si.
  */
 export default function LedgerField({
   label,
   hint,
   problem,
   showProblem = false,
+  invalidBy,
   as: Control = 'input',
   className = '',
   value,
@@ -18,7 +20,7 @@ export default function LedgerField({
   const id = useId();
   const [left, setLeft] = useState(false);
   const shown = problem && (showProblem || (left && value !== '')) ? problem : null;
-  const describedBy = [hint && `${id}-hint`, shown && `${id}-problem`].filter(Boolean).join(' ');
+  const describedBy = [hint && `${id}-hint`, shown && `${id}-problem`, invalidBy].filter(Boolean).join(' ');
 
   const onBlur = ({ relatedTarget }) => {
     // Düğmeye basılırken araya giren hata satırı düğmeyi kaydırır, tıklama boşa giderdi.
@@ -35,7 +37,7 @@ export default function LedgerField({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onBlur={onBlur}
-        aria-invalid={shown ? true : undefined}
+        aria-invalid={shown || invalidBy ? true : undefined}
         aria-describedby={describedBy || undefined}
       />
       {hint && (

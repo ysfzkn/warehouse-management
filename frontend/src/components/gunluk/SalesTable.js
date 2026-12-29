@@ -6,6 +6,12 @@ import { formatTRY } from '../../utils/money';
 
 const storeOf = ({ branchName }) => branchName ?? 'Devreden alacak';
 
+/** Aynı adlı iki satış gününden ve mağazasından ayrılsın. */
+const nameOf = (sale, today) =>
+  [formatShortDayTr(sale.date, today), sale.branchName, saleTitle(sale), formatTRY(sale.amount)]
+    .filter(Boolean)
+    .join(', ');
+
 function PickBox({ label, inputRef, ...input }) {
   return (
     <label className="gunluk-pick">
@@ -61,7 +67,7 @@ export default function SalesTable({ sales, onOpen, picking, disabled = false })
                 <td>
                   {pickable.includes(sale.id) && (
                     <PickBox
-                      label={`${saleTitle(sale)}, ${formatTRY(sale.amount)} seç`}
+                      label={`${nameOf(sale, me.today)} seç`}
                       checked={selected.includes(sale.id)}
                       disabled={disabled}
                       onChange={() => toggle(sale.id)}
@@ -75,6 +81,7 @@ export default function SalesTable({ sales, onOpen, picking, disabled = false })
                   <button
                     type="button"
                     className="btn btn-link gunluk-cell-btn"
+                    aria-label={`${nameOf(sale, me.today)} kaydını aç`}
                     disabled={disabled}
                     onClick={() => onOpen(sale)}
                   >

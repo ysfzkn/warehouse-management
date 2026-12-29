@@ -132,8 +132,9 @@ const refused = (errorCode, message = 'Sunucunun sebebi', status = 409) =>
   Object.assign(new Error(message), { response: { status, data: { errorCode, message } } });
 const PAY = /^Yatan parayı işle/;
 const ALL = 'Hepsini seç';
-const KOLTUK_BOX = 'Koltuk takımı, ₺18.400,10 seç';
-const SEHPA_BOX = 'Orta sehpa, ₺6.200,20 seç';
+const KOLTUK_BOX = '25 Ara, Merkez, Koltuk takımı, ₺18.400,10 seç';
+const KOLTUK_NAME = '25 Ara, Merkez, Koltuk takımı, ₺18.400,10 kaydını aç';
+const SEHPA_BOX = '26 Ara, Çarşı, Orta sehpa, ₺6.200,20 seç';
 const lastEntriesQuery = () => ledgerApi.entries.mock.calls.at(-1)[0];
 
 beforeEach(() => {
@@ -183,11 +184,21 @@ describe('banka kartları', () => {
     await show();
     await tick(ALL);
     await press(/^İş Bankası/);
-    expect(waitingCard()).toHaveTextContent('Bu bankada bekleyen satış yok, hepsi hesaba geçmiş.');
+    expect(waitingCard()).toHaveTextContent('Gördüğünüz mağazaların bu bankada bekleyen satışı yok.');
     expect(lastEntriesQuery()).toMatchObject({ bankId: 6, page: 0 });
     await press(/^Ziraat/);
     expect(box(KOLTUK_BOX)).not.toBeChecked();
     expect(button(PAY)).toBeDisabled();
+  });
+
+  // Ziraat pasife alınınca sona iner; sayfa kendiliğinden başka bankaya geçip seçimi düşürmemeli.
+  test('açılışta gösterilen banka, sırası değişse de seçimiyle birlikte kalır', async () => {
+    await show();
+    await tick(KOLTUK_BOX);
+    setupOf([{ ...ZIRAAT, active: false }, IS]);
+    await press(PAY);
+    expect(button(/^Ziraat Bankası \(pasif\)/)).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('dialog', { name: 'Ziraat Bankası ödemesi' })).toHaveTextContent('1 satış');
   });
 
   test('hiç banka yokken yönetici eklemeye, diğerleri yöneticisine yönlendirilir', async () => {
@@ -210,7 +221,9 @@ describe('satış seçme', () => {
   test('seçilenlerin toplamı düğmede görünür, hepsi seçilir ve temizlenir', async () => {
     await show();
     expect(button(PAY)).toBeDisabled();
-    noButton('Seçimi temizle');
+    // Seçince satır eklenip liste kaymasın diye çubuk baştan aynı parçalarla durur.
+    expect(button('Seçimi temizle')).toBeDisabled();
+    expect(waitingCard()).toHaveTextContent('Satış seçilmedi');
     await tick(KOLTUK_BOX);
     expect(button(PAY)).toHaveTextContent('Yatan parayı işle · ₺18.400,10');
     expect(waitingCard()).toHaveTextContent('1 satış seçildi');
@@ -245,13 +258,14 @@ describe('satış seçme', () => {
     noButton(PAY);
     expect(waitingCard()).toHaveTextContent('Koltuk takımı');
     expect(waitingCard()).toHaveTextContent('Yatan parayı satışın mağazasını yöneten kişi işler.');
+    noButton('Seçimi temizle');
   });
 
   test('yönetici devreden alacağı da seçer', async () => {
     as({ admin: true, levels: {} });
     ledgerApi.pending.mockResolvedValue([waiting([KOLTUK, DEVREDEN], 23400.1)]);
     await show();
-    await tick('Devreden banka alacağı, ₺5.000,00 seç');
+    await tick('26 Ara, Devreden banka alacağı, ₺5.000,00 seç');
     expect(button(PAY)).toHaveTextContent('₺5.000,00');
   });
 
@@ -273,10 +287,10 @@ describe('satış seçme', () => {
     as({ admin: true });
     ledgerApi.pending.mockResolvedValue([waiting([KOLTUK, DEVREDEN], 23400.1)]);
     await show();
-    await press('Koltuk takımı');
+    await press(KOLTUK_NAME);
     expect(screen.getByRole('dialog', { name: 'Satışı düzelt' })).toBeInTheDocument();
     await press('Vazgeç');
-    await press('Devreden banka alacağı');
+    await press('26 Ara, Devreden banka alacağı, ₺5.000,00 kaydını aç');
     expect(screen.getByRole('dialog', { name: 'Devreden alacağı düzelt' })).toBeInTheDocument();
   });
 });
@@ -295,7 +309,7 @@ describe('yatan parayı işleme', () => {
   test('önce sunucunun günü sorulur; beklerken her şey kapalıdır, pencere o günle açılır', async () => {
     const answer = await pressPay();
     expect(button('Açılıyor…')).toHaveAttribute('aria-busy', 'true');
-    [/^İş Bankası/, 'Koltuk takımı', 'Seçimi temizle'].forEach((name) => expect(button(name)).toBeDisabled());
+    [/^İş Bankası/, KOLTUK_NAME, 'Seçimi temizle'].forEach((name) => expect(button(name)).toBeDisabled());
     expect(box(ALL)).toBeDisabled();
     expect(box(KOLTUK_BOX)).toBeDisabled();
     await answer.answer(ME);
@@ -321,9 +335,24 @@ describe('yatan parayı işleme', () => {
     await press('Kaydet');
     expect(ledgerApi.settle.mock.calls[0][0]).toMatchObject({ expectedGross: 24600.3, entryIds: [1, 2] });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(waitingCard()).toHaveTextContent('Bu bankada bekleyen satış yok');
+    expect(waitingCard()).toHaveTextContent('bu bankada bekleyen satışı yok');
     expect(payoutsCard()).toHaveTextContent('₺24.000,00');
     noButton(PAY);
+    // Pencereyi açan düğme kalktı; odak sayfanın başına düşmesin.
+    expect(screen.getByRole('heading', { name: /bekleyen kart satışları/ })).toHaveFocus();
+  });
+
+  test('işlenince seçilebilir satış kaldıysa odak "Hepsini seç"e geçer', async () => {
+    await show();
+    await tick(KOLTUK_BOX);
+    await act(async () => button(PAY).focus());
+    await press(PAY);
+    await write('Hesaba geçen tutar (₺)', '18.000');
+    ledgerApi.settle.mockResolvedValue({ entry: payout(91), gross: 0, sales: [], cancellable: true });
+    ledgerApi.pending.mockResolvedValue([waiting([CARSI_SALE], 6200.2)]);
+    await press('Kaydet');
+    expect(button(PAY)).toBeDisabled();
+    expect(box(ALL)).toHaveFocus();
   });
 
   test('satış bu arada değiştiyse arkadaki liste yenilenirken pencere sökülmez', async () => {
@@ -366,7 +395,7 @@ describe('yatan ödemeler', () => {
     );
     expect(cells).toEqual([
       ['28 Ara', '₺38.650,50', '₺650,50 (%1,68)', '—', '₺38.000,00'],
-      ['28 Ara', '₺38.650,50', '₺650,50 (%1,68)', '₺1.000,00', '₺37.000,00'],
+      ['28 Ara', '₺38.650,50', '₺650,50 (%1,68)düşülen iade ₺1.000,00', '₺1.000,00', '₺37.000,00'],
     ]);
   });
 
@@ -432,6 +461,18 @@ describe('yatan ödemeler', () => {
     await show();
     expect(within(payoutsCard()).getByRole('alert')).toHaveTextContent('Sunucuya ulaşılamadı');
     await act(async () => void fireEvent.click(within(payoutsCard()).getByRole('button', { name: /Dene/ })));
+    expect(payoutsCard()).toHaveTextContent(
+      'Bu tarihlerde görebildiğiniz bir ödeme yok. İçinde görmediğiniz mağazaların satışı olan ödemeler ' +
+        'burada listelenmez.'
+    );
+  });
+
+  test('yönetici her şeyi gördüğü için boş metinler kesindir', async () => {
+    as({ admin: true });
+    ledgerApi.pending.mockResolvedValue([]);
+    ledgerApi.entries.mockResolvedValue(pageOf([], 0));
+    await show();
+    expect(waitingCard()).toHaveTextContent('Bu bankada bekleyen satış yok.');
     expect(payoutsCard()).toHaveTextContent('Bu tarihlerde bu bankadan işlenmiş ödeme yok.');
   });
 
@@ -453,7 +494,7 @@ describe('yatan ödemeler', () => {
     await press('Ödemeyi geri al');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(waitingCard()).toHaveTextContent('Koltuk takımı');
-    expect(payoutsCard()).toHaveTextContent('işlenmiş ödeme yok');
+    expect(payoutsCard()).toHaveTextContent('görebildiğiniz bir ödeme yok');
   });
 });
 

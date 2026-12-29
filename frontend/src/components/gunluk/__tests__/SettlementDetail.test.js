@@ -147,6 +147,16 @@ describe('ödemenin içi', () => {
     );
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
     expect(button(UNDO)).not.toBeInTheDocument();
+    // Arkadaki listede hâlâ yatmış görünüyor.
+    await press('Kapat');
+    expect(onReload).toHaveBeenCalledTimes(1);
+  });
+
+  test('geçerli ödemeyi kapatmak sayfayı yenilemez', async () => {
+    await show();
+    await press('Kapat');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onReload).not.toHaveBeenCalled();
   });
 
   test('yüklenemezse sebebi yazar, yeniden denenir', async () => {

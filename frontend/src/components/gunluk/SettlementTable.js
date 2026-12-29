@@ -10,13 +10,13 @@ export default function SettlementTable({ settlements, onOpen, disabled = false 
   const { me } = useLedgerSetup();
   return (
     <div className="gunluk-scroll">
-      <table className="gunluk-table">
+      <table className="gunluk-table gunluk-tight">
         <thead>
           <tr>
             <th>Yattığı gün</th>
             <th className="gunluk-right">Satış tutarı</th>
             <th className="gunluk-right">Banka kesintisi</th>
-            <th className="gunluk-right">Düşülen iade</th>
+            <th className="gunluk-right gunluk-wide">Düşülen iade</th>
             <th className="gunluk-right">Hesaba geçen</th>
           </tr>
         </thead>
@@ -39,10 +39,18 @@ export default function SettlementTable({ settlements, onOpen, disabled = false 
                   </button>
                 </td>
                 <td className="gunluk-num gunluk-right">{formatTRY(gross)}</td>
-                <td className="gunluk-num gunluk-right gunluk-out">
-                  {commissionText(settlementPreview(gross, amount, refundDeducted))}
-                </td>
                 <td className="gunluk-num gunluk-right">
+                  <span className="gunluk-out">
+                    {commissionText(settlementPreview(gross, amount, refundDeducted))}
+                  </span>
+                  {/* Telefonda iade sütunu yerine kesintinin altında durur. */}
+                  {refundDeducted > 0 && (
+                    <span className="gunluk-narrow gunluk-muted">
+                      düşülen iade {formatTRY(refundDeducted)}
+                    </span>
+                  )}
+                </td>
+                <td className="gunluk-num gunluk-right gunluk-wide">
                   {refundDeducted > 0 ? formatTRY(refundDeducted) : '—'}
                 </td>
                 <td className="gunluk-num gunluk-right">

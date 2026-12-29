@@ -123,6 +123,14 @@ describe('kesinti önizlemesi', () => {
     expect(ledgerApi.settle).not.toHaveBeenCalled();
   });
 
+  test('iade okunamıyorken not, zaten yazılmış tutarı yeniden istemez', async () => {
+    await show();
+    write(NET, '37.000');
+    write(REFUND, '250,');
+    expect(result()).toHaveTextContent('Düşülen iadeyi tamamlayın, banka kesintisi burada görünür.');
+    expect(result()).not.toHaveTextContent('Banka hareketinde görünen tutarı yazın.');
+  });
+
   test('tamamı yatınca kesinti yoktur; bütün para iadeye gittiyse yatan sıfır olabilir', async () => {
     await show();
     write(NET, '38650,50');
@@ -321,6 +329,20 @@ describe('yanıtı kaybolan gönderim', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(
       'İlk denemeniz kaydedilip geri alınmış olabilir. Pencereyi kapatıp satışları yeniden seçin.'
     );
+  });
+
+  // İlk ödeme kaydedildi, sonra kişinin bir mağazadaki yetkisi kalktı: aynı requestId 404 döner ve
+  // satışlar yattığı için bekleyen listesinde de yoktur. "Ödeme işlenmedi" yanlış olurdu.
+  test('satışların hiçbiri beklemiyorsa işlenmedi demez, işlenmiş olabileceğini söyler', async () => {
+    await loseFirst();
+    ledgerApi.settle.mockRejectedValue(refused('RESOURCE_001', 'Kayıt bulunamadı', 404));
+    ledgerApi.pending.mockResolvedValue([]);
+    await press('Kaydet');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/Ödeme işlenmedi/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText('Ödeme işlenmiş olabilir. Yeniden işlemeden önce bankanın yatan ödemelerine bakın.')
+    ).toBeInTheDocument();
   });
 
   test('kapatılırken uyarır ve sayfayı yeniler', async () => {

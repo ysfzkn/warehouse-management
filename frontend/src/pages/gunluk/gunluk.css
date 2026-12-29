@@ -609,11 +609,30 @@ button.gunluk-row:focus-visible {
   width: 22px;
   height: 22px;
   margin: 0;
+  border: 2px solid var(--color-gray-500);
+}
+
+.gunluk-pick .form-check-input:is(:checked, :indeterminate) {
+  border-color: var(--color-primary-600);
+}
+
+.gunluk-pick .form-check-input:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+/* Klavyeyle yukarı dönerken odaktaki satır yapışkan çubuğun altında kalmasın. */
+.gunluk-pick-bar ~ .gunluk-scroll :is(input, button) {
+  scroll-margin-top: 90px;
 }
 
 .gunluk-range {
   align-items: start;
   margin-bottom: var(--sp-3);
+}
+
+/* Esneyen satırda tek başına bir satır kaplayan yazı */
+.gunluk-line {
+  flex: 1 0 100%;
 }
 
 .gunluk-pages {
@@ -745,11 +764,27 @@ body:has(.gunluk-overlay) {
     display: block;
   }
 
+  /* Beş rakam yerine dört; oran alt satıra inebilir ki "Hesaba geçen" ekranda kalsın. */
+  .gunluk-tight {
+    font-size: 14px;
+  }
+
+  .gunluk-tight th,
+  .gunluk-tight td {
+    padding-inline: 4px;
+    white-space: normal;
+  }
+
   .gunluk-pick-bar .btn-primary {
     width: 100%;
   }
 
-  /* Başlık üstte, iki tarih altında yan yana. */
+  .gunluk-pick-bar ~ .gunluk-scroll :is(input, button) {
+    scroll-margin-top: 190px;
+  }
+
+  /* Başlık üstte; altında seçim sayısı ve temizleme ya da iki tarih yan yana. */
+  .gunluk-pick-bar h2,
   .gunluk-range h2 {
     flex-basis: 100%;
   }

@@ -15,6 +15,8 @@ const MAY_BE_SAVED =
   'Ödemenin işlenip işlenmediği öğrenilemedi. İşlenmiş olabilir; bu pencerede yeniden “Kaydet”e ' +
   'basmanız güvenlidir, ikinci ödeme oluşmaz.';
 
+const CHECK_PAYOUTS = 'Ödeme işlenmiş olabilir. Yeniden işlemeden önce bankanın yatan ödemelerine bakın.';
+
 const idsText = (ids) => [...ids].sort((a, b) => a - b).join();
 
 const sameSales = (before, now) =>
@@ -71,9 +73,10 @@ const read = (form, sales, today) => {
   };
 };
 
-const resultOf = ({ preview, excess }) => {
+const resultOf = ({ net, preview, excess }) => {
   if (excess) return `Seçilen toplamdan ${formatTRY(excess)} fazla.`;
-  if (!preview) return 'Banka hareketinde görünen tutarı yazın.';
+  if (net === null) return 'Banka hareketinde görünen tutarı yazın.';
+  if (!preview) return 'Düşülen iadeyi tamamlayın, banka kesintisi burada görünür.';
   return preview.commission > 0
     ? `Banka kesintisi ${commissionText(preview)}, gidere yazılır.`
     : 'Banka kesintisi yok.';
@@ -127,7 +130,10 @@ export default function SettlementModal({ bank, sales: selected, date, onSaved, 
     const waiting = banks.find(({ bankId }) => bankId === bank.id)?.entries ?? [];
     const fresh = waiting.filter(({ id }) => sales.some((sale) => sale.id === id));
     if (!fresh.length) {
-      toast.warning('Seçtiğiniz satışlar artık bu bankada beklemiyor. Ödeme işlenmedi.');
+      // Yanıtı kaybolan ilk deneme işlenmişse satışlar o yüzden beklemiyordur.
+      toast.warning(
+        mayBeSaved() ? CHECK_PAYOUTS : 'Seçtiğiniz satışlar artık bu bankada beklemiyor. Ödeme işlenmedi.'
+      );
       onClose();
       return;
     }
@@ -174,9 +180,7 @@ export default function SettlementModal({ bank, sales: selected, date, onSaved, 
 
   /** Yeniden açılan pencere yeni requestId alır; uyarılmayan kişi aynı ödemeyi yeniden işlemeye kalkar. */
   const closeWindow = () => {
-    if (mayBeSaved()) {
-      toast.warning('Ödeme işlenmiş olabilir. Yeniden işlemeden önce bankanın yatan ödemelerine bakın.');
-    }
+    if (mayBeSaved()) toast.warning(CHECK_PAYOUTS);
     close();
   };
 

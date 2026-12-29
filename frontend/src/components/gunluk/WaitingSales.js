@@ -1,4 +1,4 @@
-import React, { useId, useRef } from 'react';
+import React, { useId } from 'react';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { canSettle, sumAmounts } from '../../utils/ledgerSettlements';
 import { formatTRY } from '../../utils/money';
@@ -18,11 +18,21 @@ const hintFor = (sales, pickable) => {
  * - picked: seçili id'ler, onPick(ids) yeni seçim; listede olmayan ya da seçilemeyen id sayılmaz
  * - onOpen(sale) satışın penceresini, onSettle(selected) ödeme penceresini açar
  * - opening: beklenen düğme (useServerDay)
+ * - titleRef, allRef: başlık ve "Hepsini seç" kutusu; basılan düğme kalkınca odak bunlara döner
  */
-export default function WaitingSales({ bankName, sales, picked, onPick, opening, onOpen, onSettle }) {
+export default function WaitingSales({
+  bankName,
+  sales,
+  picked,
+  onPick,
+  opening,
+  onOpen,
+  onSettle,
+  titleRef,
+  allRef,
+}) {
   const { me } = useLedgerSetup();
   const titleId = useId();
-  const allRef = useRef(null);
   const pickable = sales.filter(canSettle(me));
   const selected = pickable.filter(({ id }) => picked.includes(id));
   const total = formatTRY(sumAmounts(selected.map(({ amount }) => amount)));
@@ -30,30 +40,29 @@ export default function WaitingSales({ bankName, sales, picked, onPick, opening,
 
   const clear = () => {
     onPick([]);
-    allRef.current.focus(); // Basılan düğme kalkar; odak sayfanın başına düşmesin.
+    allRef.current.focus(); // Basılan düğme kapanır; odak sayfanın başına düşmesin.
   };
 
   return (
     <section className="gunluk-card" aria-labelledby={titleId}>
       <div className="gunluk-bar gunluk-pick-bar">
-        <h2 id={titleId} className="gunluk-grow">
+        <h2 ref={titleRef} id={titleId} className="gunluk-grow" tabIndex={-1}>
           {bankName}, bekleyen kart satışları
         </h2>
         {pickable.length > 0 && (
           <>
             <span className="gunluk-muted" role="status">
-              {selected.length > 0 && `${selected.length} satış seçildi`}
+              {selected.length > 0 ? `${selected.length} satış seçildi` : 'Satış seçilmedi'}
             </span>
-            {selected.length > 0 && (
-              <button
-                type="button"
-                className="btn btn-link gunluk-row-btn"
-                disabled={!!opening}
-                onClick={clear}
-              >
-                Seçimi temizle
-              </button>
-            )}
+            {/* Seçim yokken de yerinde durur: çubuk büyüyüp listeyi parmağın altından kaydırmasın. */}
+            <button
+              type="button"
+              className="btn btn-link gunluk-row-btn"
+              disabled={!!opening || !selected.length}
+              onClick={clear}
+            >
+              Seçimi temizle
+            </button>
             <OpenButton
               type="BANK_SETTLEMENT"
               className="btn-primary"
@@ -75,7 +84,11 @@ export default function WaitingSales({ bankName, sales, picked, onPick, opening,
           picking={{ pickable, selected, onPick, allRef }}
         />
       ) : (
-        <p className="gunluk-empty">Bu bankada bekleyen satış yok, hepsi hesaba geçmiş.</p>
+        <p className="gunluk-empty">
+          {me.admin
+            ? 'Bu bankada bekleyen satış yok.'
+            : 'Gördüğünüz mağazaların bu bankada bekleyen satışı yok.'}
+        </p>
       )}
     </section>
   );

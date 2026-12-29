@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import EmptyState from '../../components/EmptyState';
 import ErrorState from '../../components/ErrorState';
@@ -11,6 +11,7 @@ import { useEntryList } from '../../hooks/useEntryList';
 import { useLedgerRead } from '../../hooks/useLedgerRead';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { useLedgerWindow } from '../../hooks/useLedgerWindow';
+import { useRefocus } from '../../hooks/useRefocus';
 import { useServerDay } from '../../hooks/useServerDay';
 import { isReversedRange, shiftIsoDate } from '../../utils/date';
 import { ledgerApi } from '../../utils/ledgerApi';
@@ -71,7 +72,8 @@ function BankCards({ banks, waitingIn, selectedId, disabled, onSelect }) {
 /** banks: tanımlı bankalar, en az bir tane; bekleyeni olmayan da geçmiş ödemeleri için durur. */
 function BankScreen({ banks }) {
   const { me } = useLedgerSetup();
-  const [pickedBank, setPickedBank] = useState(null);
+  // Baştan tutulur: tanımlar yenilenip sıra değişince sayfa kendiliğinden başka bankaya geçmesin.
+  const [pickedBank, setPickedBank] = useState(() => banks[0].id);
   const bank = banks.find(({ id }) => id === pickedBank) ?? banks[0];
   const [picked, setPicked] = useState([]);
   // null: varsayılan son 30 gün; gün değişince dönem de kayar.
@@ -82,7 +84,13 @@ function BankScreen({ banks }) {
   const settlements = useEntryList(
     isReversedRange(range) ? null : { type: 'BANK_SETTLEMENT', bankId: bank.id, ...range }
   );
-  const reload = () => Promise.all([reloadPending(), settlements.reload()]);
+  const waitingTitle = useRef(null);
+  const allBox = useRef(null);
+  const refocus = useRefocus(() => allBox.current ?? waitingTitle.current);
+  const reload = async () => {
+    await Promise.all([reloadPending(), settlements.reload()]);
+    refocus();
+  };
   const { show, openEntry, isOpen, element: openWindow } = useLedgerWindow(reload);
   const { opening, askDay } = useServerDay({ pageKey: bank.id, isOpen });
 
@@ -144,6 +152,8 @@ function BankScreen({ banks }) {
             opening={opening}
             onOpen={openEntry}
             onSettle={settle}
+            titleRef={waitingTitle}
+            allRef={allBox}
           />
           <PastSettlements
             bankName={bank.name}
