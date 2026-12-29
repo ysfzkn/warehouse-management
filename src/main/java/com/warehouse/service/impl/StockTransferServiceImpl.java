@@ -1096,6 +1096,9 @@ public class StockTransferServiceImpl implements StockTransferService {
             Stock stock = newStocks.get(stockKey(item));
             if (undecidedLines.contains(stockKey(item))) undecidedRows.add(stock.getId());
             recordOnly.merge(stock.getId(), item.getUntouchedQuantity(), Integer::sum);
+            // Formdaki seçim yalnızca istektir. Kalemde kalsaydı siparişin tesliminde düşmüş adet iki kez
+            // sayılır, düşecek adet eksiye inerdi.
+            item.setUntouchedQuantity(0);
             // Satır sabitleniyor: depoda aynı ürünün birden fazla satırı olabilir (emanet),
             // ve tamamlama/iptal yolları stoğu bu kimlikle bulacak.
             item.setStockId(stock.getId());

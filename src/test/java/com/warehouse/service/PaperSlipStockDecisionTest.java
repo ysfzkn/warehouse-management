@@ -9,6 +9,7 @@ import com.warehouse.dto.TransferReturnRequest;
 import com.warehouse.dto.admin.OrderStatusUpdateRequest;
 import com.warehouse.entity.Order;
 import com.warehouse.entity.OrderStockAllocation;
+import com.warehouse.entity.Product;
 import com.warehouse.entity.Stock;
 import com.warehouse.entity.Warehouse;
 import com.warehouse.enums.OrderStatus;
@@ -464,6 +465,58 @@ class PaperSlipStockDecisionTest extends OrderReservationFixture {
 
         assertStock(oven, 4, 0);
         assertStock(fridge, 2, 0);
+    }
+
+    @Test
+    @DisplayName("Düzeltmede eklenen, siparişin tesliminde düşmüş kalem yalnızca makbuza yazılabilir")
+    void anAddedProductOfTheDeliveredOrderMayBeRecordOnly() {
+        Stock oven = stock(product("Fırın"), warehouseA, 5, 1);
+        Order order = delivered(2, share(oven, 1));
+        Long id = enter(order, line(oven, 1));
+
+        edit(id, warehouseA, line(oven, 1), line(fridge, 1, RECORD_ONLY));
+
+        assertStock(oven, 4, 0);
+        assertStock(fridge, 3, 0);
+        assertThat(units(id, "deducted_by_order")).containsExactly(1, 1);
+        assertThat(units(id, "untouched_quantity")).containsExactly(0, 0);
+    }
+
+    @Test
+    @DisplayName("Düzeltmede eklenen kalemin teslimi aşan kısmı, stok düzeltilmişse yalnızca makbuza yazılır")
+    void onlyAddedUnitsBeyondTheDeliveryNeedACorrectionToBeRecordOnly() {
+        Stock oven = stock(product("Fırın"), warehouseA, 5, 1);
+        Order order = delivered(2, share(oven, 1));
+        Long id = enter(order, line(oven, 1));
+
+        isRefused(() -> edit(id, warehouseA, line(oven, 1), line(fridge, 3, RECORD_ONLY)),
+                ErrorCode.VALIDATION_ERROR);
+        assertStock(fridge, 3, 0);
+
+        correct(fridge, 1);
+        edit(id, warehouseA, line(oven, 1), line(fridge, 3, RECORD_ONLY));
+
+        assertStock(oven, 4, 0);
+        assertStock(fridge, 2, 0);
+        assertThat(units(id, "deducted_by_order")).containsExactly(1, 2);
+        assertThat(units(id, "untouched_quantity")).containsExactly(0, 1);
+    }
+
+    @Test
+    @DisplayName("Teslimde düşen adet ürünün öbür satırına geçince stoğa dokunmayan adet eksiye inmez")
+    void deliveredUnitsMovingToTheRaisedRowLeaveNothingUntouched() {
+        Stock second = consignedRow(fridge.getProduct(), 5);
+        Order order = delivered(2);
+        Long id = enter(order, line(fridge, 2), line(second, 2));
+        assertStock(second, 3, 0);
+        correct(second, 1);
+
+        edit(id, warehouseA, line(second, 3, RECORD_ONLY));
+
+        assertStock(fridge, 3, 0);
+        assertStock(second, 3, 0);
+        assertThat(units(id, "deducted_by_order")).containsExactly(2);
+        assertThat(units(id, "untouched_quantity")).containsExactly(0);
     }
 
     @Test
@@ -955,6 +1008,20 @@ class PaperSlipStockDecisionTest extends OrderReservationFixture {
     /** "Stok çıkar". */
     private void correct(Stock row, int removed) {
         stockService.removeFromStock(row.getId(), removed);
+    }
+
+    /** Aynı ürünün ikinci satırı; yalnızca emanet depoda, başka bir müşterinin adıyla olabilir. */
+    private Stock consignedRow(Product product, int quantity) {
+        jdbc.update("UPDATE warehouses SET warehouse_type = 'EMANET_DEPO' WHERE id = ?", warehouseA.getId());
+        Stock row = new Stock();
+        row.setProduct(product);
+        row.setWarehouse(warehouseA);
+        row.setQuantity(quantity);
+        row.setReservedQuantity(0);
+        row.setCustomerName("Zeynep Ak");
+        Stock saved = stockRepository.save(row);
+        saved.setProduct(product);
+        return saved;
     }
 
     /** Panelden teslim edilmiş buzdolabı siparişi: mal teslimde stoktan düşmüştür. */
