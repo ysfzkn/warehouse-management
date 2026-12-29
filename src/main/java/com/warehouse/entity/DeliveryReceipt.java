@@ -89,6 +89,10 @@ public class DeliveryReceipt {
     @Column(name = "order_number", length = 50)
     private String orderNumber;
 
+    /** Bu çıkış için önceden elle yazılmış fişin numarası; elle fiş yoksa boş. */
+    @Column(name = "paper_slip_no", length = 50)
+    private String paperSlipNo;
+
     @Column(name = "driver_name", length = 100)
     private String driverName;
 

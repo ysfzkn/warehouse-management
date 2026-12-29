@@ -72,6 +72,15 @@ public class StockTransferItem {
     @Column(name = "shortage_quantity", nullable = false)
     private int shortageQuantity;
 
+    /**
+     * Kullanıcının "stok zaten düzeltilmiş, yalnızca makbuza yaz" seçimiyle stoğa dokunmadan
+     * yazılan adet. {@link #deductedByOrder} ile aynı adedi saymaz: o, siparişin kendi tesliminde
+     * stoktan düşmüştür. İkisinin toplamı kalemi aşamaz.
+     */
+    @Min(0)
+    @Column(name = "untouched_quantity", nullable = false)
+    private int untouchedQuantity;
+
     /** Stoktan bu sevkiyatla düşen adet. */
     public int deductedHere() {
         return quantity - deductedByOrder;

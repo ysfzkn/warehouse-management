@@ -10,23 +10,20 @@ import com.warehouse.entity.ProductType;
 import com.warehouse.entity.Stock;
 import com.warehouse.entity.StockImportHistory;
 import com.warehouse.repository.BundleItemRepository;
-import org.apache.poi.ss.usermodel.Row;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
-import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 
+import static com.warehouse.service.StockImportFile.row;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -232,11 +229,25 @@ class NegativeStockRulesTest extends OrderReservationFixture {
         String sku = row.getProduct().getSku();
 
         assertThat(importRows(row(sku, "sayılacak"), row(sku, 10.5)).getFailedRows())
-                .contains("Miktar okunamadı: sayılacak", "Miktar okunamadı: 10.5");
+                .contains("Miktar okunamadı: sayılacak", "Miktar okunamadı: 10,5");
         assertThat(reload(row).getQuantity()).isEqualTo(5);
 
         assertThat(importRows(row(sku, "1.250")).getStatus()).as("binlik ayırıcı").isEqualTo("SUCCESS");
         assertThat(reload(row).getQuantity()).isEqualTo(1250);
+    }
+
+    @Test
+    @DisplayName("Sayı hücresindeki 1,125 binlik ayırıcı sanılıp 1125 yazılmaz")
+    void aDecimalCellIsNotReadAsThousands() throws IOException {
+        Stock row = stock(product("Buzdolabı"), warehouseA, 5, 1);
+        String sku = row.getProduct().getSku();
+
+        assertThat(importRows(row(sku, 1.125)).getFailedRows()).contains("Miktar okunamadı: 1,125");
+        assertThat(reload(row).getQuantity()).isEqualTo(5);
+
+        Object[] decimalReserve = {"Ürün", sku, "Sipariş Önerisi", 5, null, 2.0, 1000.5, null, 1.125};
+        assertThat(importRows(decimalReserve).getStatus()).isEqualTo("SUCCESS");
+        assertThat(reload(row).getReservedQuantity()).as("rezerve de 1125 olmaz").isEqualTo(1);
     }
 
     @Test
@@ -303,29 +314,9 @@ class NegativeStockRulesTest extends OrderReservationFixture {
                 + "WHERE entity_type = 'Stock' AND entity_id = ?", row.getId());
     }
 
-    private static Object[] row(String sku, Object quantity) {
-        return new Object[] {"Ürün " + sku, sku, "Sipariş Önerisi", quantity};
-    }
-
     private StockImportHistory importRows(Object[]... rows) throws IOException {
         when(photoStorageService.storeDocument(anyString(), any(), any(), any()))
                 .thenReturn("imports/" + System.nanoTime());
-        try (XSSFWorkbook workbook = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            var sheet = workbook.createSheet();
-            sheet.createRow(0).createCell(0).setCellValue("Ürün Adı");
-            for (int i = 0; i < rows.length; i++) {
-                Row line = sheet.createRow(i + 1);
-                for (int column = 0; column < rows[i].length; column++) {
-                    if (rows[i][column] instanceof Number number) {
-                        line.createCell(column).setCellValue(number.doubleValue());
-                    } else {
-                        line.createCell(column).setCellValue(rows[i][column].toString());
-                    }
-                }
-            }
-            workbook.write(out);
-            return importService.importStocks(warehouseA.getId(),
-                    new MockMultipartFile("file", "stok.xlsx", null, out.toByteArray()));
-        }
+        return importService.importStocks(warehouseA.getId(), StockImportFile.of(rows));
     }
 }
