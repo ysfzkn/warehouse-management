@@ -52,6 +52,7 @@ public enum ErrorCode {
     ONLY_PENDING_CAN_BE_STARTED("TRANSFER_010", "Sadece beklemedeki transferler başlatılabilir", HttpStatus.BAD_REQUEST),
     ORDER_LINK_DECISION_REQUIRED("TRANSFER_011", "Bu müşterinin açık siparişi var. Siparişi seçin ya da bağlamadan devam edin.", HttpStatus.CONFLICT),
     PAPER_SLIP_ALREADY_ENTERED("TRANSFER_012", "Bu fiş bu depo için zaten girilmiş", HttpStatus.CONFLICT),
+    SLIP_STOCK_DECISION_REQUIRED("TRANSFER_013", "Fiş tarihinden sonra stok elle değiştirilmiş. Stoktan düşülsün mü, yalnızca makbuza mı yazılsın, seçin.", HttpStatus.CONFLICT),
     
     // Stock Request Errors
     ONLY_PENDING_REQUESTS_CAN_BE_DELETED("REQUEST_001", "Sadece beklemedeki talepler silinebilir", HttpStatus.BAD_REQUEST),

@@ -109,6 +109,8 @@ public class StockTransferDto {
         private Integer returnedQuantity;
         /** Adedin bağlı siparişin payından karşılanan kısmı. */
         private int orderQuantity;
+        /** Adedin, kullanıcının seçimiyle stoktan düşülmeden yalnızca makbuza yazılan kısmı. */
+        private int untouchedQuantity;
         private String customerName;
         private String customerPhone;
     }

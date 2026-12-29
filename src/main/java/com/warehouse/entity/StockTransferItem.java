@@ -82,9 +82,9 @@ public class StockTransferItem {
     @Column(name = "untouched_quantity", nullable = false)
     private int untouchedQuantity;
 
-    /** Stoktan bu sevkiyatla düşen adet. */
+    /** Stoktan bu sevkiyatla düşen adet; silinince ya da azaltılınca stoğa yalnızca bu kadarı döner. */
     public int deductedHere() {
-        return quantity - deductedByOrder;
+        return quantity - deductedByOrder - untouchedQuantity;
     }
 
     /** Siparişin payından bu sevkiyatın kendisinin kapattığı adet. */

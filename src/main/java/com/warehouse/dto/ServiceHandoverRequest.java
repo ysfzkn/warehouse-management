@@ -1,6 +1,7 @@
 package com.warehouse.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.warehouse.enums.SlipStockDecision;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -123,5 +124,12 @@ public class ServiceHandoverRequest {
         @NotNull(message = "Adet zorunludur")
         @Min(value = 1, message = "Adet en az 1 olmalıdır")
         private Integer quantity;
+
+        /**
+         * Elle fişin tarihinden sonra stok elle düzeltildiyse ne yapılacağı; düzeltme yoksa {@code null}
+         * kalabilir. Düzeltme varken {@code null} gelirse kayıt durur ve seçim istenir. Yalnızca yeni
+         * girilen fişte sorulur: makbuz düzeltilirken kalem, girilirken yapılan seçimi korur.
+         */
+        private SlipStockDecision stockDecision;
     }
 }

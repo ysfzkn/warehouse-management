@@ -340,6 +340,15 @@ public class OrderAllocationService {
         return productIds.stream().distinct().anyMatch(productId -> claimable(orderId, productId, null) > 0);
     }
 
+    /**
+     * Teslim edilmiş siparişin, bu ürünlerden hiçbir sevkiyata yazılmamış en az bir adedi var mı?
+     * Elle fiş, malı panelden ya da kargodan teslimde stoktan düşmüş siparişe de bağlanabilir.
+     */
+    @Transactional
+    public boolean hasDeliveredUnits(Collection<Long> orderIds, Collection<Long> productIds) {
+        return deliveredUnits(orderIds).stream().anyMatch(units -> productIds.contains(units.productId()));
+    }
+
     /** {@link #claimable} adedinin bu satırda ayrılmış duran kısmı; başka depodaki pay burada mal sayılmaz. */
     @Transactional
     public int claimableOnRow(Long orderId, Long productId, Long stockId) {
