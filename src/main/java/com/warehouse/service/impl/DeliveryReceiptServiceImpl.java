@@ -227,6 +227,7 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
         }
 
         receipt.setOrderNumber(transfer.getOrderNumber());
+        receipt.setPaperSlipNo(transfer.getPaperSlipNo());
         receipt.setHandoverToName(transfer.getHandoverToName());
         receipt.setHandoverToPhone(transfer.getHandoverToPhone());
         receipt.setHandedOverByName(transfer.getHandedOverBy());
@@ -687,11 +688,13 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
         // "Önce", sevkiyatın değil makbuzun o ana kadarki hâli: elde dolaşan kâğıtta yazan bu.
         String warehouseBefore = receipt.getSourceWarehouseName();
         String itemsBefore = receipt.getItemsJson();
-        // Yalnızca düzeltilen iki alan yenileniyor, tam anlık görüntü değil: taraflar, müşteri
+        String slipBefore = receipt.getPaperSlipNo();
+        // Yalnızca düzeltilen alanlar yenileniyor, tam anlık görüntü değil: taraflar, müşteri
         // ve tarih kâğıdın imzalandığı andaki hâliyle kalmalı.
         receipt.setSourceWarehouseName(
                 transfer.getSourceWarehouse() != null ? transfer.getSourceWarehouse().getName() : null);
         receipt.setItemsJson(serialiseItems(transfer));
+        receipt.setPaperSlipNo(transfer.getPaperSlipNo());
         receipt.setRevision(receipt.getRevision() == null ? 2 : receipt.getRevision() + 1);
         LocalDateTime now = LocalDateTime.now();
         receipt.setEditCount((receipt.getEditCount() == null ? 0 : receipt.getEditCount()) + 1);
@@ -707,6 +710,8 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
         entry.setReason(trim(reason == null ? "" : reason.trim(), 300));
         entry.setSourceWarehouseBefore(warehouseBefore);
         entry.setSourceWarehouseAfter(receipt.getSourceWarehouseName());
+        entry.setPaperSlipBefore(slipBefore);
+        entry.setPaperSlipAfter(receipt.getPaperSlipNo());
         entry.setItemsBeforeJson(itemsBefore == null ? "[]" : itemsBefore);
         entry.setItemsAfterJson(receipt.getItemsJson());
         revisionRepository.save(entry);
@@ -736,6 +741,8 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
                         .reason(entry.getReason())
                         .sourceWarehouseBefore(entry.getSourceWarehouseBefore())
                         .sourceWarehouseAfter(entry.getSourceWarehouseAfter())
+                        .paperSlipBefore(entry.getPaperSlipBefore())
+                        .paperSlipAfter(entry.getPaperSlipAfter())
                         .itemsBefore(parseItems(entry.getItemsBeforeJson(), receipt.getReceiptNo()))
                         .itemsAfter(parseItems(entry.getItemsAfterJson(), receipt.getReceiptNo()))
                         .build())
@@ -1066,6 +1073,7 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
                 .customerPhone(receipt.getCustomerPhone())
                 .customerAddress(receipt.getCustomerAddress())
                 .orderNumber(receipt.getOrderNumber())
+                .paperSlipNo(receipt.getPaperSlipNo())
                 .driverName(receipt.getDriverName())
                 .driverPhone(receipt.getDriverPhone())
                 .vehiclePlate(receipt.getVehiclePlate())

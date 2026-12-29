@@ -29,6 +29,12 @@ public interface StockTransferRepository extends JpaRepository<StockTransfer, Lo
     @Query("SELECT st FROM StockTransfer st WHERE st.id = :id")
     java.util.Optional<StockTransfer> lockById(@Param("id") Long id);
 
+    /** Depoda bu fiş anahtarını taşıyan, iptal edilmemiş sevkiyatlar. */
+    @Query("SELECT st FROM StockTransfer st WHERE st.sourceWarehouse.id = :warehouseId "
+            + "AND st.paperSlipKey = :key AND st.status <> com.warehouse.enums.TransferStatus.CANCELLED "
+            + "ORDER BY st.id")
+    List<StockTransfer> findLiveByPaperSlip(@Param("warehouseId") Long warehouseId, @Param("key") String key);
+
     @Override
     @EntityGraph(value = StockTransfer.GRAPH_WITH_RELATIONS, type = EntityGraph.EntityGraphType.LOAD)
     Page<StockTransfer> findAll(Pageable pageable);

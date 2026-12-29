@@ -47,6 +47,8 @@ public class StockTransferDto {
     private String customerAddress;
     private Long orderId;
     private String orderNumber;
+    /** Elle yazılmış fişin numarası; elle fiş yoksa boş. */
+    private String paperSlipNo;
     private Long customerId;
     private LinkedCustomerDto linkedCustomer;
     private String completionNote;

@@ -29,7 +29,9 @@ import { findProductsWithoutRow } from '../utils/productSearch';
 /**
  * Düzenlemenin neden yapılamadığı, yapılabiliyorsa boş metin.
  *
- * Sunucudaki StockTransferServiceImpl.requireEditableHandover ile aynı kurallar. Burada
+ * Sunucudaki StockTransferServiceImpl.requireEditableHandover ve requireEditableLines ile
+ * aynı kurallar. İade ve sipariş engeli yalnızca depo ve kalemler içindir: sunucu, kalemleri
+ * aynı gönderilen istekte elle fiş no'yu bunlara bakmadan düzeltir. Burada
  * tek yerde duruyor ki makbuz paneli ile makbuz arşivi aynı cevabı versin; sunucu yine de
  * son sözü söylüyor.
  */

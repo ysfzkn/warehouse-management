@@ -19,6 +19,9 @@ public class AuditMetadata {
     private String productName;
     private String productSku;
     private Integer quantity;
+    private Integer oldQuantity;
+    private Integer newQuantity;
+    private boolean correction;
     private String customerName;
     private String customerPhone;
     private Long transferId;

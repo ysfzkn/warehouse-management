@@ -89,6 +89,10 @@ public class DeliveryReceipt {
     @Column(name = "order_number", length = 50)
     private String orderNumber;
 
+    /** Bu çıkış için önceden elle yazılmış fişin numarası; elle fiş yoksa boş. */
+    @Column(name = "paper_slip_no", length = 50)
+    private String paperSlipNo;
+
     @Column(name = "driver_name", length = 100)
     private String driverName;
 
@@ -215,12 +219,14 @@ public class DeliveryReceipt {
     /**
      * Rebuilds {@link #searchText}. The parts are the ones the screen's search box advertises
      * — receipt number, customer, order, driver, plate — plus the two parties the archive now
-     * shows in its "Teslim Alan" column.
+     * shows in its "Teslim Alan" column. The slip number goes in without separators, so it is
+     * found however it is typed.
      */
     private void refreshSearchText() {
         this.searchText = com.warehouse.util.TurkishText.normalizeForSearch(
                 receiptNo, customerFullName, customerPhone, orderNumber,
-                driverName, vehiclePlate, handoverToName, handoverToPhone, receivedByName);
+                driverName, vehiclePlate, handoverToName, handoverToPhone, receivedByName,
+                com.warehouse.util.TurkishText.normalizeCompact(paperSlipNo));
     }
 
     @PrePersist

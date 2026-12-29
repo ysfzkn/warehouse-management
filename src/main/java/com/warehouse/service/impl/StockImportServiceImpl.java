@@ -300,12 +300,23 @@ public class StockImportServiceImpl implements StockImportService {
             getStringValue(row, 1),  // SKU
             getStringValue(row, 2),  // Category name
             getStringValue(row, 4),  // Brand (optional)
-            getStringValue(row, 3),  // Quantity
-            getStringValue(row, 5),  // Consigned
-            getStringValue(row, 6),  // Price
-            getStringValue(row, 7),  // Minimum stock
-            getStringValue(row, 8)   // Reserved
+            getNumberText(row, 3),   // Quantity
+            getNumberText(row, 5),   // Consigned
+            getNumberText(row, 6),   // Price
+            getNumberText(row, 7),   // Minimum stock
+            getNumberText(row, 8)    // Reserved
         );
+    }
+
+    /**
+     * Sayı hücresinin ondalığı virgülle yazılır. Metin hücresinde nokta binlik ayırıcıdır; ikisi
+     * aynı biçimde gelseydi 1,125 yazan sayı hücresi 1125 okunurdu.
+     */
+    private String getNumberText(Row row, int index) {
+        String text = getStringValue(row, index);
+        boolean numeric = text != null
+                && row.getCell(index).getCellType() == org.apache.poi.ss.usermodel.CellType.NUMERIC;
+        return numeric ? text.replace('.', ',') : text;
     }
 
     private String getStringValue(Row row, int index) {
@@ -500,7 +511,8 @@ public class StockImportServiceImpl implements StockImportService {
                         stock.getId(),
                         username,
                         String.format("Stok artırıldı: Depo=%s, Ürün=%s, Artış=%d, Yeni Miktar=%d",
-                                warehouse.getName(), product.getName(), delta, quantity)
+                                warehouse.getName(), product.getName(), delta, quantity),
+                        countedMetadata(stock, oldQty)
                 );
                 // Notification
                 notificationService.create(
@@ -511,7 +523,7 @@ public class StockImportServiceImpl implements StockImportService {
                         stock.getId()
                 );
             } else if (delta < 0) {
-                logDecrease(stock, delta);
+                logDecrease(stock, oldQty);
             }
         } else {
             Stock stock = new Stock();
@@ -522,7 +534,8 @@ public class StockImportServiceImpl implements StockImportService {
             stock.setReservedQuantity(reserved);
             stock.setConsignedQuantity(consigned);
             stock.setLastUpdated(LocalDateTime.now());
-            stockRepository.save(stock);
+            // Sürüm alanı dolu geldiği için kayıt birleştirilir; numara yalnızca dönen satırdadır.
+            stock = stockRepository.save(stock);
             result.incrementCreatedStocks();
 
             String username = getCurrentUsername();
@@ -533,7 +546,8 @@ public class StockImportServiceImpl implements StockImportService {
                     stock.getId(),
                     username,
                     String.format("Stok oluşturuldu: Depo=%s, Ürün=%s, Miktar=%d",
-                            warehouse.getName(), product.getName(), quantity)
+                            warehouse.getName(), product.getName(), quantity),
+                    countedMetadata(stock, 0)
             );
             // Notification
             notificationService.create(
@@ -546,25 +560,41 @@ public class StockImportServiceImpl implements StockImportService {
         }
     }
 
-    private void logDecrease(Stock stock, int delta) {
+    private void logDecrease(Stock stock, int oldQuantity) {
+        int removed = oldQuantity - stock.getQuantity();
         Product product = stock.getProduct();
         Warehouse warehouse = stock.getWarehouse();
         String username = getCurrentUsername();
         auditService.log(AuditAction.STOCK_REMOVE, DomainEntityType.Stock.name(), stock.getId(), username,
                 String.format("Stok azaltıldı: Depo=%s, Ürün=%s, Azalış=%d, Yeni Miktar=%d",
-                        warehouse.getName(), product.getName(), -delta, stock.getQuantity()),
-                AuditMetadata.builder()
-                        .warehouseId(warehouse.getId())
-                        .warehouseName(warehouse.getName())
-                        .productId(product.getId())
-                        .productName(product.getName())
-                        .productSku(product.getSku())
-                        .quantity(delta)
-                        .build());
+                        warehouse.getName(), product.getName(), removed, stock.getQuantity()),
+                countedMetadata(stock, oldQuantity));
         notificationService.create(NotificationMessages.STOCK_DECREASED_TITLE,
                 String.format("Kullanıcı %s, %s/%s için %d adet stok azalttı.",
-                        username, warehouse.getName(), product.getName(), -delta),
+                        username, warehouse.getName(), product.getName(), removed),
                 DomainEntityType.Stock.name(), stock.getId());
+    }
+
+    /**
+     * Excel miktarı sayım sonucudur; değiştirdiği miktar, açtığı satır dahil, elle düzeltmedir.
+     *
+     * @param oldQuantity yüklemeden önceki adet; satır yoktuysa 0
+     */
+    private static AuditMetadata countedMetadata(Stock stock, int oldQuantity) {
+        Product product = stock.getProduct();
+        Warehouse warehouse = stock.getWarehouse();
+        int newQuantity = stock.getQuantity();
+        return AuditMetadata.builder()
+                .warehouseId(warehouse.getId())
+                .warehouseName(warehouse.getName())
+                .productId(product.getId())
+                .productName(product.getName())
+                .productSku(product.getSku())
+                .quantity(newQuantity - oldQuantity)
+                .oldQuantity(oldQuantity)
+                .newQuantity(newQuantity)
+                .correction(newQuantity != oldQuantity)
+                .build();
     }
 
     private void updateHistoryWithResult(com.warehouse.entity.StockImportHistory history, ImportResult result) {

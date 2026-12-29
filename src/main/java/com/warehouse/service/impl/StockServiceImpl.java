@@ -719,7 +719,8 @@ public class StockServiceImpl implements StockService {
             logger.warn("Insufficient stock. Available: {}, Requested: {}", available, quantity);
             throw new WarehouseManagementException(ErrorCode.INSUFFICIENT_STOCK);
         }
-        stock.setQuantity(stock.getQuantity() - quantity);
+        int oldQuantity = stock.getQuantity();
+        stock.setQuantity(oldQuantity - quantity);
         Stock saved = stockRepository.save(stock);
         String username = CurrentUser.usernameOrSystem();
         String normalizedNote = normalizeAdditionNote(note);
@@ -729,6 +730,11 @@ public class StockServiceImpl implements StockService {
         String customerPhone = isEmanetDepo ? saved.getCustomerPhone() : null;
         
         AuditMetadata metadata = buildStockMetadata(saved, -quantity, customerName, customerPhone, null);
+        // Çıkışın belgesi yoktur; elle yazılmış bir fiş sonradan girilirse aynı malı anlatıyor olabilir.
+        // Onaylanan çıkarma talebi de buradan geçer.
+        metadata.setOldQuantity(oldQuantity);
+        metadata.setNewQuantity(saved.getQuantity());
+        metadata.setCorrection(true);
         metadata.setNote(normalizedNote);
         String detailsMessage = String.format("Stok azaltıldı: -%s adet → Yeni=%s | Depo=%s, Ürün=%s",
                 String.valueOf(quantity), String.valueOf(saved.getQuantity()),

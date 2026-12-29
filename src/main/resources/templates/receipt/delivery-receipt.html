@@ -300,6 +300,12 @@
                             th:text="${scheduled} ? 'Belge Tarihi' : (${handover} ? 'Çıkış Tarihi' : 'Sevk Tarihi')">Sevk Tarihi</td>
                         <td class="v" th:text="${transferDateText} ?: '-'">-</td>
                     </tr>
+                    <!-- Dolu olup olmadığına bakılıyor: "no" ya da "off" yazan bir fiş, metin tek başına
+                         koşul olsaydı yanlış sayılır ve basılmazdı. -->
+                    <tr th:if="${receipt.paperSlipNo != null}">
+                        <td class="k">Elle Fiş No</td>
+                        <td class="v" th:text="${receipt.paperSlipNo}">-</td>
+                    </tr>
                     <!-- Planlı çıkış: mal henüz depoda, kâğıt bugün kesiliyor. Bu satır
                          müşterinin elindeki nüshadaki en kritik bilgi, o yüzden vurgulu.
                          Plan yoksa satır hiç basılmıyor — boş bir "Planlanan Teslim: -"
