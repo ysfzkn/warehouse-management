@@ -12,9 +12,11 @@ import com.warehouse.repository.DeliveryReceiptRepository;
 import com.warehouse.repository.StockRepository;
 import com.warehouse.repository.StockTransferItemRepository;
 import com.warehouse.repository.StockTransferItemRepository.HeldByShipment;
+import com.warehouse.repository.StockTransferItemRepository.PlannedForOrder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -65,11 +67,14 @@ public class StockReservationService {
     public Map<Long, List<Line>> holdersOf(Collection<Long> stockIds) {
         if (stockIds.isEmpty()) return Map.of();
         Map<Holder, Line> lines = new LinkedHashMap<>();
-        for (OrderStockAllocation share : orderAllocations.viewOpenSharesOnRows(stockIds)) {
+        List<OrderStockAllocation> shares = orderAllocations.viewOpenSharesOnRows(stockIds);
+        Map<OrderedProduct, LocalDate> plannedDays = plannedDaysOf(shares);
+        for (OrderStockAllocation share : shares) {
             Order order = share.getOrderItem().getOrder();
+            LocalDate plannedDay = plannedDays.get(new OrderedProduct(order.getId(), share.getProductId()));
             add(lines, new Holder(share.getStockId(), Source.ORDER, order.getId()), new Line(Source.ORDER,
                 order.getOrderNumber(), order.getCustomer().getFirstName() + " " + order.getCustomer().getLastName(),
-                share.remaining()));
+                share.remaining(), plannedDay != null ? plannedDay : order.getEstimatedDeliveryDate()));
         }
         List<HeldByShipment> shipments = shipmentItems.findReservationsOnTheRoad(stockIds);
         Map<Long, String> receiptNumbers = receiptNumbersOf(shipments);
@@ -77,7 +82,8 @@ public class StockReservationService {
             Source source = held.getScheduledDeliveryAt() == null ? Source.IN_TRANSIT : Source.SCHEDULED;
             String reference = receiptNumbers.getOrDefault(held.getTransferId(), "#" + held.getTransferId());
             add(lines, new Holder(held.getStockId(), source, held.getTransferId()),
-                new Line(source, reference, held.getCustomerName(), held.getUnits()));
+                new Line(source, reference, held.getCustomerName(), held.getUnits(),
+                    source == Source.SCHEDULED ? held.getScheduledDeliveryAt().toLocalDate() : null));
         }
         Map<Long, List<Line>> byRow = new HashMap<>();
         lines.forEach((holder, line) ->
@@ -90,7 +96,20 @@ public class StockReservationService {
 
     private static void add(Map<Holder, Line> lines, Holder holder, Line line) {
         lines.merge(holder, line, (first, next) -> new Line(first.source(), first.reference(),
-            first.customerName(), first.quantity() + next.quantity()));
+            first.customerName(), first.quantity() + next.quantity(), first.deliveryDate()));
+    }
+
+    private record OrderedProduct(Long orderId, Long productId) {}
+
+    /** Siparişe bağlı planın adedini sipariş tutar; tarihi buradan gelmezse listede hiç görünmez. */
+    private Map<OrderedProduct, LocalDate> plannedDaysOf(List<OrderStockAllocation> shares) {
+        Map<OrderedProduct, LocalDate> days = new HashMap<>();
+        if (shares.isEmpty()) return days;
+        List<Long> orderIds = shares.stream().map(share -> share.getOrderItem().getOrder().getId()).distinct().toList();
+        for (PlannedForOrder plan : shipmentItems.findPlannedDeliveries(orderIds)) {
+            days.put(new OrderedProduct(plan.getOrderId(), plan.getProductId()), plan.getDeliveryAt().toLocalDate());
+        }
+        return days;
     }
 
     private Map<Long, String> receiptNumbersOf(List<HeldByShipment> shipments) {

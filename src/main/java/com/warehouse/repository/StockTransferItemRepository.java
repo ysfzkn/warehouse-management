@@ -73,4 +73,38 @@ public interface StockTransferItemRepository extends JpaRepository<StockTransfer
         LocalDateTime getScheduledDeliveryAt();
         Integer getUnits();
     }
+
+    /** Siparişlerin payını taşıyan açık planların, sipariş ve ürün başına en erken teslim zamanı. */
+    @Query("SELECT t.orderId AS orderId, i.product.id AS productId, MIN(t.scheduledDeliveryAt) AS deliveryAt "
+        + "FROM StockTransferItem i JOIN i.transfer t WHERE t.orderId IN :orderIds "
+        + "AND t.status = com.warehouse.enums.TransferStatus.IN_TRANSIT AND t.scheduledDeliveryAt IS NOT NULL "
+        + "AND i.orderQuantity > i.deductedByOrder GROUP BY t.orderId, i.product.id")
+    List<PlannedForOrder> findPlannedDeliveries(@Param("orderIds") Collection<Long> orderIds);
+
+    interface PlannedForOrder {
+        Long getOrderId();
+        Long getProductId();
+        LocalDateTime getDeliveryAt();
+    }
+
+    /**
+     * Bu satırları 0'ın altına iten çıkışlar, en yeniden geriye. İade gelen adet önce eksiği
+     * kapatır; kalemdeki eksik adet iadede değişmediği için burada düşülür.
+     */
+    @Query("SELECT i.stockId AS stockId, t.id AS transferId, r.receiptNo AS receiptNo, "
+        + "t.completedDate AS completedAt, i.shortageQuantity - i.returnedQuantity AS units "
+        + "FROM StockTransferItem i JOIN i.transfer t LEFT JOIN DeliveryReceipt r ON r.transfer = t "
+        + "WHERE i.stockId IN :stockIds AND i.shortageQuantity > i.returnedQuantity "
+        + "AND t.status = com.warehouse.enums.TransferStatus.COMPLETED "
+        + "ORDER BY t.completedDate DESC, t.id DESC, i.id")
+    List<ShortExit> findExitsBelowZero(@Param("stockIds") Collection<Long> stockIds);
+
+    interface ShortExit {
+        Long getStockId();
+        Long getTransferId();
+        /** Makbuzu olmayan sevkiyatta {@code null}. */
+        String getReceiptNo();
+        LocalDateTime getCompletedAt();
+        Integer getUnits();
+    }
 }

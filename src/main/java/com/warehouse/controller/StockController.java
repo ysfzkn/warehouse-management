@@ -1,15 +1,19 @@
 package com.warehouse.controller;
 
 import com.warehouse.dto.BulkDeleteResponse;
+import com.warehouse.dto.CountedList;
+import com.warehouse.dto.NegativeStockDto;
 import com.warehouse.dto.PagedResponse;
 import com.warehouse.dto.StockDto;
 import com.warehouse.dto.StockFilter;
 import com.warehouse.dto.StockReservationBreakdownDto;
 import com.warehouse.dto.StockUpdateRequest;
+import com.warehouse.dto.SupplyNeedDto;
 import com.warehouse.entity.Stock;
 import com.warehouse.service.StockService;
 import com.warehouse.service.StockRequestService;
 import com.warehouse.service.StockReservationService;
+import com.warehouse.service.StockShortageService;
 import com.warehouse.service.AdminSecurityService;
 import com.warehouse.service.StockExportService;
 import com.warehouse.enums.StockRequestType;
@@ -49,17 +53,19 @@ public class StockController {
     private final AdminSecurityService adminSecurityService;
     private final StockExportService stockExportService;
     private final StockReservationService stockReservationService;
+    private final StockShortageService stockShortageService;
     private static final Logger logger = LoggerFactory.getLogger(StockController.class);
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss", Locale.forLanguageTag("tr-TR"));
 
     @Autowired
-    public StockController(StockService stockService, SsePushService ssePushService, StockRequestService stockRequestService, AdminSecurityService adminSecurityService, StockExportService stockExportService, StockReservationService stockReservationService) {
+    public StockController(StockService stockService, SsePushService ssePushService, StockRequestService stockRequestService, AdminSecurityService adminSecurityService, StockExportService stockExportService, StockReservationService stockReservationService, StockShortageService stockShortageService) {
         this.stockService = stockService;
         this.ssePushService = ssePushService;
         this.stockRequestService = stockRequestService;
         this.adminSecurityService = adminSecurityService;
         this.stockExportService = stockExportService;
         this.stockReservationService = stockReservationService;
+        this.stockShortageService = stockShortageService;
     }
 
     @GetMapping
@@ -133,6 +139,22 @@ public class StockController {
     @PreAuthorize("hasAnyRole('ADMIN', 'STOCK_IN', 'STOCK_OUT')")
     public ResponseEntity<StockReservationBreakdownDto> getReservations(@PathVariable Long id) {
         return ResponseEntity.ok(stockReservationService.breakdown(id));
+    }
+
+    /** Söz verilmiş ama rafta olmayan mal, en yakın teslim tarihi önce. */
+    @GetMapping("/supply-needs")
+    @PreAuthorize("hasAnyRole('ADMIN', 'STOCK_IN', 'STOCK_OUT')")
+    public ResponseEntity<CountedList<SupplyNeedDto>> getSupplyNeeds(
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "50") int size) {
+        return ResponseEntity.ok(stockShortageService.supplyNeeds(page, size));
+    }
+
+    /** Kaydı 0'ın altına düşmüş mal, en büyük eksik önce. */
+    @GetMapping("/negative")
+    @PreAuthorize("hasAnyRole('ADMIN', 'STOCK_IN', 'STOCK_OUT')")
+    public ResponseEntity<CountedList<NegativeStockDto>> getNegativeStocks(
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "50") int size) {
+        return ResponseEntity.ok(stockShortageService.negativeStocks(page, size));
     }
 
     @GetMapping("/product/{productId}")

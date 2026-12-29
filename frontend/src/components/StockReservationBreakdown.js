@@ -4,7 +4,7 @@ import EmptyState from './EmptyState';
 import ErrorState from './ErrorState';
 import useDialogFocus from '../hooks/useDialogFocus';
 
-const SOURCE_LABELS = {
+export const SOURCE_LABELS = {
   ORDER: 'Sipariş',
   SCHEDULED: 'İleri tarihli çıkış',
   IN_TRANSIT: 'Yoldaki transfer',

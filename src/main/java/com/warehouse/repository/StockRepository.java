@@ -89,6 +89,17 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
     @Query("SELECT COUNT(s) FROM Stock s WHERE s.quantity <= 0")
     long countOutOfStockItems();
 
+    /** Rezerve ve emanete ayrılanı rafta karşılanmayan satırlar; eksi stok boş raf sayılır. */
+    @Query("SELECT s FROM Stock s WHERE COALESCE(s.reservedQuantity, 0) + COALESCE(s.consignedQuantity, 0) "
+        + "> GREATEST(s.quantity, 0)")
+    @EntityGraph(value = Stock.GRAPH_WITH_PRODUCT_AND_WAREHOUSE, type = EntityGraph.EntityGraphType.LOAD)
+    List<Stock> findPromisedBeyondShelf();
+
+    /** Kaydı 0'ın altındaki satırlar, en büyük eksik önce. */
+    @Query("SELECT s FROM Stock s WHERE s.quantity < 0 ORDER BY s.quantity, s.id")
+    @EntityGraph(value = Stock.GRAPH_WITH_PRODUCT_AND_WAREHOUSE, type = EntityGraph.EntityGraphType.LOAD)
+    Page<Stock> findBelowZero(Pageable pageable);
+
     @Query("SELECT s FROM Stock s WHERE s.warehouse = :warehouse AND s.quantity <= (CASE WHEN s.minStockLevel IS NULL OR s.minStockLevel = 0 THEN 2 ELSE s.minStockLevel END)")
     @EntityGraph(value = Stock.GRAPH_WITH_PRODUCT_AND_WAREHOUSE, type = EntityGraph.EntityGraphType.LOAD)
     List<Stock> findLowStockItemsByWarehouse(@Param("warehouse") Warehouse warehouse);
