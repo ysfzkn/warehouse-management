@@ -28,8 +28,14 @@
   display: flex;
   gap: var(--sp-1);
   overflow-x: auto;
+  /* Çubuk açık sekmenin alt çizgisini örtüyordu; parmakla ve sekme tuşuyla kaymaya devam eder. */
+  scrollbar-width: none;
   padding: var(--sp-1) var(--sp-1) 0;
   border-bottom: 1px solid var(--color-gray-200);
+}
+
+.gunluk-nav::-webkit-scrollbar {
+  display: none;
 }
 
 .gunluk-nav a {
@@ -117,6 +123,11 @@
 .gunluk .form-select {
   min-height: 44px;
   font-size: 16px;
+}
+
+/* index.css'in dolgusu okun yerini de kapatıyor, uzun ad okun altına giriyordu. */
+.gunluk .form-select {
+  padding-right: 40px;
 }
 
 .gunluk-loading {
@@ -665,10 +676,15 @@ button.gunluk-row:focus-visible {
 
 .gunluk-spent li {
   display: grid;
-  grid-template-columns: 160px minmax(0, 1fr) auto;
+  /* Tutar sütunu sabittir; yazıya göre değişseydi her çubuk başka ölçekte çizilirdi. */
+  grid-template-columns: 160px minmax(0, 1fr) 190px;
   align-items: center;
   gap: 4px 12px;
   padding: 7px 0;
+}
+
+.gunluk-spent li > .gunluk-num {
+  text-align: right;
 }
 
 .gunluk-spent li > div > div {

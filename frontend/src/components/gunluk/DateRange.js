@@ -1,33 +1,56 @@
-import React, { useId, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { isReversedRange, isWrittenDate } from '../../utils/date';
 import LedgerField from './LedgerField';
 
-/** Yıl yazılırken alan 0002, 0020 gibi yıllar bildirir; tarih tamamlanana kadar burada bekler. */
+const WAIT_MS = 600;
+
+/**
+ * Tarih alanı yazılırken her rakamda tam bir tarih bildirir: "15" için önce ayın 1'i, yıl için 0002,
+ * 0020. Yazılan, ara verilince ya da alandan çıkınca bir kez uygulanır; o zamana kadar burada bekler.
+ */
 function Day({ label, value, onChange, required, ...input }) {
-  // Yazılırken değer dışarıdan değişirse (süzgeç temizlendi, geri dönüldü) yarım tarih düşer.
+  // Yazılırken değer dışarıdan değişirse (süzgeç temizlendi, geri dönüldü) bekleyen tarih düşer.
   const [typing, setTyping] = useState(null);
-  const unfinished = typing?.over === value ? typing.text : null;
-  const change = (text) => {
-    if (text ? isWrittenDate(text) : !required) {
-      setTyping(null);
-      onChange(text);
-    } else setTyping({ over: value, text });
+  const typed = typing?.over === value ? typing.text : null;
+  const ready = typed !== null && (typed ? isWrittenDate(typed) : !required);
+  const latest = useRef(onChange);
+  useEffect(() => {
+    latest.current = onChange;
+  });
+
+  const apply = useCallback((text) => {
+    setTyping(null);
+    latest.current(text);
+  }, []);
+  useEffect(() => {
+    if (!ready) return undefined;
+    const timer = setTimeout(() => apply(typed), WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [ready, typed, apply]);
+
+  const onBlur = ({ relatedTarget }) => {
+    // Düğmeye basılırken sonuçlar yer değiştirirse tıklama boşa gider; o zaman süre beklenir.
+    if (ready && !(relatedTarget instanceof HTMLButtonElement)) apply(typed);
+    // Boş bırakılan zorunlu alan "sınır yok" sanılmasın, geçerli tarih geri gelir.
+    if (typed === '' && required) setTyping(null);
   };
+
   return (
     <LedgerField
       {...input}
       label={label}
       type="date"
-      value={unfinished ?? value}
-      onChange={change}
-      problem={unfinished ? 'Yılı dört haneyle yazın, örneğin 2026.' : ''}
+      value={typed ?? value}
+      onChange={(text) => setTyping(text === value ? null : { over: value, text })}
+      onBlur={onBlur}
+      problem={typed && !ready ? 'Yılı dört haneyle yazın, örneğin 2026.' : ''}
     />
   );
 }
 
 /**
  * Başlangıç ve bitiş günü. range: { from, to }; boş uç "süzgeç yok" demektir, required ise boş uç
- * bildirilmez ve son tarih geçerli kalır. Ters aralık olduğu gibi bildirilir, sebebi burada yazar;
+ * bildirilmez ve son tarih geçerli kalır. Bekleyen tarihi de bırakmak için key değiştirilir. Ters aralık olduğu gibi bildirilir, sebebi burada yazar;
  * sayfa ters aralığı (isReversedRange) sunucuya sormaz.
  */
 export default function DateRange({ range, onRange, max, required = false }) {

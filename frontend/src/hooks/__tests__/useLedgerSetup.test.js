@@ -83,6 +83,34 @@ test('ilk yükleme hatası görünür, yeniden deneyince düzelir', async () => 
   expect(result.me.today).toBe('2026-12-28');
 });
 
+// Ters vekil, sunucu yerine 200 koduyla bir HTML sayfası döndürebilir.
+describe('beklenen nesne gelmezse', () => {
+  const PAGE = '<!doctype html><html></html>';
+  const PROBLEM = 'Sunucudan beklenmeyen bir yanıt geldi. Biraz sonra yeniden deneyin.';
+
+  test.each([
+    ['me', PAGE],
+    ['me', {}],
+    ['setup', PAGE],
+    ['setup', null],
+  ])('%s yanıtı %p yükleme hatası sayılır, yeniden denenir', async (name, answer) => {
+    ledgerApi[name].mockResolvedValueOnce(answer);
+    show();
+    await waitFor(() => expect(state()).toBe(PROBLEM));
+    expect(reportLedgerAccess).not.toHaveBeenCalled();
+    await act(async () => void (await ledger.reload()));
+    expect(state()).toBe('2026-12-28');
+  });
+
+  test('arka plandaki yenilemede eldeki veri kalır', async () => {
+    show();
+    await waitFor(() => expect(state()).toBe('2026-12-28'));
+    ledgerApi.me.mockResolvedValue(PAGE);
+    await focus();
+    expect(state()).toBe('2026-12-28');
+  });
+});
+
 test('geç gelen eski yanıt yenisinin üstüne yazmaz', async () => {
   let old;
   ledgerApi.me.mockReturnValueOnce(new Promise((resolve) => (old = resolve)));

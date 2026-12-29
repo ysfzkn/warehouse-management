@@ -6,10 +6,15 @@ import { ledgerApi } from '../../utils/ledgerApi';
 import { itemName } from '../../utils/ledgerItems';
 import { formatTRY } from '../../utils/money';
 import { AmountField, DescriptionField } from './EntryFields';
-import EntryWindow from './EntryWindow';
+import EntryWindow, { titleOf } from './EntryWindow';
 import LedgerField from './LedgerField';
 
 const TYPE = 'OPENING_RECEIVABLE';
+const TITLES = {
+  addTitle: 'Devreden alacak ekle',
+  editTitle: 'Devreden alacağı düzelt',
+  lockedTitle: 'Devreden alacak kaydı',
+};
 
 const formOf = ({ amount, date, bankId, description }) => ({
   amount: amountText(amount),
@@ -70,7 +75,7 @@ export default function ReceivableModal({ entry, bankId, onSaved, onClose, onRel
   return (
     <EntryWindow
       entryWindow={entryWindow}
-      title={current ? 'Devreden alacağı düzelt' : 'Devreden alacak ekle'}
+      title={titleOf(TITLES, entryWindow)}
       cancelTitle="Devreden alacağı iptal et"
       cancelNote={current && `${formatTRY(current.amount)} bankanın bekleyen toplamından düşer.`}
     >

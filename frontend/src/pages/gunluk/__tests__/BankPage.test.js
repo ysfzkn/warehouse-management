@@ -138,6 +138,7 @@ const SEHPA_BOX = '26 Ara, Çarşı, Orta sehpa, ₺6.200,20 seç';
 const lastEntriesQuery = () => ledgerApi.entries.mock.calls.at(-1)[0];
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView = jest.fn(); // jsdom'da yoktur.
   localStorage.clear();
   localStorage.setItem('auth_user', 'ayse');
   ['me', 'setup', 'pending', 'entries', 'settle', 'settlement', 'cancelSettlement', 'entryHistory'].forEach(
@@ -374,6 +375,8 @@ describe('yatan parayı işleme', () => {
 describe('yatan ödemeler', () => {
   const FROM = 'Başlangıç';
   const TO = 'Bitiş';
+  // Tarih alandan çıkınca hemen uygulanır.
+  const leave = (label) => act(async () => void fireEvent.blur(screen.getByLabelText(label)));
 
   test('son 30 gün istenir; satış, kesinti ve oranı, iade ve hesaba geçen yazar', async () => {
     ledgerApi.entries.mockResolvedValue(
@@ -406,6 +409,7 @@ describe('yatan ödemeler', () => {
     expect(lastEntriesQuery()).toMatchObject({ bankId: 5, page: 2 });
     ledgerApi.entries.mockClear();
     await write(FROM, '2026-12-01');
+    await leave(FROM);
     expect(ledgerApi.entries.mock.calls.map(([query]) => [query.from, query.page])).toEqual([
       ['2026-12-01', 0],
     ]);
@@ -451,6 +455,7 @@ describe('yatan ödemeler', () => {
     await show();
     ledgerApi.entries.mockClear();
     await write(TO, '2026-11-01');
+    await leave(TO);
     expect(ledgerApi.entries).not.toHaveBeenCalled();
     expect(payoutsCard()).toHaveTextContent('Başlangıç, bitişten sonra olamaz.');
     expect(within(payoutsCard()).queryByRole('table')).not.toBeInTheDocument();

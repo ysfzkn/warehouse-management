@@ -176,9 +176,10 @@ const Navbar = () => {
 
   // Auto-switch the workspace to match the page being viewed (e.g. opening an
   // order from a deep link puts you in the E-Ticaret workspace). Shared pages
-  // (settings, assistant, catalog) leave the current workspace untouched.
+  // (settings, assistant, catalog) leave the current workspace untouched, except Günlük: it has
+  // no notifications or product menu, so on a shared page both would be missing.
   useEffect(() => {
-    const d = domainForPath(location.pathname);
+    const d = domainForPath(location.pathname) || (isGunluk ? 'WMS' : null);
     if (d && d !== workspace && available.includes(d)) setWorkspace(d);
     // `available` grows when a stock user's Günlük grant arrives after the first render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -871,11 +872,27 @@ const Navbar = () => {
         }
 
         /* Üç alan düğmesi yazılarıyla birlikte dizüstü genişliğinde bildirim ve hesap
-           menüsünü ekran dışına itiyordu: bu aralıkta yalnızca ikon görünür.
-           Üst sınır tahmindir, ölçülerek ayarlanır. */
-        @media (min-width: 1200px) and (max-width: 1439.98px) {
+           menüsünü ekran dışına itiyordu: bu aralıkta yalnızca ikon görünür. Depo alanında
+           yazılı hâli, kısa "admin" adıyla bile 1521px ister (ölçüldü); kalanı uzun adlara paydır. */
+        @media (min-width: 1200px) and (max-width: 1599.98px) {
           .workspace-label {
             display: none;
+          }
+        }
+
+        /* Telefonda yazılar üst çubuğu üç satıra çıkarıyordu. Düğme parmağa göre 44px kalır,
+           kutunun dolgusu kalkar ki çubuk yükselmesin. */
+        @media (max-width: 767.98px) {
+          .workspace-label {
+            display: none;
+          }
+          .workspace-switcher {
+            padding-block: 0 !important;
+          }
+          .workspace-switcher .btn {
+            justify-content: center;
+            min-width: 44px;
+            min-height: 44px;
           }
         }
       `}</style>
@@ -903,7 +920,7 @@ const Navbar = () => {
           {/* ── Workspace switcher (Depo ⇄ E-Ticaret ⇄ Günlük) — compact segmented pill ── */}
           {available.length > 1 && (
             <div
-              className="d-inline-flex align-items-center ms-2 ms-xl-3 p-1"
+              className="workspace-switcher d-inline-flex align-items-center ms-2 ms-xl-3 p-1"
               role="group"
               aria-label="Çalışma alanı"
               style={{ background: 'rgba(255,255,255,0.14)', borderRadius: 999, gap: 2 }}

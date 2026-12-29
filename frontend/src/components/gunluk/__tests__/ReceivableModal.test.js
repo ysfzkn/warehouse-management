@@ -363,6 +363,7 @@ describe('kayıtlı alacak', () => {
 
   test('kilitli kayıtta alanlar kapalıdır, sebep görünür, iptal edilemez', async () => {
     await show({ entry: { ...ENTRY, editable: false, lockReason: 'Önce banka ödemesini geri alın.' } });
+    expect(screen.getByRole('dialog', { name: 'Devreden alacak kaydı' })).toBeInTheDocument();
     expect(screen.getByText('Önce banka ödemesini geri alın.')).toBeInTheDocument();
     ['Tutar (₺)', 'Tarih', 'Banka', 'Açıklama (isteğe bağlı)'].forEach((label) =>
       expect(field(label)).toBeDisabled()

@@ -115,7 +115,8 @@ export const whyCannotAdd = ({ me, setup, date, branchId }) => {
   const allowed = registers.filter(({ level }) => level === 'MANAGE' || date === me.today);
   if (!allowed.length) return { text: 'Geçmiş güne yalnızca mağazayı yöneten kişi kayıt ekler.' };
   if (allowed.some(({ openingDate }) => openingDate <= date)) {
-    return { text: 'Bu günün kasaları kapandı. Kayıt eklemek için önce günü açmak gerekir.' };
+    const day = date === me.today ? 'Bugünün' : 'Bu günün';
+    return { text: `${day} kasaları kapandı. Kayıt eklemek için önce günü açmak gerekir.` };
   }
   const [first] = allowed.map(({ openingDate }) => openingDate).sort();
   return {

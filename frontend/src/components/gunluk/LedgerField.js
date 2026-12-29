@@ -15,6 +15,7 @@ export default function LedgerField({
   className = '',
   value,
   onChange,
+  onBlur,
   ...rest
 }) {
   const id = useId();
@@ -22,9 +23,10 @@ export default function LedgerField({
   const shown = problem && (showProblem || (left && value !== '')) ? problem : null;
   const describedBy = [hint && `${id}-hint`, shown && `${id}-problem`, invalidBy].filter(Boolean).join(' ');
 
-  const onBlur = ({ relatedTarget }) => {
+  const leave = (event) => {
     // Düğmeye basılırken araya giren hata satırı düğmeyi kaydırır, tıklama boşa giderdi.
-    if (!(relatedTarget instanceof HTMLButtonElement)) setLeft(true);
+    if (!(event.relatedTarget instanceof HTMLButtonElement)) setLeft(true);
+    onBlur?.(event);
   };
 
   return (
@@ -36,7 +38,7 @@ export default function LedgerField({
         className={`${Control === 'select' ? 'form-select' : 'form-control'} ${className}`.trim()}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        onBlur={onBlur}
+        onBlur={leave}
         aria-invalid={shown || invalidBy ? true : undefined}
         aria-describedby={describedBy || undefined}
       />

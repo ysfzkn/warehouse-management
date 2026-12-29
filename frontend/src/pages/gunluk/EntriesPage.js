@@ -11,9 +11,19 @@ import { useRefocus } from '../../hooks/useRefocus';
 import { isReversedRange } from '../../utils/date';
 import { formatTRY } from '../../utils/money';
 
+/** Bu seçimle ödeme aranınca liste hep boştur; sebebi boş listede de yazar. */
+function StoreNote({ filters: { branchId, registerId } }) {
+  if (!branchId && !registerId) return null;
+  return (
+    <p className="gunluk-muted">
+      Banka ödemeleri mağazalara bölünmez; mağaza ya da kasa seçiliyken listede ve toplamlarda yer almaz.
+    </p>
+  );
+}
+
 /** Sunucunun, filtrenin tamamı için verdiği toplamlar; görünen sayfadan toplanmaz. */
 function Totals({ count, totals, filters }) {
-  const { includeCancelled, branchId, registerId } = filters;
+  const { includeCancelled } = filters;
   return (
     <>
       <ul className="gunluk-keys" aria-label="Filtrenin toplamı">
@@ -34,11 +44,7 @@ function Totals({ count, totals, filters }) {
         </li>
       </ul>
       {includeCancelled && <p className="gunluk-muted">İptal edilen hareketler toplamlara girmez.</p>}
-      {(branchId || registerId) && (
-        <p className="gunluk-muted">
-          Banka ödemeleri mağazalara bölünmez; mağaza ya da kasa seçiliyken listede ve toplamlarda yer almaz.
-        </p>
-      )}
+      <StoreNote filters={filters} />
     </>
   );
 }
@@ -83,6 +89,10 @@ export default function EntriesPage() {
           <StoreSelect value={branchId} onChange={(id) => change({ ...filters, branchId: id })} />
         </div>
       </div>
+      {/* Boş sonucu EmptyState kendisi duyurur. */}
+      <p className="visually-hidden" role="status">
+        {list.data?.totalElements > 0 && !list.stale && `${list.data.totalElements} hareket listelendi.`}
+      </p>
       <LedgerFilters value={filters} onChange={change} />
       {!reversed && (
         <section className="gunluk-card" aria-label="Hareketler">
@@ -94,7 +104,10 @@ export default function EntriesPage() {
                   <EntryTable entries={content} branchId={branchId} onOpen={openEntry} />
                 </>
               ) : (
-                <NoEntries filtered={Object.keys(filters).length > 0} />
+                <>
+                  <NoEntries filtered={Object.keys(filters).length > 0} />
+                  <StoreNote filters={filters} />
+                </>
               )
             }
           </ReadResults>

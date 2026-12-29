@@ -59,7 +59,8 @@ export default function LedgerFilters({ value, onChange }) {
     setText('');
     setCleared((count) => count + 1);
     onChange({});
-    box.current.querySelector('input').focus(); // Basılan düğme kapanır.
+    // Basılan düğme kapanır. Yazı alanı odaklansaydı telefonda klavye açılırdı.
+    box.current.focus({ preventScroll: true });
   };
 
   const registers = allRegisters({ me, setup }).filter(
@@ -71,8 +72,8 @@ export default function LedgerFilters({ value, onChange }) {
   const pickId = (name) => (id) => set(name, Number(id));
 
   return (
-    <section className="gunluk-card" aria-label="Filtreler">
-      <div className="gunluk-filters" ref={box}>
+    <section className="gunluk-card" aria-label="Filtreler" ref={box} tabIndex={-1}>
+      <div className="gunluk-filters">
         <LedgerField
           label="Ara"
           type="search"

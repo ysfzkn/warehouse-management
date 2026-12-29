@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import axios from 'axios';
@@ -115,4 +115,23 @@ test('açık bildirim paneli Günlük alanına geçince kapanır', async () => {
   expect(screen.queryByRole('dialog', { name: 'Bildirimler' })).not.toBeInTheDocument();
   await act(async () => void fireEvent.click(screen.getByRole('button', { name: /^Depo/ })));
   expect(screen.queryByRole('dialog', { name: 'Bildirimler' })).not.toBeInTheDocument();
+});
+
+// Ortak sayfaların (katalog, ayarlar) Günlük menüsü yoktur; bildirim ve ürün menüsü kaybolmamalı.
+test('son alanı Günlük olan yönetici ortak bir sayfayı açınca Depo alanına geçer', async () => {
+  localStorage.setItem('admin_workspace', 'GUNLUK');
+  await show('ADMIN', '/products');
+  expect(screen.getByTestId('address')).toHaveTextContent('/products');
+  expect(screen.getByRole('button', { name: 'Depo' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: /^Bildirimler/ })).toBeInTheDocument();
+  expect(requestedDomains()).toContain('WMS');
+});
+
+test('ortak sayfa, seçili E-Ticaret alanını değiştirmez', async () => {
+  localStorage.setItem('admin_workspace', 'ECOM');
+  await show('ADMIN', '/products');
+  expect(within(switcher()).getByRole('button', { name: 'E-Ticaret' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
 });

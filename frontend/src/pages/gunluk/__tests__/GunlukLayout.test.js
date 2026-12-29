@@ -63,6 +63,34 @@ test('açık sayfa menüde işaretlenir ve sunucunun gününü okur', async () =
   expect(screen.getByRole('link', { name: 'Bugün' })).not.toHaveAttribute('aria-current');
 });
 
+// Dar ekranda son sekmeler şeridin dışında kalır.
+test('açık sayfanın sekmesi, açılışta ve sayfa değişince şeridin ortasına kaydırılır', async () => {
+  const lefts = { Bugün: 0, 'Tüm hareketler': 400 };
+  const rects = jest.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
+    if (this.tagName === 'NAV') return { left: 0, width: 360 };
+    const { scrollLeft } = screen.getByRole('navigation');
+    return { left: (lefts[this.textContent] ?? 0) - scrollLeft, width: 120 };
+  });
+  const scrollPage = jest.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  show('/gunluk/hareketler');
+  const nav = await screen.findByRole('navigation');
+  expect(nav.scrollLeft).toBe(280);
+  fireEvent.click(screen.getByRole('link', { name: 'Bugün' }));
+  expect(nav.scrollLeft).toBeLessThanOrEqual(0);
+  expect(scrollPage).not.toHaveBeenCalled();
+  rects.mockRestore();
+  scrollPage.mockRestore();
+});
+
+test('/me nesne yerine sayfa döndürürse yetki yok denmez, yeniden denenir', async () => {
+  ledgerApi.me.mockResolvedValueOnce('<!doctype html><html></html>');
+  show();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Günlük açılamadı');
+  expect(screen.queryByText('Mağaza yetkiniz yok')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Tekrar Dene/ }));
+  expect(await screen.findByRole('heading', { name: 'Bugün 2026-12-28' })).toBeInTheDocument();
+});
+
 test('yetkisi yetmeyen ya da olmayan alt sayfa Bugün ekranına döner', async () => {
   show('/gunluk/magazalar');
   expect(await screen.findByRole('heading', { name: 'Bugün 2026-12-28' })).toBeInTheDocument();

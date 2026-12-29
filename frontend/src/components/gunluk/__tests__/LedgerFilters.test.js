@@ -47,6 +47,10 @@ const show = async (start = {}) => {
 };
 const field = (label) => screen.getByLabelText(label);
 const write = (label, value) => fireEvent.change(field(label), { target: { value } });
+const writeAndLeave = (label, value) => {
+  write(label, value);
+  fireEvent.blur(field(label)); // Tarih, alandan çıkınca beklemeden uygulanır.
+};
 const button = (name) => screen.queryByRole('button', { name });
 const options = (label) =>
   within(field(label))
@@ -85,9 +89,9 @@ describe('seçimler', () => {
     ['Giren kişi', 'Mehmet', { createdBy: 'Mehmet' }],
   ])('%s seçilince ötekiler kalır, boşaltılınca kalkar', async (label, value, expected) => {
     await show({ q: 'masa' });
-    write(label, value);
+    writeAndLeave(label, value);
     expect(last()).toEqual({ q: 'masa', ...expected });
-    write(label, '');
+    writeAndLeave(label, '');
     expect(last()).toEqual({ q: 'masa' });
   });
 
@@ -123,12 +127,13 @@ describe('seçimler', () => {
 });
 
 describe('Temizle', () => {
-  test('bütün süzgeçleri kaldırır, odak aramaya geçer', async () => {
+  // Odak yazı alanına geçseydi telefonda klavye açılıp sonuçları kapatırdı.
+  test('bütün süzgeçleri kaldırır, odak filtreler bölümünde kalır', async () => {
     await show({ q: 'masa', branchId: 1, type: 'SALE', from: '2026-12-01', includeCancelled: true });
     fireEvent.click(button('Temizle'));
     expect(last()).toEqual({});
     expect(field('Ara')).toHaveValue('');
-    expect(field('Ara')).toHaveFocus();
+    expect(screen.getByRole('region', { name: 'Filtreler' })).toHaveFocus();
     expect(field('Tür')).toHaveValue('');
     expect(button('Temizle')).toBeDisabled();
     await pass(1000);
@@ -142,6 +147,15 @@ describe('Temizle', () => {
     fireEvent.click(button('Temizle'));
     await pass(1000);
     expect(field('Ara')).toHaveValue('');
+    expect(field('Bitiş')).toHaveValue('');
+    expect(onChange.mock.calls.map(([next]) => next)).toEqual([{}]);
+  });
+
+  test('uygulanmayı bekleyen tarih sonradan geri gelmez', async () => {
+    await show({ type: 'SALE' });
+    write('Bitiş', '2026-12-05');
+    fireEvent.click(button('Temizle'));
+    await pass(1000);
     expect(field('Bitiş')).toHaveValue('');
     expect(onChange.mock.calls.map(([next]) => next)).toEqual([{}]);
   });

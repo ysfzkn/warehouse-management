@@ -133,7 +133,10 @@ const LOST = new Error('Network Error');
 const SALE_ROW = '20 Ara, Satış, Köşe koltuk, ₺14.900,00 kaydını aç';
 const RENT_ROW = '20 Ara, Gider · Yemek, Kahvaltı, ₺640,00 kaydını aç';
 
+const scrollIntoView = jest.fn();
+
 beforeEach(() => {
+  Element.prototype.scrollIntoView = scrollIntoView; // jsdom'da yoktur.
   localStorage.clear();
   localStorage.setItem('auth_user', 'ayse');
   [
@@ -312,6 +315,27 @@ describe('adres çubuğu', () => {
     expect(address()).not.toContain(PATH);
   });
 
+  // Telefonda sayfa düğmeleri listenin sonundadır; yeni sayfa baştan okunur.
+  test('sayfa değişince sonuçların başına kayılır, süzgeç değişince kayılmaz', async () => {
+    ledgerApi.entries.mockResolvedValue(pageOf([SALE], { totalPages: 3 }));
+    await show();
+    await write('Tür', 'SALE');
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    await press('2');
+    expect(scrollIntoView.mock.instances).toEqual([screen.getByRole('region', { name: 'Hareketler' })]);
+  });
+
+  test('tarih yazmak geçmişe tek adım ekler, ara tarih istenmez', async () => {
+    await show('?from=2026-12-10&to=2026-12-28');
+    ledgerApi.entries.mockClear();
+    await write('Bitiş', '2026-12-01');
+    await write('Bitiş', '2026-12-15');
+    await waitFor(() => expect(address()).toBe(`${PATH}?from=2026-12-10&to=2026-12-15`));
+    await waitFor(() => expect(queries()).toEqual([{ from: '2026-12-10', to: '2026-12-15', page: 0 }]));
+    await goBack();
+    expect(address()).toBe(`${PATH}?from=2026-12-10&to=2026-12-28`);
+  });
+
   test('mağaza değişince başka mağazanın kasası adreste de kalmaz', async () => {
     await show('?branchId=1&registerId=11&type=SALE');
     await write('Mağaza', '2');
@@ -357,6 +381,26 @@ describe('adres çubuğu', () => {
 });
 
 describe('boş, hata ve geç yanıt', () => {
+  test('mağaza seçiliyken banka ödemesi aranırsa neden boş olduğu yazar', async () => {
+    ledgerApi.entries.mockResolvedValue(pageOf([], { totalPages: 0 }));
+    await show('?branchId=1&type=BANK_SETTLEMENT');
+    expect(screen.getByText('Bu filtrelere uyan hareket yok')).toBeInTheDocument();
+    expect(screen.getByText(/Banka ödemeleri mağazalara bölünmez/)).toBeInTheDocument();
+  });
+
+  test('süzgeç değişince kaç hareket bulunduğu sesli okunur', async () => {
+    ledgerApi.entries.mockResolvedValue(pageOf([SALE], { totalElements: 47 }));
+    await show();
+    const status = screen.getByText('47 hareket listelendi.');
+    expect(status).toHaveAttribute('role', 'status');
+    const slow = later();
+    ledgerApi.entries.mockReturnValueOnce(slow.promise);
+    await write('Tür', 'SALE');
+    expect(status).toBeEmptyDOMElement();
+    await slow.answer(pageOf([SALE]));
+    expect(status).toHaveTextContent('1 hareket listelendi.');
+  });
+
   test('süzgeçle sonuç yoksa süzgeci, hiç hareket yoksa nereden girileceğini söyler', async () => {
     ledgerApi.entries.mockResolvedValue(pageOf([], { totalPages: 0 }));
     await show();

@@ -1,4 +1,4 @@
-import React, { useId, useRef } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import DateRange from '../../components/gunluk/DateRange';
 import EntryRow from '../../components/gunluk/EntryRow';
 import ExpenseBars from '../../components/gunluk/ExpenseBars';
@@ -106,6 +106,7 @@ function ExpensesScreen() {
     .filter(({ locked }) => locked)
     .map(({ registerId }) => registerId);
 
+  const [resets, setResets] = useState(0);
   const heading = useRef(null);
   const refocus = useRefocus(() => heading.current);
   const reload = async () => {
@@ -163,6 +164,7 @@ function ExpensesScreen() {
 
       <div className="gunluk-bar gunluk-range gunluk-period">
         <DateRange
+          key={resets}
           range={period}
           max={today}
           required
@@ -173,6 +175,7 @@ function ExpensesScreen() {
             type="button"
             className="btn btn-outline-secondary"
             onClick={() => {
+              setResets((count) => count + 1);
               change({ branchId });
               refocus();
             }}

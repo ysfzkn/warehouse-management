@@ -5,6 +5,13 @@ import { errorMessage, ledgerApi } from '../utils/ledgerApi';
 
 const LedgerSetupContext = createContext(null);
 
+const UNEXPECTED = 'Sunucudan beklenmeyen bir yanıt geldi. Biraz sonra yeniden deneyin.';
+
+/** Aradaki bir vekil sunucu 200 koduyla HTML sayfası döndürebilir; o yanıt "yetki yok" demek değildir. */
+const isExpected = (me, setup) =>
+  typeof me?.today === 'string' &&
+  [setup?.branches, setup?.banks, setup?.categories].every((items) => Array.isArray(items));
+
 const signedInUser = () => localStorage.getItem('auth_user');
 
 /**
@@ -31,6 +38,10 @@ export function LedgerSetupProvider({ children }) {
     try {
       const [me, setup] = await Promise.all([ledgerApi.me(), ledgerApi.setup()]);
       if (askedBy !== user.current) return null;
+      if (!isExpected(me, setup)) {
+        if (turn === started.current) setError(UNEXPECTED);
+        return null;
+      }
       const fresh = { me, setup };
       if (turn > applied.current) {
         applied.current = turn;

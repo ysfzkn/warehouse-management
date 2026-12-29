@@ -723,7 +723,7 @@ describe('kasalar', () => {
     await show();
     ['Satış ekle', 'Gider ekle', 'Kasadan bankaya yatır'].forEach(noButton);
     expect(
-      screen.getByText('Bu günün kasaları kapandı. Kayıt eklemek için önce günü açmak gerekir.')
+      screen.getByText('Bugünün kasaları kapandı. Kayıt eklemek için önce günü açmak gerekir.')
     ).toBeInTheDocument();
   });
 

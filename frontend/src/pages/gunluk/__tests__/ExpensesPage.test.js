@@ -89,8 +89,12 @@ const region = (name) => screen.getByRole('region', { name });
 const button = (name) => screen.getByRole('button', { name });
 const noButton = (name) => expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
 const press = (name) => act(async () => void fireEvent.click(button(name)));
-const write = (label, value) =>
-  act(async () => void fireEvent.change(screen.getByLabelText(label), { target: { value } }));
+const write = async (label, value) => {
+  const field = screen.getByLabelText(label);
+  await act(async () => void fireEvent.change(field, { target: { value } }));
+  // Tarih alandan çıkınca hemen uygulanır.
+  if (field.type === 'date') await act(async () => void fireEvent.blur(field));
+};
 const lastOf = (name) => ledgerApi[name].mock.calls.at(-1)[0];
 const LOST = new Error('Network Error');
 const MONTH = { from: '2026-12-01', to: TODAY };
@@ -99,6 +103,7 @@ const PAID = 'Ödemeler';
 const ADD = 'Gider ekle';
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView = jest.fn(); // jsdom'da yoktur.
   localStorage.clear();
   localStorage.setItem('auth_user', 'ayse');
   ['me', 'setup', 'day', 'entries', 'expenseSummary', 'createEntry', 'updateEntry', 'entryHistory'].forEach(
@@ -140,7 +145,18 @@ describe('dönem', () => {
     ledgerApi.expenseSummary.mockClear();
     await write('Başlangıç', '');
     expect(ledgerApi.expenseSummary).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Başlangıç')).toHaveValue('2026-11-05');
     expect(screen.getByTestId('address')).toHaveTextContent('?from=2026-11-05&to=2026-11-30');
+  });
+
+  test('"Bu aya dön" uygulanmayı bekleyen tarihi de bırakır', async () => {
+    await show('?from=2026-11-05');
+    const end = screen.getByLabelText('Bitiş');
+    fireEvent.change(end, { target: { value: '2026-12-20' } });
+    await press('Bu aya dön');
+    expect(screen.getByLabelText('Bitiş')).toHaveValue(TODAY);
+    await act(() => new Promise((done) => setTimeout(done, 800)));
+    expect(screen.getByTestId('address')).toBeEmptyDOMElement();
   });
 
   test('bozuk adres değerleri ve başka sayfanın süzgeçleri yok sayılır', async () => {
@@ -299,7 +315,8 @@ describe('gider ekleme', () => {
     ledgerApi.day.mockResolvedValue(locked(11));
     await show();
     noButton(ADD);
-    expect(screen.getByText(/Bu günün kasaları kapandı/)).toBeInTheDocument();
+    // Seçili dönem başka bir ay olabilir; hangi günün kapandığı anlaşılmalı.
+    expect(screen.getByText(/^Bugünün kasaları kapandı/)).toBeInTheDocument();
   });
 
   test('yöneten kişi geçmiş güne yazabildiği için bugün kapalıyken de ekler', async () => {
