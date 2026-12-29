@@ -1928,8 +1928,10 @@ public class StockTransferServiceImpl implements StockTransferService {
                 int extra = takeUpTo(item.getQuantity() - deductedByOrder - claimed, unclaimed, productId);
                 closed = orderAllocations.consume(order, productId, sourceStock, claimed + extra);
                 // Payı kalmayan kısım: sipariş arada kendi yolundan teslim edildiyse stoktan
-                // düşmüştür. İptal edildiyse sıradan mal gibi buradan düşer.
-                deductedByOrder += takeUpTo(item.getQuantity() - deductedByOrder - closed, alreadyDeducted, productId);
+                // düşmüştür. İptal edildiyse sıradan mal gibi buradan düşer. Siparişin bu sevkiyata
+                // bıraktığı mal ise düşmemiştir; siparişin düşürdüğü, başka yolla çıkan maldır.
+                int maybeDeducted = item.getQuantity() - deductedByOrder - closed - item.getReleasedByOrder();
+                deductedByOrder += takeUpTo(Math.max(0, maybeDeducted), alreadyDeducted, productId);
             }
             lines.add(new ClosingLine(item, sourceStock, closed, deductedByOrder, heldByLine.get(i).own()));
         }
@@ -1951,6 +1953,7 @@ public class StockTransferServiceImpl implements StockTransferService {
             StockTransferItem item = line.item();
             item.setOrderQuantity(line.closed() + line.deductedByOrder());
             item.setDeductedByOrder(line.deductedByOrder());
+            item.setReleasedByOrder(0);
             Stock row = line.row();
             if (row == null) continue;
             deductStock(row, line.leaving(), line.own(), line.own() + line.closed() > 0, transfer);
@@ -2446,6 +2449,7 @@ public class StockTransferServiceImpl implements StockTransferService {
             }
             item.setOrderQuantity(0);
             item.setDeductedByOrder(0);
+            item.setReleasedByOrder(0);
         }
     }
 

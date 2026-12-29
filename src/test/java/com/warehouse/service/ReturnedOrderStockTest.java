@@ -414,6 +414,30 @@ class ReturnedOrderStockTest extends OrderReservationFixture {
         assertStock(inA, after, 0);
     }
 
+    @ParameterizedTest(name = "{0} adet iade, panelden kapatıldı: {1}, plan iptal edildi: {2}")
+    @CsvSource({"1,false,false,9,6", "1,false,true,9,9", "1,true,false,9,6", "1,true,true,9,9",
+            "3,false,false,10,8", "3,true,false,10,8"})
+    @DisplayName("Kalanı sevkiyat kaydı olmadan çıkmış siparişin planı, bıraktığı malı kapanırken kendisi düşer")
+    void aPlanDeductsItsOwnGoodsWhenTheRestLeftWithoutAShipment(int requested, boolean closedFromThePanel,
+                                                                boolean cancelled, int received, int after) {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10, 5);
+        Order order = order(ayse, OrderStatus.PREPARING, share(inA, 5));
+        Long plan = plan(order, warehouseA, fridge, 3).transfer().getId();
+        jdbc.update("UPDATE orders SET status = 'SHIPPED' WHERE id = ?", order.getId());
+        Long request = approvedReturn(order, requested);
+        if (closedFromThePanel) changeStatus(order, OrderStatus.RETURNED);
+
+        receive(request);
+
+        // İstenen adet kayıtsız çıkan 2'yi aşarsa, aşanı plandaki maldır ve siparişte kalır.
+        assertStock(inA, received, 3 - Math.max(0, requested - 2));
+        finish(plan, cancelled);
+        assertStock(inA, after, 0);
+        assertThat(jdbc.queryForObject("SELECT released_by_order FROM stock_transfer_items "
+                + "WHERE stock_transfer_id = ?", Integer.class, plan)).as("kapanan planda kalan iz").isZero();
+    }
+
     @Test
     @DisplayName("Talepten önce dönüp talepten sonra kaydedilen mal, istenen malın yerine sayılmaz")
     void goodsAreCountedByTheDayTheyCameBackNotTheDayOfEntry() {

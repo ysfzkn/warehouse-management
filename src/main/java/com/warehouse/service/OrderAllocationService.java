@@ -790,6 +790,7 @@ public class OrderAllocationService {
                 int units = Math.min(toMove, share.remaining());
                 share.setReleasedQuantity(share.getReleasedQuantity() + units);
                 item.setOrderQuantity(item.getOrderQuantity() - units);
+                item.setReleasedByOrder(item.getReleasedByOrder() + units);
                 toMove -= units;
             }
         }

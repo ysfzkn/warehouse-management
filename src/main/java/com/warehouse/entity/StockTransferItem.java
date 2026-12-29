@@ -65,6 +65,15 @@ public class StockTransferItem {
     private int deductedByOrder;
 
     /**
+     * Yoldaki sevkiyatın kendi ayırdığı malın, iade yüzünden kapanan siparişten devraldığı kısmı.
+     * Bu adedi sevkiyat kapanırken kendisi düşer; siparişin kendi tesliminde düşen adet başka
+     * maldır. Sevkiyat kapanınca ya da iptal edilince 0'a döner.
+     */
+    @Min(0)
+    @Column(name = "released_by_order", nullable = false)
+    private int releasedByOrder;
+
+    /**
      * Bu kalemin stoğu 0'ın altına ittiği adet. Çıkış tamamlanınca ve makbuz düzeltilince satırın
      * o anki hâline göre yeniden yazılır; mal hâlâ depodayken 0'dır. Satır bu eksik kapandıktan sonra
      * yeniden eksiye inerse 0'a döner.
