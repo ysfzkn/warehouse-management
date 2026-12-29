@@ -1,6 +1,7 @@
 package com.warehouse.service;
 
 import com.warehouse.constants.NotificationMessages;
+import com.warehouse.dto.AcknowledgedShortage;
 import com.warehouse.dto.DeliveryReceiptDto;
 import com.warehouse.dto.NotificationRequest;
 import com.warehouse.dto.ServiceHandoverRequest;
@@ -16,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 
 /**
  * Depot exit: records the shipment, takes the stock down and issues the receipt as one act.
@@ -56,6 +58,7 @@ public class ServiceHandoverService {
         StockTransfer transfer = transferService.createServiceHandover(request);
         DeliveryReceiptDto receipt = receiptService.issue(transfer.getId(), username,
                 com.warehouse.enums.DeliveryReceiptKind.SERVICE_HANDOVER);
+        ShortageNotice.of(transfer, receipt.getReceiptNo()).ifPresent(notificationService::create);
         return new Result(transferMapper.toDto(transfer), receipt);
     }
 
@@ -77,6 +80,7 @@ public class ServiceHandoverService {
                                             String receivedByName,
                                             LocalDateTime deliveredAt,
                                             String note,
+                                            List<AcknowledgedShortage> acknowledgedShortages,
                                             String username) {
         StockTransfer transfer = transferService.getTransferByIdOrThrow(transferId);
         if (transfer.getScheduledDeliveryAt() == null) {
@@ -110,8 +114,8 @@ public class ServiceHandoverService {
                     com.warehouse.enums.DeliveryReceiptKind.SERVICE_HANDOVER);
         }
 
-        StockTransfer completed = transferService.completeTransfer(transferId,
-                "Planlı teslimat tamamlandı — teslim alan: " + receivedByName.trim());
+        StockTransfer completed = transferService.completeScheduledDelivery(transferId,
+                "Planlı teslimat tamamlandı — teslim alan: " + receivedByName.trim(), acknowledgedShortages);
 
         DeliveryReceiptDto receipt = receiptService.confirmDelivery(transferId,
                 deliveredByName, receivedByName, when, note, username);

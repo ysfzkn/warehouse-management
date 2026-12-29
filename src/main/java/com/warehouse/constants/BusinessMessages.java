@@ -31,6 +31,8 @@ public final class BusinessMessages {
     public static final String ORDER_HAS_NOTHING_LEFT =
             "Siparişin durumu değişti; seçilen ürünlerden bu siparişe ayrılmış mal kalmadı. "
                     + "Siparişi yeniden seçin ya da \"Siparişe bağlama\" seçeneğiyle devam edin.";
+    public static final String CONSIGNED_ROW_NOT_CHOSEN =
+            "%s için emanet depoda birden fazla müşterinin kaydı var; hangi kayıttan çıkacağını seçin.";
 }
 
 

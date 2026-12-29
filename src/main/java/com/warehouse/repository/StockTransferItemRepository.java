@@ -34,6 +34,15 @@ public interface StockTransferItemRepository extends JpaRepository<StockTransfer
         + "WHERE t.orderId IN :orderIds AND t.status = com.warehouse.enums.TransferStatus.IN_TRANSIT")
     List<ShippedForOrder> findClaimsOnTheRoad(@Param("orderIds") Collection<Long> orderIds);
 
+    /**
+     * {@link #findClaimsOnTheRoad} adetlerinin, siparişin hâlâ açık duran payından beklenen kısmı;
+     * siparişin kendi tesliminde düşmüş olanlar sayılmaz.
+     */
+    @Query("SELECT t.orderId AS orderId, i.product.id AS productId, i.stockId AS stockId, "
+        + "i.orderQuantity - i.deductedByOrder AS units FROM StockTransferItem i JOIN i.transfer t "
+        + "WHERE t.orderId IN :orderIds AND t.status = com.warehouse.enums.TransferStatus.IN_TRANSIT")
+    List<ShippedForOrder> findOpenClaimsOnTheRoad(@Param("orderIds") Collection<Long> orderIds);
+
     /** Tamamlanmış sevkiyatlarla siparişten çıkmış, geri gelmemiş adetler. */
     @Query("SELECT t.orderId AS orderId, i.product.id AS productId, i.stockId AS stockId, "
         + "i.orderQuantity - i.returnedQuantity AS units FROM StockTransferItem i JOIN i.transfer t "

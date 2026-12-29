@@ -380,15 +380,15 @@ class HandoverOrderLinkTest extends OrderReservationFixture {
     }
 
     @Test
-    @DisplayName("Bağlanan makbuz stok yetmiyorsa bu aşamada hâlâ reddedilir")
-    void aLinkedReceiptStillNeedsEnoughStock() {
+    @DisplayName("Bağlanan makbuz siparişin payından fazlası için onay ister")
+    void aLinkedReceiptAsksAboutUnitsBeyondItsShare() {
         Stock fridge = stock(product("Buzdolabı"), warehouseA, 2, 2);
         Order order = order(ayse, OrderStatus.PAID, share(fridge, 1));
         order(mehmet, OrderStatus.PAID, share(fridge, 1));
 
         assertThatThrownBy(() -> issue(linkedTo(order, fridge, 2)))
                 .isInstanceOfSatisfying(WarehouseManagementException.class, e ->
-                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INSUFFICIENT_STOCK));
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.STOCK_SHORTAGE_CONFIRMATION_REQUIRED));
 
         assertStock(fridge, 2, 2);
         assertThat(openUnits(order)).isEqualTo(1);

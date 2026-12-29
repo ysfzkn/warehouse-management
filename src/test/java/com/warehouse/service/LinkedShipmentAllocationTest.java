@@ -887,7 +887,8 @@ class LinkedShipmentAllocationTest {
         Order order = oldOrder(OrderStatus.SHIPPED, fridge, 3, inA);
         StockTransfer old = oldShipment(order, warehouseB, fridge, inB, 1, 0, TransferStatus.IN_TRANSIT);
         jdbc.update("INSERT INTO stock_transfer_items (stock_transfer_id, product_id, stock_id, quantity, "
-                + "returned_quantity, order_quantity, deducted_by_order) VALUES (?, ?, ?, 2, 0, 0, 0)",
+                + "returned_quantity, order_quantity, deducted_by_order, shortage_quantity) "
+                + "VALUES (?, ?, ?, 2, 0, 0, 0, 0)",
                 old.getId(), fridge.getId(), inB.getId());
         jdbc.update("UPDATE stock_transfers SET quantity = 3 WHERE id = ?", old.getId());
 

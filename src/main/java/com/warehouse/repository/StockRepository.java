@@ -7,6 +7,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -613,6 +614,20 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
     @Query("SELECT s.id FROM Stock s WHERE s.warehouse.id IN :warehouseIds AND s.product.id IN :productIds")
     List<Long> findIdsByWarehousesAndProducts(@Param("warehouseIds") java.util.Collection<Long> warehouseIds,
                                               @Param("productIds") java.util.Collection<Long> productIds);
+
+    /**
+     * Ürünün bu depoda satırı yoksa 0 adetle açar. Aynı ürün için aynı anda kesilen iki makbuzdan
+     * ikincisi birincinin bitmesini bekler ve onun açtığı satırı kullanır; varlık üzerinden
+     * kaydedilseydi benzersizlik hatasıyla düşerdi.
+     */
+    @Modifying
+    @Query(value = "INSERT INTO stocks (product_id, warehouse_id, quantity, min_stock_level, reserved_quantity, " +
+        "consigned_quantity, last_updated, version) " +
+        "SELECT p.id, w.id, 0, 0, 0, 0, CURRENT_TIMESTAMP, 0 FROM products p, warehouses w " +
+        "WHERE p.id = :productId AND w.id = :warehouseId AND NOT EXISTS " +
+        "(SELECT 1 FROM stocks s WHERE s.product_id = p.id AND s.warehouse_id = w.id) " +
+        "ON CONFLICT DO NOTHING", nativeQuery = true)
+    void openRowIfMissing(@Param("productId") Long productId, @Param("warehouseId") Long warehouseId);
 
     // ============================================================================
     // İrsaliye: one delivery, many stock rows

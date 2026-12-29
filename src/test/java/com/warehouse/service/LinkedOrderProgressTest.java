@@ -657,6 +657,107 @@ class LinkedOrderProgressTest extends OrderReservationFixture {
         assertThat(openUnits(order)).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("Panelden teslimde düşen plan, sonradan geri gelen makbuzun malını kapanırken almaz")
+    void closingADeliveredPlanLeavesTheReturnedUnitReserved() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 3);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 3));
+        Long receipt = handOver(order, fridge, 1);
+        Long planned = plan(order, warehouseA, fridge.getProduct(), 2).transfer().getId();
+        deliverFromPanel(order);
+        assertStock(fridge, 2, 0);
+        giveBack(receipt, 1, TransferReturnOrderOutcome.KEEP_ORDER);
+        assertStock(fridge, 3, 1);
+
+        close(planned);
+
+        assertStock(fridge, 3, 1);
+        assertThat(openUnits(order)).isEqualTo(1);
+
+        // Geri gelen adet yeniden gönderilebilir ve stoktan bir kez düşer.
+        handOver(order, fridge, 1);
+        assertStock(fridge, 2, 0);
+        assertThat(openUnits(order)).isZero();
+    }
+
+    @Test
+    @DisplayName("Geri gelen mal, panelden teslim edilmiş plan hâlâ açıkken de yeniden gönderilebilir")
+    void aReturnedUnitCanLeaveWhileTheDeliveredPlanIsOpen() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 3);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 3));
+        Long receipt = handOver(order, fridge, 1);
+        Long planned = plan(order, warehouseA, fridge.getProduct(), 2).transfer().getId();
+        deliverFromPanel(order);
+        giveBack(receipt, 1, TransferReturnOrderOutcome.KEEP_ORDER);
+
+        handOver(order, fridge, 1);
+        assertStock(fridge, 2, 0);
+        close(planned);
+
+        assertStock(fridge, 2, 0);
+        assertThat(openUnits(order)).isZero();
+    }
+
+    @Test
+    @DisplayName("Panelden teslimden ve iadeden sonra açılan plan geri gelen malı stoktan düşer")
+    void aPlanMadeAfterTheReturnStillDeducts() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 3);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 3));
+        Long receipt = handOver(order, fridge, 1);
+        deliverFromPanel(order);
+        giveBack(receipt, 1, TransferReturnOrderOutcome.KEEP_ORDER);
+        Long planned = plan(order, warehouseA, fridge.getProduct(), 1).transfer().getId();
+        assertStock(fridge, 3, 1);
+
+        close(planned);
+
+        assertStock(fridge, 2, 0);
+        assertThat(openUnits(order)).isZero();
+    }
+
+    @Test
+    @DisplayName("Panelden teslim edilen siparişin planı iptal edilince düşen adet sahipsiz sayılır")
+    void cancellingADeliveredPlanFreesTheUnitsItWasPromised() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 10, 3);
+        Order order = order(ayse, OrderStatus.PREPARING, share(fridge, 3));
+        Long receipt = handOver(order, fridge, 1);
+        Long planned = plan(order, warehouseA, fridge.getProduct(), 2).transfer().getId();
+        deliverFromPanel(order);
+        assertStock(fridge, 7, 0);
+
+        transferService.cancelTransfer(planned, "yanlış açılmış");
+        assertThat(jdbc.queryForMap("SELECT order_quantity, deducted_by_order FROM stock_transfer_items "
+                + "WHERE stock_transfer_id = ?", planned).values()).containsExactly(0, 0);
+        raise(receipt, fridge, 3);
+
+        assertStock(fridge, 7, 0);
+    }
+
+    @Test
+    @DisplayName("Emanet depoda iki satırlı makbuzun satır sırası değişince stok satırlar arasında kaymaz")
+    void reorderingLinesDoesNotMoveStockBetweenRows() {
+        Product product = product("Buzdolabı");
+        jdbc.update("UPDATE warehouses SET warehouse_type = 'EMANET_DEPO' WHERE id = ?", warehouseA.getId());
+        // Sahibi yazılmadan ikinci satır açılamaz: ürünün depoda tek sahipsiz satırı olabilir.
+        Stock ofAyse = stock(product, warehouseA, 5, 2);
+        jdbc.update("UPDATE stocks SET customer_name = 'Ayşe Yılmaz' WHERE id = ?", ofAyse.getId());
+        Stock ofMehmet = stock(product, warehouseA, 5, 0);
+        jdbc.update("UPDATE stocks SET customer_name = 'Mehmet Kaya' WHERE id = ?", ofMehmet.getId());
+        Stock kettle = stock(product("Kettle"), warehouseA, 5, 0);
+        Order order = order(ayse, OrderStatus.PREPARING, share(ofAyse, 2));
+        Long receipt = handOverRow(order, ofAyse, 1);
+        deliverFromPanel(order);
+        edit(receipt, warehouseA, line(ofAyse, 2), line(ofMehmet, 1));
+        assertStock(ofAyse, 3, 0);
+        assertStock(ofMehmet, 4, 0);
+
+        edit(receipt, warehouseA, line(ofMehmet, 1), line(ofAyse, 2), line(kettle, 1));
+
+        assertStock(ofAyse, 3, 0);
+        assertStock(ofMehmet, 4, 0);
+        assertStock(kettle, 4, 0);
+    }
+
     @ParameterizedTest(name = "sipariş {0}")
     @EnumSource(value = OrderStatus.class, names = {"DELIVERED", "REFUNDED"})
     @DisplayName("Deposu değişirken azaltılan makbuzda önce siparişin düşürdüğü adet silinir")
@@ -699,7 +800,18 @@ class LinkedOrderProgressTest extends OrderReservationFixture {
     }
 
     private void close(Long transferId) {
-        handoverService.completeScheduledDelivery(transferId, null, "Ayşe Yılmaz", null, null, "admin");
+        handoverService.completeScheduledDelivery(transferId, null, "Ayşe Yılmaz", null, null, null, "admin");
+    }
+
+    private Long handOverRow(Order order, Stock row, int quantity) {
+        ServiceHandoverRequest request = new ServiceHandoverRequest();
+        request.setSourceWarehouseId(row.getWarehouse().getId());
+        request.setCustomerFullName("Fatma Demir");
+        request.setCustomerPhone("05001234567");
+        request.setCustomerAddress("Kale Mah. Niğde");
+        request.setOrderId(order.getId());
+        request.setItems(List.of(line(row, quantity)));
+        return handoverService.handOver(request, "admin").transfer().getId();
     }
 
     /** Taşıyıcısı belli, transfer ekranından açılan sıradan müşteri sevkiyatı. */

@@ -9,6 +9,7 @@ import com.warehouse.entity.StockTransferItem;
 import com.warehouse.enums.OrderStatus;
 import com.warehouse.enums.StockEventSource;
 import com.warehouse.enums.StockEventType;
+import com.warehouse.enums.WarehouseType;
 import com.warehouse.repository.OrderItemRepository;
 import com.warehouse.repository.OrderRepository;
 import com.warehouse.repository.OrderStatusHistoryRepository;
@@ -180,7 +181,7 @@ public class OrderAllocationService {
     public List<LinkableUnits> claimableUnits(List<OrderStockAllocation> openShares) {
         if (openShares.isEmpty()) return List.of();
         return uncoveredUnits(openShares, OrderStockAllocation::remaining,
-            shipmentItems.findClaimsOnTheRoad(orderIdsOf(openShares)));
+            shipmentItems.findOpenClaimsOnTheRoad(orderIdsOf(openShares)));
     }
 
     /**
@@ -465,6 +466,9 @@ public class OrderAllocationService {
      * Siparişin kendi tesliminde stoktan düşmüş, hiçbir sevkiyata yazılmamış adedi. Plan açıkken
      * panelden teslim edilen siparişin sevkiyatı kapanırken bu adet ikinci kez düşülmez.
      *
+     * <p>Teslim anında yolda olan başka bir sevkiyatın payından düşen adet sayılmaz; o sevkiyat
+     * kapanırken kullanılacaktır.</p>
+     *
      * <p>Siparişin şimdiki durumuna bakılmaz: teslimden sonra iade edilen siparişin malı da
      * stoktan bir kez düşmüştür.</p>
      */
@@ -475,7 +479,9 @@ public class OrderAllocationService {
         int onShipments = shipmentItems.findCompletedByOrderId(orderId).stream()
             .filter(item -> isFor(item, productId, excludingTransferId))
             .mapToInt(item -> Math.max(0, item.getOrderQuantity() - returnedOf(item))).sum();
-        return Math.max(0, shipped - onShipments);
+        int ofOpenShipments = onTheRoad(orderId, productId, excludingTransferId).stream()
+            .mapToInt(StockTransferItem::getDeductedByOrder).sum();
+        return Math.max(0, shipped - onShipments - ofOpenShipments);
     }
 
     /**
@@ -590,7 +596,7 @@ public class OrderAllocationService {
         Map<Long, Integer> free = new HashMap<>();
         openShares(orderId, productId).forEach(share -> free.merge(share.getStockId(), share.remaining(), Integer::sum));
         onTheRoad(orderId, productId, null).stream().filter(item -> item.getStockId() != null)
-            .forEach(item -> free.merge(item.getStockId(), -item.getOrderQuantity(), Integer::sum));
+            .forEach(item -> free.merge(item.getStockId(), -item.closedShare(), Integer::sum));
         return free;
     }
 
@@ -604,8 +610,9 @@ public class OrderAllocationService {
             && !item.getTransfer().getId().equals(excludingTransferId);
     }
 
+    /** Yoldaki kalemlerin, siparişin hâlâ açık duran payından beklediği adet. */
     private static int promisedUnits(List<StockTransferItem> items) {
-        return items.stream().mapToInt(StockTransferItem::getOrderQuantity).sum();
+        return items.stream().mapToInt(StockTransferItem::closedShare).sum();
     }
 
     private static int returnedOf(StockTransferItem item) {
@@ -632,7 +639,8 @@ public class OrderAllocationService {
     }
 
     /**
-     * Kalan payları satışa çevirir: her payın stoğu ve rezervesi kendi satırından düşer.
+     * Kalan payları satışa çevirir: her payın stoğu ve rezervesi kendi satırından düşer. Mal gittiği
+     * için stok yetmese de düşer; sıfırda dursaydı satırda zaten olan eksik silinirdi.
      *
      * <p>Sipariş durumu değişmeden önce çağrılır ({@link #openAllocations}).</p>
      */
@@ -641,12 +649,13 @@ public class OrderAllocationService {
         orders.findByIdForUpdate(order.getId());
         List<OrderStockAllocation> open = openAllocations(order);
         Map<Long, Stock> rows = lockRows(open);
+        noteDeliveredOnOpenShipments(order, open);
         for (OrderStockAllocation share : open) {
             int units = share.remaining();
             share.setShippedQuantity(share.getShippedQuantity() + units);
             rowOf(share, rows).ifPresent(stock -> {
                 int oldQuantity = stock.getQuantity();
-                stock.setQuantity(Math.max(0, oldQuantity - units));
+                stock.setQuantity(quantityAfterDelivery(share, stock, units));
                 stock.setReservedQuantity(Math.max(0, reservedOf(stock) - units));
                 logEvent(order, StockEventType.QUANTITY_CHANGED, share.getProductId(), stock.getId(),
                     oldQuantity, stock.getQuantity(), "teslim edildi (" + units + " adet)");
@@ -657,6 +666,34 @@ public class OrderAllocationService {
         for (OrderItem item : untrackedItems(order)) {
             logEvent(order, StockEventType.QUANTITY_CHANGED, item.getProduct().getId(), null,
                 item.getQuantity(), 0, "teslim edildi (" + item.getQuantity() + " adet, stok kaydı yok)");
+        }
+    }
+
+    /**
+     * Payın gerçek dağılımı bilinmeyen eski siparişte ve emanet depoda stok sıfırda durur, ama
+     * satırda zaten olan eksik silinmez.
+     */
+    private static int quantityAfterDelivery(OrderStockAllocation share, Stock stock, int units) {
+        int exact = stock.getQuantity() - units;
+        boolean stopsAtZero = share.isLegacy()
+            || stock.getWarehouse().getWarehouseType() == WarehouseType.EMANET_DEPO;
+        return stopsAtZero ? Math.min(stock.getQuantity(), Math.max(0, exact)) : exact;
+    }
+
+    /**
+     * Teslimde düşen adedi, onu sahiplenmiş yoldaki sevkiyatlara yazar. Yazılmasaydı sevkiyat
+     * kapanırken bu adet, teslimden sonra geri gelip yeniden ayrılan maldan ayırt edilemez ve o
+     * mal ikinci kez stoktan düşerdi.
+     */
+    private void noteDeliveredOnOpenShipments(Order order, List<OrderStockAllocation> delivered) {
+        Map<Long, Integer> unitsByProduct = new HashMap<>();
+        delivered.forEach(share -> unitsByProduct.merge(share.getProductId(), share.remaining(), Integer::sum));
+        for (StockTransferItem item : shipmentItems.findOnTheRoadByOrderId(order.getId())) {
+            Long productId = item.getProduct().getId();
+            int units = Math.min(item.closedShare(), unitsByProduct.getOrDefault(productId, 0));
+            if (units <= 0) continue;
+            item.setDeductedByOrder(item.getDeductedByOrder() + units);
+            unitsByProduct.merge(productId, -units, Integer::sum);
         }
     }
 

@@ -27,6 +27,10 @@ public class HandoverContentsUpdateRequest {
     @NotEmpty(message = "En az bir ürün kalmalıdır")
     private List<ServiceHandoverRequest.Item> items;
 
+    /** Uyarıda onaylanan eksikler; sunucunun hesapladığı eksik daha büyükse yeniden sorulur. */
+    @Valid
+    private List<@NotNull(message = "Eksik onayı boş olamaz") AcknowledgedShortage> acknowledgedShortages;
+
     /**
      * Zorunlu, çünkü bu düzenleme geçmişe dönük stok hareketi yaratıyor. Sayımda çıkan bir
      * farkın sebebi aylar sonra sorulduğunda cevap denetim kaydında olmalı.

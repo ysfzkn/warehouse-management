@@ -56,10 +56,21 @@ public class StockTransferItem {
      * {@link #orderQuantity} adedinin, stoktan bu sevkiyatla değil siparişin kendi teslimiyle
      * (panel ya da kargo) düşmüş kısmı. Kalem azaltılınca ya da silinince stoğa geri konmaz;
      * konsaydı rafta olmayan mal kayda girerdi.
+     *
+     * <p>Yoldaki sevkiyatta, sahiplendiği payın sipariş teslim edilirken düşmüş kısmıdır: sevkiyat
+     * kapanırken bu adet stoktan yeniden düşmez ve sonradan geri gelen maldan karşılanmaz.</p>
      */
     @Min(0)
     @Column(name = "deducted_by_order", nullable = false)
     private int deductedByOrder;
+
+    /**
+     * Bu kalemin stoğu 0'ın altına ittiği adet. Çıkış tamamlanınca ve makbuz düzeltilince satırın
+     * o anki hâline göre yeniden yazılır; mal hâlâ depodayken 0'dır.
+     */
+    @Min(0)
+    @Column(name = "shortage_quantity", nullable = false)
+    private int shortageQuantity;
 
     /** Stoktan bu sevkiyatla düşen adet. */
     public int deductedHere() {

@@ -66,6 +66,9 @@ public class GlobalExceptionHandler {
                 request.getRequestURI(),
                 details
         );
+        if (ex instanceof StockShortageException shortage) {
+            errorResponse.setShortages(shortage.getShortages());
+        }
         // Log domain exception with context
         logger.warn("Domain error: code={}, path={}, message={}", errorCode.getCode(), request.getRequestURI(), message);
         return new ResponseEntity<>(errorResponse, errorCode.getHttpStatus());

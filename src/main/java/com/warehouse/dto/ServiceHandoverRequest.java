@@ -102,6 +102,10 @@ public class ServiceHandoverRequest {
     @NotEmpty(message = "En az bir ürün seçmelisiniz")
     private List<Item> items;
 
+    /** Uyarıda onaylanan eksikler; sunucunun hesapladığı eksik daha büyükse yeniden sorulur. */
+    @Valid
+    private List<@NotNull(message = "Eksik onayı boş olamaz") AcknowledgedShortage> acknowledgedShortages;
+
     @Data
     public static class Item {
         private Long stockId;

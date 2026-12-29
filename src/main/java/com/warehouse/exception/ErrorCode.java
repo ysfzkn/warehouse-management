@@ -36,6 +36,7 @@ public enum ErrorCode {
     INSUFFICIENT_STOCK("STOCK_003", "Yetersiz stok: çıkarılmak istenen miktar kullanılabilir miktardan fazladır", HttpStatus.BAD_REQUEST),
     INSUFFICIENT_RESERVED_STOCK("STOCK_004", "Ayrılan miktardan fazla iade edilemez", HttpStatus.BAD_REQUEST),
     PRODUCT_NOT_IN_WAREHOUSE("STOCK_005", "Ürün bu depoda bulunamadı", HttpStatus.BAD_REQUEST),
+    STOCK_SHORTAGE_CONFIRMATION_REQUIRED("STOCK_006", "Stok yetmiyor. Yine de çıkış yapılsın mı?", HttpStatus.CONFLICT),
     
     // Transfer Errors (400)
     SAME_SOURCE_DESTINATION("TRANSFER_002", "Kaynak ve hedef depolar farklı olmalıdır", HttpStatus.BAD_REQUEST),

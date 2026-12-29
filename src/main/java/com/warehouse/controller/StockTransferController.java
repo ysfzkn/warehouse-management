@@ -254,6 +254,7 @@ public class StockTransferController {
                 request.getReceivedByName(),
                 request.getDeliveredAt(),
                 request.getNote(),
+                request.getAcknowledgedShortages(),
                 CurrentUser.usernameOrSystem()));
     }
 

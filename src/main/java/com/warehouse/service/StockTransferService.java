@@ -1,5 +1,6 @@
 package com.warehouse.service;
 
+import com.warehouse.dto.AcknowledgedShortage;
 import com.warehouse.dto.BulkDeleteResponse;
 import com.warehouse.dto.CarrierAssignmentRequest;
 import com.warehouse.dto.ServiceHandoverRequest;
@@ -117,6 +118,15 @@ public interface StockTransferService {
     StockTransfer startTransfer(Long transferId);
 
     StockTransfer completeTransfer(Long transferId, String completionNote);
+
+    /**
+     * Planlı teslimatı kapatır. {@link #completeTransfer} ile aynı düşüm; farkı, yetmeyen stoğun
+     * kullanıcı onayıyla eksiye düşebilmesidir.
+     *
+     * @param acknowledged uyarıda onaylanan eksikler; hiç onay yoksa boş ya da {@code null}
+     */
+    StockTransfer completeScheduledDelivery(Long transferId, String completionNote,
+                                            List<AcknowledgedShortage> acknowledged);
 
     StockTransfer cancelTransfer(Long transferId, String cancellationReason);
 

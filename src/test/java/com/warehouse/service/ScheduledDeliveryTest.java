@@ -215,7 +215,7 @@ class ScheduledDeliveryTest {
         assertThat(reloadStock().getQuantity()).isEqualTo(40);
 
         var done = handoverService.completeScheduledDelivery(planned.transfer().getId(),
-                "Mehmet Güneş", "Ayşe Gültekin", LocalDateTime.now(), "Kapıda teslim", "admin");
+                "Mehmet Güneş", "Ayşe Gültekin", LocalDateTime.now(), "Kapıda teslim", null, "admin");
 
         Stock after = reloadStock();
         assertThat(after.getQuantity()).as("düşüm tam burada").isEqualTo(34);
@@ -233,7 +233,7 @@ class ScheduledDeliveryTest {
                 request(5, LocalDateTime.now().plusDays(2)), "admin");
 
         assertThatThrownBy(() -> handoverService.completeScheduledDelivery(
-                planned.transfer().getId(), "Mehmet", "  ", LocalDateTime.now(), null, "admin"))
+                planned.transfer().getId(), "Mehmet", "  ", LocalDateTime.now(), null, null, "admin"))
                 .isInstanceOf(WarehouseManagementException.class)
                 .hasMessageContaining("Teslim alan");
 
@@ -247,11 +247,11 @@ class ScheduledDeliveryTest {
         var planned = handoverService.handOver(
                 request(5, LocalDateTime.now().plusDays(1)), "admin");
         handoverService.completeScheduledDelivery(planned.transfer().getId(),
-                null, "Ayşe Gültekin", null, null, "admin");
+                null, "Ayşe Gültekin", null, null, null, "admin");
         assertThat(reloadStock().getQuantity()).isEqualTo(35);
 
         assertThatThrownBy(() -> handoverService.completeScheduledDelivery(
-                planned.transfer().getId(), null, "Ayşe Gültekin", null, null, "admin"))
+                planned.transfer().getId(), null, "Ayşe Gültekin", null, null, null, "admin"))
                 .isInstanceOf(WarehouseManagementException.class)
                 .hasMessageContaining("zaten tamamlanmış");
 
@@ -281,7 +281,7 @@ class ScheduledDeliveryTest {
         var planned = handoverService.handOver(
                 request(3, LocalDateTime.now().plusDays(2)), "admin");
         handoverService.completeScheduledDelivery(planned.transfer().getId(),
-                null, "Yanlış İsim", null, null, "admin");
+                null, "Yanlış İsim", null, null, null, "admin");
 
         var fixed = receiptService.confirmDelivery(planned.transfer().getId(),
                 null, "Ayşe Gültekin", LocalDateTime.now(), "İsim düzeltildi", "admin");
@@ -372,7 +372,7 @@ class ScheduledDeliveryTest {
         var toComplete = handoverService.handOver(
                 request(1, LocalDateTime.now().plusDays(2)), "admin");
         handoverService.completeScheduledDelivery(toComplete.transfer().getId(),
-                null, "Ayşe Gültekin", null, null, "admin");
+                null, "Ayşe Gültekin", null, null, null, "admin");
 
         StockTransferFilter filter = new StockTransferFilter();
         filter.setScheduledOnly(true);
@@ -439,7 +439,7 @@ class ScheduledDeliveryTest {
         var planned = handoverService.handOver(
                 request(2, LocalDateTime.now().plusDays(1)), "admin");
         handoverService.completeScheduledDelivery(planned.transfer().getId(),
-                null, "Ayşe Gültekin", null, null, "admin");
+                null, "Ayşe Gültekin", null, null, null, "admin");
 
         reminderService.sweepAll();
 
