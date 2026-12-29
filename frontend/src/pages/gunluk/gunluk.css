@@ -511,6 +511,120 @@ button.gunluk-row:focus-visible {
   border-color: var(--color-error);
 }
 
+/* ── Banka takibi ── */
+.gunluk-banks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--sp-3);
+}
+
+.gunluk-bank {
+  min-width: 0;
+  padding: var(--sp-4);
+  border: 2px solid var(--color-gray-200);
+  border-radius: 14px;
+  background: var(--surface-card);
+  color: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.gunluk-bank[aria-pressed='true'] {
+  border-color: var(--color-primary-600);
+  background: var(--color-primary-50);
+}
+
+.gunluk-bank strong,
+.gunluk-bank .gunluk-muted {
+  display: block;
+}
+
+.gunluk-bank strong {
+  font-size: 24px;
+}
+
+/* Uzun listede kayarken seçilen toplam ve düğme görünür kalır. */
+.gunluk-pick-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: -18px -18px 0;
+  padding: 14px 18px 10px;
+  border-radius: 14px 14px 0 0;
+  background: var(--surface-card);
+}
+
+.gunluk-table {
+  width: 100%;
+  margin-top: var(--sp-2);
+  border-collapse: collapse;
+  font-size: 15px;
+}
+
+.gunluk-table th,
+.gunluk-table td {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--color-gray-100);
+}
+
+.gunluk-table td {
+  height: 48px;
+}
+
+.gunluk-table th {
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: var(--font-semibold);
+}
+
+.gunluk-table .gunluk-right {
+  text-align: right;
+}
+
+.gunluk-name {
+  overflow-wrap: anywhere;
+}
+
+.gunluk .gunluk-cell-btn {
+  padding: 0;
+  font-size: 15px;
+  text-align: left;
+}
+
+.gunluk .gunluk-narrow {
+  display: none;
+}
+
+/* Kutunun kendisi küçük, basılan yer parmağa göre. */
+.gunluk-pick {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: 0 -11px;
+  cursor: pointer;
+}
+
+.gunluk-pick .form-check-input {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+}
+
+.gunluk-range {
+  align-items: start;
+  margin-bottom: var(--sp-3);
+}
+
+.gunluk-pages {
+  margin-top: var(--sp-3);
+}
+
+.gunluk-pages .page-link {
+  min-width: 44px;
+  min-height: 44px;
+}
+
 /* ── Pencereler: gövdeye çizilir, .gunluk kurallarını sınıfından alır ── */
 .gunluk.gunluk-overlay {
   position: fixed;
@@ -616,6 +730,32 @@ body:has(.gunluk-overlay) {
   .gunluk-day-tools .form-select {
     grid-column: 1 / -1;
     width: 100%;
+  }
+
+  .gunluk-table th,
+  .gunluk-table td {
+    padding-inline: 6px;
+  }
+
+  .gunluk-table .gunluk-wide {
+    display: none;
+  }
+
+  .gunluk .gunluk-narrow {
+    display: block;
+  }
+
+  .gunluk-pick-bar .btn-primary {
+    width: 100%;
+  }
+
+  /* Başlık üstte, iki tarih altında yan yana. */
+  .gunluk-range h2 {
+    flex-basis: 100%;
+  }
+
+  .gunluk-range .gunluk-field {
+    flex: 1 1 130px;
   }
 
   .gunluk-grants {

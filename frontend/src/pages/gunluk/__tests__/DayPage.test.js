@@ -190,6 +190,8 @@ beforeEach(() => {
     'closeDay',
     'reopenDay',
     'entryHistory',
+    'settlement',
+    'cancelSettlement',
   ].forEach((name) => jest.spyOn(ledgerApi, name).mockResolvedValue([]));
   as();
   setupOf([MERKEZ, CARSI]);
@@ -842,11 +844,26 @@ describe('satırlar', () => {
     ).toEqual(['Kapat']);
   });
 
-  test('banka ödemesi satırı henüz tıklanmaz, kesintisini yazar', async () => {
+  test('banka ödemesi satırı kesintisini yazar, ödemenin içini açar; geri alınınca gün yenilenir', async () => {
     await show();
     const row = line(region('Bankaya yatanlar'), 'Ziraat Bankası kart ödemesi');
     expect(row).toHaveTextContent('₺24.108,00');
     expect(row).toHaveTextContent('Banka kesintisi ₺492,00');
-    expect(within(row).queryByRole('button')).not.toBeInTheDocument();
+    const [payout] = DAY.transfers;
+    ledgerApi.settlement.mockResolvedValue({
+      entry: payout,
+      gross: 24600,
+      sales: [{ ...DAY.income[0], amount: 24600 }],
+      cancellable: true,
+    });
+    ledgerApi.cancelSettlement.mockResolvedValue({ entry: payout, sales: [], cancellable: false });
+    await act(async () => void fireEvent.click(within(row).getByRole('button')));
+    expect(ledgerApi.settlement).toHaveBeenCalledWith(4);
+    expect(screen.getByRole('dialog', { name: 'Ziraat Bankası ödemesi' })).toHaveTextContent('Köşe koltuk');
+    await press('Ödemeyi geri al');
+    write('Geri alma sebebi', 'Yanlış tutar');
+    ledgerApi.day.mockResolvedValue({ ...DAY, transfers: [] });
+    await press('Ödemeyi geri al');
+    expect(region('Bankaya yatanlar')).toHaveTextContent('Bu gün bankaya yatan yok.');
   });
 });

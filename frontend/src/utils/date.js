@@ -25,6 +25,17 @@ export const shiftIsoDate = (value, days) => {
   return date.toISOString().slice(0, 10);
 };
 
+/** { from, to } aralığı ters mi. Boş uç "süzgeç yok" demektir, ters sayılmaz. */
+export const isReversedRange = ({ from, to }) => !!from && !!to && from > to;
+
+/** "2026-12-25" → "25 Ara"; today'in yılından başka yılda yılı da yazar: "25 Ara 2025". */
+export const formatShortDayTr = (value, today) =>
+  new Date(`${value}T12:00:00`).toLocaleDateString('tr-TR', {
+    day: 'numeric',
+    month: 'short',
+    year: value.slice(0, 4) === today.slice(0, 4) ? undefined : 'numeric',
+  });
+
 /** "2026-12-28" → "28 Aralık Pazartesi" */
 export const formatDayTr = (value) =>
   new Date(`${value}T12:00:00`).toLocaleDateString('tr-TR', {

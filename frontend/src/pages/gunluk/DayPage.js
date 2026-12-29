@@ -7,6 +7,7 @@ import CloseDayModal from '../../components/gunluk/CloseDayModal';
 import DayBook from '../../components/gunluk/DayBook';
 import LedgerLoading from '../../components/gunluk/LedgerLoading';
 import OpenButton from '../../components/gunluk/OpenButton';
+import RefreshProblem from '../../components/gunluk/RefreshProblem';
 import ReopenDayModal from '../../components/gunluk/ReopenDayModal';
 import { useDayView } from '../../hooks/useDayView';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
@@ -182,14 +183,7 @@ function DayScreen() {
       </p>
       {!canAdd && <NoAddReason branchId={branchId} date={date} />}
 
-      {error && day && !stale && (
-        <div className="gunluk-bar gunluk-muted" role="alert">
-          Rakamlar yenilenemedi, güncel olmayabilir. {error}
-          <button type="button" className="btn btn-outline-secondary" onClick={reload}>
-            Yeniden dene
-          </button>
-        </div>
-      )}
+      {error && day && !stale && <RefreshProblem error={error} onRetry={reload} />}
       {error && (!day || stale) && (
         <div className="gunluk-card">
           <ErrorState title="Gün yüklenemedi" description={error} onRetry={reload} />

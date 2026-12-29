@@ -13,6 +13,8 @@ export const freshlyLoaded = (advice) => `Bu kayıt siz açtıktan sonra değiş
  * onStale() çağrılır; güncel hâli yüklemek ve freshlyLoaded ile bildirmek pencerenin işidir. unansweredMessage, yapılıp
  * yapılmadığı bilinmeyen gönderimde genel bağlantı hatasının yerine geçer. onRefused(errorCode),
  * sunucu başka bir sebeple açıkça reddettiğinde çağrılır.
+ * recheck(errorCode) verilirse her açık rette bu ikisinin yerine geçer ve bitene kadar pencere
+ * kilitli kalır: seçilenler bu arada değişmişse eski hâliyle yeniden gönderilemesin.
  * mayBeSaved(): bir gönderimin yanıtı alınamadı, sunucuda yapılmış olabilir. close bu durumda
  * sayfa verisini de yeniler.
  */
@@ -22,7 +24,7 @@ export function useLedgerSave({ onClose, onReload }) {
   const running = useRef(false);
   const unanswered = useRef(false);
 
-  const save = async (request, { onStale, onRefused, unansweredMessage } = {}) => {
+  const save = async (request, { onStale, onRefused, recheck, unansweredMessage } = {}) => {
     if (running.current) return null;
     running.current = true;
     setBusy(true);
@@ -33,6 +35,7 @@ export function useLedgerSave({ onClose, onReload }) {
       const lost = isUnanswered(err);
       setError((lost && unansweredMessage) || errorMessage(err));
       if (lost) unanswered.current = true;
+      else if (recheck) await recheck(err.response.data?.errorCode);
       else if (isStale(err) && onStale) await onStale();
       else onRefused?.(err.response.data?.errorCode);
       return null;

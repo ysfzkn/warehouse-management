@@ -1,0 +1,23 @@
+import { canSettle, commissionText, settlementGross, sumAmounts } from '../ledgerSettlements';
+
+test('tutarlar kuruşla toplanır, kayan nokta artığı kalmaz', () => {
+  expect(sumAmounts([0.1, 0.2])).toBe(0.3);
+  expect(sumAmounts([18400.1, 20250.2, 0.2])).toBe(38650.5);
+  expect(sumAmounts([])).toBe(0);
+  expect(settlementGross({ amount: 0.1, commission: 0.2, refundDeducted: 0.3 })).toBe(0.6);
+});
+
+test('kesinti oranıyla yazılır', () => {
+  expect(commissionText({ commission: 650.5, rate: 1.68 })).toBe('₺650,50 (%1,68)');
+  expect(commissionText({ commission: 0, rate: 0 })).toBe('₺0,00');
+});
+
+test.each([
+  ['yönettiği mağazanın satışı', { admin: false, levels: { 1: 'MANAGE' } }, 1, true],
+  ['yalnızca kayıt girdiği mağaza', { admin: false, levels: { 1: 'RECORD' } }, 1, false],
+  ['yalnızca gördüğü mağaza', { admin: false, levels: { 1: 'MANAGE', 2: 'VIEW' } }, 2, false],
+  ['mağazasız devreden alacak', { admin: false, levels: { 1: 'MANAGE' } }, null, false],
+  ['yönetici, devreden alacak', { admin: true, levels: {} }, null, true],
+])('%s ödemeye seçilebilir mi', (_, me, branchId, expected) => {
+  expect(canSettle(me)({ branchId })).toBe(expected);
+});

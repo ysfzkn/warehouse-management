@@ -65,6 +65,9 @@ export const errorMessage = (err) => {
 /** İşlemin sunucuda yapılıp yapılmadığı bilinmiyor: yanıt gelmedi ya da ara sunucu hata döndü. */
 export const isUnanswered = (err) => !err?.response || err.response.status >= 500;
 
+/** Kayıt yok ya da kişi artık göremiyor; sunucu ikisini ayırmaz. */
+export const isMissing = (err) => err?.response?.data?.errorCode === 'RESOURCE_001';
+
 /** Kayıt okunduktan sonra değişmiş; güncel hâli kullanıcıya gösterilmeden yeniden gönderilmez. */
 export const isStale = (err) =>
   ['LEDGER_004', 'CONCURRENT_MODIFICATION'].includes(err?.response?.data?.errorCode);

@@ -3,6 +3,7 @@ import CashMoveModal from '../CashMoveModal';
 import CountDetails from '../CountDetails';
 import EntryModal from '../EntryModal';
 import ReceivableModal from '../ReceivableModal';
+import SettlementDetail from '../SettlementDetail';
 
 jest.mock('axios', () => ({ __esModule: true, default: {} }));
 
@@ -17,7 +18,7 @@ test.each([
   ['OPENING_RECEIVABLE', ReceivableModal],
   ['COUNT_SURPLUS', CountDetails],
   ['COUNT_SHORTAGE', CountDetails],
-  ['BANK_SETTLEMENT', undefined],
+  ['BANK_SETTLEMENT', SettlementDetail],
 ])('%s kaydının penceresi', (type, expected) => {
   expect(windowFor(type)).toBe(expected);
 });

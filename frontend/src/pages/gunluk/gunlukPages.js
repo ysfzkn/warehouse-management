@@ -1,6 +1,7 @@
 import { lazy } from 'react';
 import { managesAny } from '../../utils/ledgerRegisters';
 
+const BankPage = lazy(() => import(/* webpackChunkName: "admin-gunluk" */ './BankPage'));
 const DayPage = lazy(() => import(/* webpackChunkName: "admin-gunluk" */ './DayPage'));
 const SetupPage = lazy(() => import(/* webpackChunkName: "admin-gunluk" */ './SetupPage'));
 
@@ -10,7 +11,7 @@ const SetupPage = lazy(() => import(/* webpackChunkName: "admin-gunluk" */ './Se
  */
 export const GUNLUK_PAGES = [
   { path: '/gunluk', label: 'Bugün', Page: DayPage },
-  { path: '/gunluk/bankalar', label: 'Banka takibi' },
+  { path: '/gunluk/bankalar', label: 'Banka takibi', Page: BankPage },
   { path: '/gunluk/giderler', label: 'Giderler' },
   { path: '/gunluk/hareketler', label: 'Tüm hareketler' },
   { path: '/gunluk/magazalar', label: 'Mağazalar ve yetkiler', allowed: managesAny, Page: SetupPage },

@@ -3,7 +3,6 @@ import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { METHODS } from '../../utils/ledgerMethods';
 import { registerNames, storeToName } from '../../utils/ledgerRegisters';
 import { formatTRY } from '../../utils/money';
-import { windowFor } from './entryWindows';
 
 const paidWith = ({ method, bankName }, { register, store }) =>
   method === 'CASH'
@@ -59,8 +58,8 @@ function BankTag({ settled }) {
   );
 }
 
-/** Defterin bir satırı, her tür için. onOpen(entry) kaydın penceresini açar; penceresi olmayan
- * tür ya da onOpen verilmeyen satır tıklanmaz. disabled: başka pencere açılırken beklesin.
+/** Defterin bir satırı, her tür için. onOpen(entry) kaydın penceresini açar; onOpen verilmeyen
+ * satır tıklanmaz. disabled: başka pencere açılırken beklesin.
  * branchId: ekranda tek mağaza varsa o; yoksa kasalar mağazasıyla yazılır. */
 export default function EntryRow({ entry, onOpen, disabled = false, branchId = null }) {
   const { setup } = useLedgerSetup();
@@ -78,7 +77,7 @@ export default function EntryRow({ entry, onOpen, disabled = false, branchId = n
       <b className="gunluk-num">{formatTRY(entry.amount)}</b>
     </>
   );
-  if (!onOpen || !windowFor(entry.type)) return <div className="gunluk-row">{content}</div>;
+  if (!onOpen) return <div className="gunluk-row">{content}</div>;
   return (
     <button type="button" className="gunluk-row" disabled={disabled} onClick={() => onOpen(entry)}>
       {content}
