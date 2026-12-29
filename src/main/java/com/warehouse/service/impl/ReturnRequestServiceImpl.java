@@ -4,17 +4,15 @@ import com.warehouse.entity.*;
 import com.warehouse.enums.OrderStatus;
 import com.warehouse.enums.ReturnReason;
 import com.warehouse.enums.ReturnStatus;
-import com.warehouse.enums.StockEventSource;
-import com.warehouse.enums.StockEventType;
 import com.warehouse.exception.ErrorCode;
 import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.repository.*;
 import com.warehouse.service.EmailService;
 import com.warehouse.service.NotificationService;
-import com.warehouse.service.OrderAllocationService;
 import com.warehouse.service.OrderDeliveryService;
 import com.warehouse.service.PaymentService;
 import com.warehouse.service.ReturnRequestService;
+import com.warehouse.service.ReturnedGoodsService;
 import com.warehouse.util.CurrentUser;
 import com.warehouse.util.OrderStatusHistoryFactory;
 import jakarta.persistence.EntityManager;
@@ -47,8 +45,6 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
     private final OrderItemRepository orderItemRepo;
     private final CustomerRepository customerRepo;
     private final OrderStatusHistoryRepository statusHistoryRepo;
-    private final StockRepository stockRepository;
-    private final StockEventRepository stockEventRepository;
     private final PaymentService paymentService;
     private final EmailService emailService;
     private final NotificationService notificationService;
@@ -56,7 +52,7 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
     private final com.warehouse.service.PhotoStorageService photoStorageService;
     private final com.warehouse.service.cargo.CargoApiService cargoApiService;
     private final OrderDeliveryService orderDeliveryService;
-    private final OrderAllocationService orderAllocations;
+    private final ReturnedGoodsService returnedGoods;
     private final EntityManager entityManager;
 
     private static final int MAX_PHOTOS = 6;
@@ -64,22 +60,19 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
     public ReturnRequestServiceImpl(ReturnRequestRepository returnRepo, OrderRepository orderRepo,
                                     OrderItemRepository orderItemRepo, CustomerRepository customerRepo,
                                     OrderStatusHistoryRepository statusHistoryRepo,
-                                    StockRepository stockRepository, StockEventRepository stockEventRepository,
                                     PaymentService paymentService, EmailService emailService,
                                     NotificationService notificationService,
                                     com.warehouse.repository.ReturnRequestPhotoRepository photoRepo,
                                     com.warehouse.service.PhotoStorageService photoStorageService,
                                     com.warehouse.service.cargo.CargoApiService cargoApiService,
                                     OrderDeliveryService orderDeliveryService,
-                                    OrderAllocationService orderAllocations,
+                                    ReturnedGoodsService returnedGoods,
                                     EntityManager entityManager) {
         this.returnRepo = returnRepo;
         this.orderRepo = orderRepo;
         this.orderItemRepo = orderItemRepo;
         this.customerRepo = customerRepo;
         this.statusHistoryRepo = statusHistoryRepo;
-        this.stockRepository = stockRepository;
-        this.stockEventRepository = stockEventRepository;
         this.paymentService = paymentService;
         this.emailService = emailService;
         this.notificationService = notificationService;
@@ -87,7 +80,7 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
         this.photoStorageService = photoStorageService;
         this.cargoApiService = cargoApiService;
         this.orderDeliveryService = orderDeliveryService;
-        this.orderAllocations = orderAllocations;
+        this.returnedGoods = returnedGoods;
         this.entityManager = entityManager;
     }
 
@@ -312,10 +305,7 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
         ReturnRequest saved = returnRepo.save(rr);
 
         Order order = lockOrder(rr);
-        // Goods that come back without ever being delivered are still reserved: they go out here
-        // and come back in below, so the reservation closes. No door payment was collected.
-        if (order != null) orderAllocations.deliverRemaining(order);
-        restock(rr);
+        if (order != null) returnedGoods.receive(rr);
 
         if (order != null) {
             OrderStatus old = order.getStatus();
@@ -434,35 +424,6 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
         Order order = rr.getOrder();
         if (order != null) entityManager.refresh(order, LockModeType.PESSIMISTIC_WRITE);
         return order;
-    }
-
-    /** Add returned quantities back into stock and log a traceable StockEvent. */
-    private void restock(ReturnRequest rr) {
-        List<ReturnRequestItem> items = rr.getItems();
-        if (items == null) return;
-        String orderNo = rr.getOrder() != null ? rr.getOrder().getOrderNumber() : "?";
-        for (ReturnRequestItem item : items) {
-            OrderItem oi = item.getOrderItem();
-            if (oi == null || oi.getStockId() == null) continue;
-            final int qty = item.getQuantity() != null ? item.getQuantity() : 0;
-            if (qty <= 0) continue;
-            stockRepository.findById(oi.getStockId()).ifPresent(stock -> {
-                int oldQty = stock.getQuantity();
-                stock.setQuantity(oldQty + qty);
-                stockRepository.save(stock);
-
-                StockEvent event = new StockEvent();
-                event.setStockId(stock.getId());
-                event.setProductId(item.getProduct() != null ? item.getProduct().getId() : null);
-                event.setEventType(StockEventType.QUANTITY_CHANGED);
-                event.setOldValue(oldQty);
-                event.setNewValue(stock.getQuantity());
-                event.setSource(StockEventSource.ORDER);
-                event.setSourceDetail("İade " + rr.getReturnNumber() + " teslim alındı (+" + qty + " adet)");
-                event.setOrderNumber(orderNo);
-                stockEventRepository.save(event);
-            });
-        }
     }
 
     private void require(ReturnRequest rr, ReturnStatus expected) {

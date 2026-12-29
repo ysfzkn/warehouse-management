@@ -382,6 +382,9 @@ public class OrderAllocationService {
      * görünür ve satılabilirdi. Yalnızca rezerveyi düşürür; çıkan malı stoktan düşmek çağıranın
      * işidir.
      *
+     * <p>Başka satırdaki paydan kapanan adet, malın çıktığı satıra yazılır. Payın eski satırında
+     * kalsaydı iade edilen mal çıkmadığı depoya girerdi.</p>
+     *
      * <p>Yoldaki sevkiyatı kapatan çağıran, bütün kalemlerin {@code orderQuantity} alanını önce
      * sıfırlar ve sonucu en son yazar; yoksa kendi sahiplendiği ya da az önce kapattığı pay
      * başkasınınmış gibi sona kalır.</p>
@@ -400,23 +403,31 @@ public class OrderAllocationService {
             int units = Math.min(Math.min(left, share.remaining()), freeByRow.get(share.getStockId()));
             if (units <= 0) continue;
             freeByRow.merge(share.getStockId(), -units, Integer::sum);
-            closeUnits(order, share, rows, units);
+            closeUnits(order, share, rows, units, preferredRow);
             left -= units;
         }
         for (OrderStockAllocation share : open) {
             int units = Math.min(left, share.remaining());
             if (units <= 0) continue;
-            closeUnits(order, share, rows, units);
+            closeUnits(order, share, rows, units, preferredRow);
             left -= units;
         }
-        allocations.saveAll(open);
+        open.stream().filter(share -> share.getQuantity() == 0).forEach(allocations::delete);
         return quantity - left;
     }
 
-    private void closeUnits(Order order, OrderStockAllocation share, Map<Long, Stock> rows, int units) {
-        share.setShippedQuantity(share.getShippedQuantity() + units);
+    private void closeUnits(Order order, OrderStockAllocation share, Map<Long, Stock> rows, int units,
+                            Stock leftFrom) {
         rowOf(share, rows).ifPresent(stock ->
             releaseOnRow(order, share.getProductId(), stock, units, "sevkiyatla çıktı"));
+        OrderStockAllocation shipped = share;
+        if (leftFrom != null && !leftFrom.getId().equals(share.getStockId())) {
+            share.setQuantity(share.getQuantity() - units);
+            shipped = newShare(share.getOrderItem(), new AllocationLine(share.getProductId(), leftFrom.getId(),
+                leftFrom.getWarehouse().getId(), units));
+        }
+        shipped.setShippedQuantity(shipped.getShippedQuantity() + units);
+        allocations.save(shipped);
     }
 
     /**
@@ -428,7 +439,7 @@ public class OrderAllocationService {
     public void restore(Order order, Long productId, Stock row, int quantity) {
         orders.findByIdForUpdate(order.getId());
         if (orders.findStatusById(order.getId()).map(WAITS_FOR_NOTHING::contains).orElse(true)) {
-            settleReturned(order, productId, quantity);
+            settleReturned(order, productId, row, quantity);
             return;
         }
         List<OrderStockAllocation> shipped = sameRowFirst(sharesOf(order.getId(), productId).stream()
@@ -452,12 +463,15 @@ public class OrderAllocationService {
      * Sevkiyatla çıkıp geri gelen ve siparişe yeniden ayrılmayan adedi çıkmış saymayı bırakır.
      * Çıkmış kalsaydı {@link #deliveredWithoutShipment} onu siparişin kendi teslimi sanır ve
      * sonraki sevkiyatın malı stoktan düşmezdi.
+     *
+     * @param row malın döndüğü satır; adet önce oradan çıkmış paydan düşer, böylece hâlâ dışarıda olan
+     *            malın çıktığı satır doğru kalır
      */
     @Transactional
-    public void settleReturned(Order order, Long productId, int quantity) {
+    public void settleReturned(Order order, Long productId, Stock row, int quantity) {
         orders.findByIdForUpdate(order.getId());
         int left = quantity;
-        for (OrderStockAllocation share : sharesOf(order.getId(), productId)) {
+        for (OrderStockAllocation share : sameRowFirst(sharesOf(order.getId(), productId), row)) {
             int units = Math.min(left, share.getShippedQuantity());
             share.setShippedQuantity(share.getShippedQuantity() - units);
             share.setReleasedQuantity(share.getReleasedQuantity() + units);
@@ -798,7 +812,7 @@ public class OrderAllocationService {
     }
 
     /** Kalemin ürün başına adedi. Setin üyeleri değişmiş olabilir; sipariş anındaki snapshot geçerlidir. */
-    private Map<Long, Integer> orderedUnits(OrderItem item) {
+    static Map<Long, Integer> orderedUnits(OrderItem item) {
         Map<Long, Integer> units = new LinkedHashMap<>();
         if (hasBundleMembers(item)
                 && item.getProductSnapshot().get(SNAPSHOT_RESERVED_MEMBERS) instanceof List<?> members) {

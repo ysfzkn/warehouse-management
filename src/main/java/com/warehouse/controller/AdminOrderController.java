@@ -345,10 +345,11 @@ public class AdminOrderController {
     public ResponseEntity<Map<String, String>> updateStatus(@PathVariable Long id,
                                                              @Valid @RequestBody OrderStatusUpdateRequest body) {
         OrderStatus newStatus = body.getStatus();
-        // The two transitions that move stock read the order under a lock, so a parallel cancel or
-        // delivery cannot slip in between. Not SHIPPED: the cargo outbox writes a row referencing
-        // the order from its own transaction and would wait forever on this lock.
-        if (newStatus == OrderStatus.DELIVERED || newStatus == OrderStatus.CANCELLED) {
+        boolean closedAsReturned = newStatus == OrderStatus.RETURNED || newStatus == OrderStatus.REFUNDED;
+        // The transitions that move stock or reservations read the order under a lock, so a parallel
+        // cancel, delivery or return cannot slip in between. Not SHIPPED: the cargo outbox writes a
+        // row referencing the order from its own transaction and would wait forever on this lock.
+        if (newStatus == OrderStatus.DELIVERED || newStatus == OrderStatus.CANCELLED || closedAsReturned) {
             orderRepository.findByIdForUpdate(id);
         }
         Order order = orderRepository.findByIdWithCustomer(id)
@@ -375,6 +376,10 @@ public class AdminOrderController {
             orderAllocationService.releaseRemaining(order, "iptal");
             couponService.release(order.getId());
         }
+        if (closedAsReturned) {
+            // Units that never left, or came back to be sent again, are not waited for any more.
+            orderAllocationService.releaseRemaining(order, "iade");
+        }
 
         order.setStatus(newStatus);
         orderRepository.save(order);
@@ -385,7 +390,7 @@ public class AdminOrderController {
 
         // On transition to RETURNED/REFUNDED, publish the invoice cancellation/credit note event
         // (InvoiceCancellationListener catches it AFTER_COMMIT + @Async)
-        if (newStatus == OrderStatus.RETURNED || newStatus == OrderStatus.REFUNDED) {
+        if (closedAsReturned) {
             eventPublisher.publishEvent(new com.warehouse.event.OrderReturnedEvent(
                     this, order.getId(), order.getOrderNumber(),
                     order.getGrandTotal(), body.getNote(), CurrentUser.usernameOrSystem()));

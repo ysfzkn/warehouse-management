@@ -50,6 +50,7 @@ import com.warehouse.service.OrderAllocationService;
 import com.warehouse.service.OrderLinkSuggestionService;
 import com.warehouse.service.PaperSlipService;
 import com.warehouse.service.ReceiptShortages;
+import com.warehouse.service.ReturnStockRows;
 import com.warehouse.service.ShortageApproval;
 import com.warehouse.service.ShortageNotice;
 import com.warehouse.service.StockTransferService;
@@ -145,6 +146,7 @@ public class StockTransferServiceImpl implements StockTransferService {
     private final LinkedOrderProgressService linkedOrders;
     private final PaperSlipService paperSlips;
     private final ReceiptShortages receiptShortages;
+    private final ReturnStockRows returnRows;
     private final EntityManager entityManager;
 
     public StockTransferServiceImpl(StockTransferRepository stockTransferRepository,
@@ -169,6 +171,7 @@ public class StockTransferServiceImpl implements StockTransferService {
                                     LinkedOrderProgressService linkedOrders,
                                     PaperSlipService paperSlips,
                                     ReceiptShortages receiptShortages,
+                                    ReturnStockRows returnRows,
                                     EntityManager entityManager) {
         this.stockTransferRepository = stockTransferRepository;
         this.transferReturnRepository = transferReturnRepository;
@@ -192,6 +195,7 @@ public class StockTransferServiceImpl implements StockTransferService {
         this.linkedOrders = linkedOrders;
         this.paperSlips = paperSlips;
         this.receiptShortages = receiptShortages;
+        this.returnRows = returnRows;
         this.entityManager = entityManager;
     }
 
@@ -291,13 +295,15 @@ public class StockTransferServiceImpl implements StockTransferService {
     /**
      * Stok okumasından önceki kilitler: varsa sipariş, sonra kalemlerin ve siparişin paylarının stok
      * satırları. Bağsız çıkış da kilitler; kilitlemeseydi stok, eksik onaylandıktan sonra ama
-     * düşülmeden önce değişebilirdi.
+     * düşülmeden önce değişebilirdi. Kalemlerin yazılı satırları ayrıca eklenir: deposu ya da ürünü
+     * düzeltilmiş satır depo ve ürün aramasında çıkmaz.
      */
     private Order lockOrderAndStock(Long orderId, List<StockTransferItem> items, Warehouse... warehouses) {
         Order order = lockOrder(orderId);
-        List<Long> stockIds = stockRepository.findIdsByWarehousesAndProducts(
+        Set<Long> stockIds = new HashSet<>(stockRepository.findIdsByWarehousesAndProducts(
                 Arrays.stream(warehouses).map(Warehouse::getId).toList(),
-                items.stream().map(item -> item.getProduct().getId()).distinct().toList());
+                items.stream().map(item -> item.getProduct().getId()).distinct().toList()));
+        items.stream().map(StockTransferItem::getStockId).filter(Objects::nonNull).forEach(stockIds::add);
         if (order != null) {
             orderAllocations.lockForShipment(orderId, stockIds);
         } else if (!stockIds.isEmpty()) {
@@ -821,7 +827,7 @@ public class StockTransferServiceImpl implements StockTransferService {
         Set<Long> counted = new HashSet<>();
         return items.stream().map(item -> {
             Stock stock = stocks.get(stockKey(item));
-            return new Demand(stock, item.getQuantity(), orderClaimOnce(order, stock, counted));
+            return new Demand(stock, item.getQuantity(), orderClaimOnce(order, item.getProduct().getId(), stock, counted));
         }).toList();
     }
 
@@ -829,9 +835,9 @@ public class StockTransferServiceImpl implements StockTransferService {
      * Siparişin bu satırda ayrılmış duran, başka sevkiyata söz verilmemiş adedi. Eksik hesabı
      * kalemleri topladığı için satırın yalnızca ilk kaleminde sayılır.
      */
-    private int orderClaimOnce(Order order, Stock row, Set<Long> counted) {
+    private int orderClaimOnce(Order order, Long productId, Stock row, Set<Long> counted) {
         if (order == null || !counted.add(row.getId())) return 0;
-        return orderAllocations.claimableOnRow(order.getId(), row.getProduct().getId(), row.getId());
+        return orderAllocations.claimableOnRow(order.getId(), productId, row.getId());
     }
 
     /**
@@ -1125,7 +1131,7 @@ public class StockTransferServiceImpl implements StockTransferService {
         Set<Long> counted = new HashSet<>();
         return delta.entrySet().stream().filter(change -> change.getValue() < 0).map(change -> {
             Stock row = rows.get(change.getKey());
-            return new Demand(row, -change.getValue(), orderClaimOnce(order, row, counted));
+            return new Demand(row, -change.getValue(), orderClaimOnce(order, row.getProduct().getId(), row, counted));
         }).toList();
     }
 
@@ -1515,7 +1521,8 @@ public class StockTransferServiceImpl implements StockTransferService {
             int quantity = requested.get(item.getId());
             // The row may have been deleted since the goods left; they are back all the same.
             Stock stock = sourceStocks.computeIfAbsent(stockKey(item), key ->
-                    openRowForReturn(item.getProduct(), transfer));
+                    returnRows.findOrOpen(item.getProduct(), transfer.getSourceWarehouse(),
+                            transfer.getCustomerFullName(), transfer.getCustomerPhone()));
 
             // The goods are physically back on the shelf, so the count goes back up — even
             // when they came back damaged. Writing them off is a separate, deliberate stock
@@ -1538,7 +1545,7 @@ public class StockTransferServiceImpl implements StockTransferService {
             if (restoreReservation && restoreNow > 0) {
                 orderAllocations.restore(order, item.getProduct().getId(), stock, restoreNow);
             } else if (order != null && restoreNow > 0) {
-                orderAllocations.settleReturned(order, item.getProduct().getId(), restoreNow);
+                orderAllocations.settleReturned(order, item.getProduct().getId(), stock, restoreNow);
             }
             Stock saved = stockRepository.save(stock);
             logStockReturnForTransfer(saved, quantity, transfer, transferReturn,
@@ -1933,7 +1940,8 @@ public class StockTransferServiceImpl implements StockTransferService {
     private List<Demand> demandsOfClosing(Order order, List<ClosingLine> lines) {
         Set<Long> counted = new HashSet<>();
         return lines.stream().filter(line -> line.row() != null).map(line -> new Demand(line.row(), line.leaving(),
-                line.own() + orderClaimOnce(order, line.row(), counted))).toList();
+                // Ürün kalemden okunur: satırın ürünü sonradan düzeltilmiş olabilir, pay eski ürünündür.
+                line.own() + orderClaimOnce(order, line.item().getProduct().getId(), line.row(), counted))).toList();
     }
 
     /** Malı stoktan düşer, kendi rezervelerini kapatır ve sonucu kalemlere yazar. */
@@ -2888,20 +2896,6 @@ public class StockTransferServiceImpl implements StockTransferService {
         }
     }
 
-    /** Satırı silinmiş malın iadesi için satır. Emanet mal ortada kalmaz, müşterisinin adına döner. */
-    private Stock openRowForReturn(Product product, StockTransfer transfer) {
-        Warehouse warehouse = transfer.getSourceWarehouse();
-        if (!isConsignment(warehouse)) return stockRepository.save(createNewStock(product, warehouse, 0));
-        String owner = transfer.getCustomerFullName();
-        return stockRepository.findByProductAndWarehouseAndCustomerName(product, warehouse, owner)
-                .orElseGet(() -> {
-                    Stock row = createNewStock(product, warehouse, 0);
-                    row.setCustomerName(owner);
-                    row.setCustomerPhone(transfer.getCustomerPhone());
-                    return stockRepository.save(row);
-                });
-    }
-
     private Stock createNewStock(Product product, Warehouse warehouse, Integer quantity) {
         Stock stock = new Stock();
         stock.setProduct(product);
@@ -3103,19 +3097,20 @@ public class StockTransferServiceImpl implements StockTransferService {
     }
 
     /**
-     * Silinen satırın yerine ürünün o depodaki satırı kullanılır. Emanet depoda kullanılmaz:
-     * oradaki öbür satır başka bir müşterinin malıdır.
+     * Kalemin satırı önce numarasıyla aranır; Stok Ayarları'ndan başka depoya ya da ürüne alınmış
+     * olsa da mal o satırdadır. Yalnızca numarası artık olmayan satır silinmiştir ve yerine ürünün o
+     * depodaki satırı kullanılır. Emanet depoda kullanılmaz: oradaki öbür satır başka bir müşterinin
+     * malıdır.
      */
     private Map<String, Stock> findRemainingSourceStocks(StockTransfer transfer, List<StockTransferItem> items) {
-        List<Stock> rows = stockRepository.findByWarehouseAndProductIds(transfer.getSourceWarehouse(),
-                items.stream().map(item -> item.getProduct().getId()).distinct().toList());
-        Map<Long, Stock> byId = new HashMap<>();
+        Map<Long, Stock> byId = stockRepository.findAllById(items.stream()
+                        .map(StockTransferItem::getStockId).filter(Objects::nonNull).distinct().toList()).stream()
+                .collect(Collectors.toMap(Stock::getId, row -> row));
         Map<Long, Stock> byProduct = new HashMap<>();
-        for (Stock row : rows) {
-            byId.put(row.getId(), row);
-            if (!isConsignment(transfer.getSourceWarehouse())) {
-                byProduct.putIfAbsent(row.getProduct().getId(), row);
-            }
+        if (!isConsignment(transfer.getSourceWarehouse())) {
+            stockRepository.findByWarehouseAndProductIds(transfer.getSourceWarehouse(),
+                            items.stream().map(item -> item.getProduct().getId()).distinct().toList())
+                    .forEach(row -> byProduct.putIfAbsent(row.getProduct().getId(), row));
         }
         Map<String, Stock> result = new HashMap<>();
         for (StockTransferItem item : items) {
