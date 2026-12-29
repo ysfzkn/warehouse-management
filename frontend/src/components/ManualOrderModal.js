@@ -936,9 +936,9 @@ export default function ManualOrderModal({ onClose, onCreated }) {
                       <i className="fas fa-circle-info mt-1" />
                       <span>
                         Sipariş kaydedildikten sonra sipariş detayından <strong>Sevkiyat oluştur</strong> ile
-                        transfer kaydı açabilirsiniz. Sevkiyat yola çıktığında sipariş{' '}
-                        <strong>Kargoda</strong>, tamamlandığında <strong>Teslim Edildi</strong> durumuna
-                        geçer.
+                        transfer kaydı açabilirsiniz. Siparişin tamamı yola çıkınca durumu{' '}
+                        <strong>Kargoda</strong>, tamamı teslim edilince <strong>Teslim Edildi</strong> olur;
+                        bir kısmı çıkarsa değişmez.
                       </span>
                     </div>
                   )}

@@ -1,19 +1,13 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import PaginationControls from '../components/PaginationControls';
 import useSecurityCodePrompt from '../components/useSecurityCodePrompt';
 import { useAdminToast } from '../components/AdminToast';
-import { promptDialog } from '../utils/confirmDialog';
+import confirmDialog, { promptDialog } from '../utils/confirmDialog';
 import ManualOrderModal from '../components/ManualOrderModal';
 import StockTransferModal from '../components/StockTransferModal';
-
-const TRANSFER_STATUS = {
-  PENDING: { label: 'Bekliyor', color: 'warning' },
-  IN_TRANSIT: { label: 'Yolda', color: 'info' },
-  COMPLETED: { label: 'Teslim Edildi', color: 'success' },
-  CANCELLED: { label: 'İptal', color: 'danger' },
-};
+import OrderShipments, { isLiveShipment, shipmentName } from '../components/OrderShipments';
 
 const STATUS_CONFIG = {
   PENDING_PAYMENT: { label: 'Ödeme Bekliyor', color: 'warning', icon: 'fas fa-clock' },
@@ -272,7 +266,7 @@ export default function AdminOrders() {
     };
   }, [orderDetail]);
 
-  /** Shipments dispatched with our own vehicle for this order (empty for cargo orders). */
+  /** Shipments linked to this order, whatever its delivery method. */
   const loadOrderTransfers = async (orderId) => {
     try {
       const res = await axios.get(`/api/admin/orders/${orderId}/transfers`);
@@ -292,7 +286,42 @@ export default function AdminOrders() {
     }
   };
 
+  /**
+   * Sevkiyata bağlı sipariş Kargoda yapılırken sorar. Liste yeniden okunur: detay açıkken başka
+   * biri makbuz kesmiş olabilir.
+   */
+  const confirmShippedBesideShipments = async () => {
+    let message;
+    try {
+      const res = await axios.get(`/api/admin/orders/${selectedOrder}/transfers`);
+      const live = (res.data || []).filter(isLiveShipment);
+      if (live.length === 0) return true;
+      message = `Bu siparişe bağlı sevkiyat var: ${live.map(shipmentName).join(', ')}.`;
+    } catch {
+      message = 'Bu siparişe bağlı sevkiyatlar okunamadı; siparişin malı bir sevkiyatla da çıkıyor olabilir.';
+    }
+    const byCargo = orderDetail?.deliveryMethod !== 'OWN_TRANSFER';
+    return confirmDialog({
+      title: 'Sipariş Kargoda yapılsın mı?',
+      message: `${message} ${
+        byCargo
+          ? 'Devam ederseniz siparişin tamamı için kargo kaydı açılabilir ve aynı ürünler iki kez gönderilebilir.'
+          : 'Siparişin tamamı yola çıkınca durum kendiliğinden Kargoda olur.'
+      }`,
+      confirmText: 'Yine de Kargoda yap',
+      variant: 'warning',
+    });
+  };
+
   const updateStatus = async () => {
+    if (newStatus === 'SHIPPED') {
+      // Soru, durum penceresinin altında kalırdı; pencere vazgeçilince yazılanlarla geri gelir.
+      setShowStatusModal(false);
+      if (!(await confirmShippedBesideShipments())) {
+        setShowStatusModal(true);
+        return;
+      }
+    }
     try {
       await axios.put(`/api/admin/orders/${selectedOrder}/status`, { status: newStatus, note: statusNote });
       setShowStatusModal(false);
@@ -301,6 +330,7 @@ export default function AdminOrders() {
       fetchOrders();
       toast.success('Sipariş durumu güncellendi.');
     } catch (e) {
+      setShowStatusModal(true);
       toast.error(e.response?.data?.message || 'Hata oluştu');
     }
   };
@@ -1532,39 +1562,7 @@ export default function AdminOrders() {
                                   Bu sipariş için henüz sevkiyat kaydı açılmadı.
                                 </p>
                               ) : (
-                                <div className="d-flex flex-column gap-2 mb-3">
-                                  {orderTransfers.map((transfer) => (
-                                    <div
-                                      key={transfer.id}
-                                      className="border rounded p-2 d-flex justify-content-between align-items-start gap-2"
-                                    >
-                                      <div className="min-w-0">
-                                        <div className="fw-medium">
-                                          Transfer #{transfer.id}
-                                          <span
-                                            className={`badge ms-2 bg-${TRANSFER_STATUS[transfer.status]?.color || 'secondary'}`}
-                                          >
-                                            {TRANSFER_STATUS[transfer.status]?.label || transfer.status}
-                                          </span>
-                                        </div>
-                                        <div className="text-muted">
-                                          {transfer.driverName} · {transfer.vehiclePlate}
-                                        </div>
-                                        <div className="text-muted">
-                                          {transfer.sourceWarehouse?.name || '—'} →{' '}
-                                          {transfer.customerFullName || 'Müşteri'}
-                                        </div>
-                                      </div>
-                                      <Link
-                                        to={`/stock?transferId=${transfer.id}`}
-                                        className="btn btn-sm btn-outline-secondary flex-shrink-0"
-                                        title="Transfer ekranında aç"
-                                      >
-                                        <i className="fas fa-arrow-up-right-from-square" />
-                                      </Link>
-                                    </div>
-                                  ))}
-                                </div>
+                                <OrderShipments transfers={orderTransfers} />
                               )}
                               <button
                                 className="btn btn-sm btn-primary w-100"
@@ -1576,6 +1574,12 @@ export default function AdminOrders() {
                             </>
                           ) : (
                             <>
+                              {orderTransfers.length > 0 && (
+                                <>
+                                  <div className="text-muted mb-2">Bağlı sevkiyatlar</div>
+                                  <OrderShipments transfers={orderTransfers} />
+                                </>
+                              )}
                               <div className="d-flex justify-content-between mb-2">
                                 <span className="text-muted">Kargo Firması</span>
                                 <span>

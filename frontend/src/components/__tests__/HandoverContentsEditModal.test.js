@@ -4,7 +4,7 @@ import '@testing-library/jest-dom';
 import axios from 'axios';
 import HandoverContentsEditModal from '../HandoverContentsEditModal';
 
-jest.mock('axios', () => ({ get: jest.fn(), put: jest.fn() }));
+jest.mock('axios', () => ({ get: jest.fn(), post: jest.fn(), put: jest.fn() }));
 
 /**
  * Düzeltme ekranı, rafta kalmayan malı makbuza yazdırmıyordu; oysa mal çoktan çıkmış oluyordu.
@@ -183,5 +183,78 @@ describe('HandoverContentsEditModal eksik stok', () => {
     expect(screen.getByText('En fazla 2 adet çıkılabilir.')).toBeInTheDocument();
     review();
     expect(screen.queryByRole('button', { name: /Onayla ve Stoğu Düzelt/ })).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * Sınır siparişin açık payını saymıyordu: sunucunun kabul ettiği düzeltme emanet depoda
+ * engelleniyor, öbür depolarda "Stok yetmiyor" uyarısı boş yere çıkıyordu.
+ */
+describe('HandoverContentsEditModal bağlı siparişin payı', () => {
+  const linkTo = (warehouse, stockId, status, remaining) => {
+    transfer = {
+      ...transfer,
+      orderId: 9,
+      orderNumber: 'ORD9',
+      sourceWarehouse: warehouse,
+      items: [{ id: 1, stockId, product: fridge, quantity: 2 }],
+    };
+    axios.post.mockResolvedValue({
+      data: [{ orderId: 9, status, lines: [{ productId: 5, remaining, warehouseName: warehouse.name }] }],
+    });
+  };
+  const reserved = (id, warehouse, units) => ({ ...row(id, warehouse, units), reservedQuantity: units });
+
+  test('emanet depoda siparişe ayrılmış mal kadar artırılabilir, fazlası engellenir', async () => {
+    linkTo(EMANET, 30, 'PREPARING', 1);
+    stocks[3] = [reserved(30, EMANET, 1)];
+    axios.put.mockResolvedValue({ data: {} });
+    await openForm();
+    setQuantity(4);
+    expect(screen.getByText('En fazla 3 adet çıkılabilir.')).toBeInTheDocument();
+    setQuantity(3);
+    review();
+    save();
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(sent()[0].items).toEqual([{ stockId: 30, productId: 5, quantity: 3 }]);
+  });
+
+  test('siparişe ayrılmış mal için "Stok yetmiyor" uyarısı çıkmaz', async () => {
+    linkTo(MERKEZ, 10, 'PREPARING', 1);
+    stocks[1] = [reserved(10, MERKEZ, 1)];
+    await openForm();
+    setQuantity(3);
+    expect(screen.queryByText(/Stok yetmiyor/)).not.toBeInTheDocument();
+    setQuantity(4);
+    expect(screen.getByText(/Stok yetmiyor: 1 eksik/)).toBeInTheDocument();
+  });
+
+  test('siparişin tesliminde stoktan düşmüş mal yeniden stoktan istenmez', async () => {
+    linkTo(MERKEZ, 10, 'DELIVERED', 1);
+    await openForm();
+    setQuantity(3);
+    expect(screen.queryByText(/Stok yetmiyor/)).not.toBeInTheDocument();
+    expect(axios.post).toHaveBeenCalledWith('/api/stock-transfers/order-suggestions', {
+      orderId: 9,
+      includeDelivered: true,
+    });
+  });
+
+  test('siparişin payı okunamazsa sınır uydurulmaz, yeniden denenir', async () => {
+    linkTo(MERKEZ, 10, 'PREPARING', 1);
+    stocks[1] = [reserved(10, MERKEZ, 1)];
+    axios.post.mockRejectedValueOnce(answer(500, { message: 'Sipariş okunamadı.' }));
+    render(
+      <HandoverContentsEditModal
+        transfer={{ id: 77 }}
+        receipt={receipt}
+        onClose={onClose}
+        onSaved={onSaved}
+      />
+    );
+    expect(await screen.findByText('Sipariş okunamadı.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Tekrar Dene' }));
+    expect(await screen.findByLabelText('Buzdolabı Y adedi')).toBeInTheDocument();
   });
 });

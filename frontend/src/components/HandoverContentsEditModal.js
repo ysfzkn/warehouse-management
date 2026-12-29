@@ -5,6 +5,8 @@ import ConfirmModal from './ConfirmModal';
 import ShortageConfirmDialog from './handover/ShortageConfirmDialog';
 import {
   allowsShortage,
+  availableAfterClaim,
+  claimsInWarehouse,
   isFromRow,
   shortagesOf,
   toAcknowledgements,
@@ -23,7 +25,8 @@ import { findProductsWithoutRow } from '../utils/productSearch';
  *
  * Kullanılabilir adet hesabında bu çıkışın kendi adedi geri sayılıyor: mal stoktan zaten
  * düşmüş (ya da rezervede), 5'ten 6'ya çıkarırken raftaki sıfır değil, düşülen beş de
- * hesaba katılmalı. Bu kredi yalnızca orijinal depoda geçerli.
+ * hesaba katılmalı. Bu kredi yalnızca orijinal depoda geçerli. Bağlı siparişin payı da
+ * kullanılabilir sayılır; sunucu düzeltmeyi böyle hesaplar.
  */
 
 /**
@@ -93,8 +96,12 @@ export const isReprintPending = (receipt) =>
 
 const lineKey = () => `n-${Math.random().toString(36).slice(2, 10)}`;
 
-const availableOf = (stock) =>
-  (stock.quantity || 0) - (stock.reservedQuantity || 0) - (stock.consignedQuantity || 0);
+/** Bağlı siparişin henüz hiçbir sevkiyata yazılmamış adetleri; sipariş yoksa `null`. */
+const loadOrderShare = async (orderId) => {
+  if (!orderId) return null;
+  const res = await axios.post('/api/stock-transfers/order-suggestions', { orderId, includeDelivered: true });
+  return (Array.isArray(res.data) && res.data[0]) || null;
+};
 
 /** Sevkiyatın kalemlerini formun satırlarına çevirir; eski tek ürünlü kayıtları da kapsar. */
 const initialLines = (transfer) => {
@@ -132,6 +139,7 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
   const [stocksFor, setStocksFor] = useState(null);
   const [stocksLoading, setStocksLoading] = useState(true);
   const [stocksError, setStocksError] = useState('');
+  const [orderShare, setOrderShare] = useState(null);
   const [lines, setLines] = useState(() => initialLines(transfer));
   // Orijinal depodaki stok satırı → bu çıkışın o satırdan aldığı adet. Satır kimliği
   // eski kayıtlarda boş olabildiği için stoklar ilk geldiğinde ürün üzerinden çözülüyor.
@@ -161,26 +169,33 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
     })();
   }, []);
 
-  const loadStocks = useCallback(async (id) => {
-    if (!id) {
-      setStocks([]);
-      setStocksLoading(false);
-      return;
-    }
-    setStocksLoading(true);
-    setStocksError('');
-    try {
-      const res = await axios.get(`/api/stocks/warehouse/${id}`);
-      setStocks(Array.isArray(res.data) ? res.data : []);
-      setStocksFor(String(id));
-    } catch (e) {
-      setStocks([]);
-      setStocksFor(null);
-      setStocksError(e?.response?.data?.message || 'Depo stokları yüklenemedi.');
-    } finally {
-      setStocksLoading(false);
-    }
-  }, []);
+  const loadStocks = useCallback(
+    async (id) => {
+      if (!id) {
+        setStocks([]);
+        setStocksLoading(false);
+        return;
+      }
+      setStocksLoading(true);
+      setStocksError('');
+      try {
+        const [res, share] = await Promise.all([
+          axios.get(`/api/stocks/warehouse/${id}`),
+          loadOrderShare(transfer.orderId),
+        ]);
+        setStocks(Array.isArray(res.data) ? res.data : []);
+        setOrderShare(share);
+        setStocksFor(String(id));
+      } catch (e) {
+        setStocks([]);
+        setStocksFor(null);
+        setStocksError(e?.response?.data?.message || 'Depo stokları yüklenemedi.');
+      } finally {
+        setStocksLoading(false);
+      }
+    },
+    [transfer.orderId]
+  );
 
   useEffect(() => {
     loadStocks(warehouseId);
@@ -235,9 +250,19 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
     (inOriginalWarehouse ? transfer.sourceWarehouse : undefined);
   const shortageAllowed = allowsShortage(warehouse);
 
-  /** Çıkışın bu satırdan zaten aldığı adet, eksi olarak satırdaki öbür kalemler. */
+  const orderClaims = claimsInWarehouse(orderShare, warehouse?.name);
+  // Teslim edilmiş siparişin adedi rezervede durmaz, stoktan çoktan düşmüştür.
+  const orderDelivered = orderShare?.status === 'DELIVERED';
+  const availableOf = (row) => availableAfterClaim(row, [], orderDelivered ? {} : orderClaims);
+
+  /**
+   * Stoktan yeniden düşmeyecek adet, eksi olarak satırdaki öbür kalemler: çıkışın bu satırdan
+   * zaten aldığı ve siparişin kendi tesliminde düşmüş olan.
+   */
   const ownUnitsLeft = (row, excludeKey) => {
-    const own = stocksFor === originalWarehouseId && credit ? credit.get(String(row.id)) || 0 : 0;
+    const deducted = orderDelivered ? orderClaims[row.product?.id] || 0 : 0;
+    const own =
+      stocksFor === originalWarehouseId && credit ? (credit.get(String(row.id)) || 0) + deducted : 0;
     return lines
       .filter((line) => line.key !== excludeKey && !line.removed && isFromRow(line, row))
       .reduce((left, line) => left - (Number(line.quantity) || 0), own);
