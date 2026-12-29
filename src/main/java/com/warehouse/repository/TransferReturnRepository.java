@@ -27,9 +27,12 @@ public interface TransferReturnRepository extends JpaRepository<TransferReturn, 
     """)
     List<TransferReturn> findByTransferId(Long transferId);
 
-    /** Siparişin sevkiyatlarından, verilen andan sonra kaydedilmiş iade kalemleri. */
+    /**
+     * Siparişin sevkiyatlarından, malı verilen andan sonra dönmüş iade kalemleri. Kayıt anına bakılmaz:
+     * iade günler sonra girilebiliyor.
+     */
     @Query("SELECT i FROM TransferReturnItem i WHERE i.transferReturn.transfer.orderId = :orderId "
-        + "AND i.transferItem IS NOT NULL AND i.transferReturn.createdAt > :since")
-    List<TransferReturnItem> findItemsRecordedAfter(@Param("orderId") Long orderId,
+        + "AND i.transferItem IS NOT NULL AND i.transferReturn.returnedAt > :since")
+    List<TransferReturnItem> findItemsReturnedAfter(@Param("orderId") Long orderId,
                                                     @Param("since") LocalDateTime since);
 }

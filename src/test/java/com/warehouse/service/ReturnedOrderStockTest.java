@@ -344,21 +344,92 @@ class ReturnedOrderStockTest extends OrderReservationFixture {
         assertStock(inA, 8, 0);
     }
 
-    @Test
-    @DisplayName("Depoya dönen malın yeni bir plana söz verilen kısmı serbest kalmaz, plan kapanınca bir kez düşer")
-    void goodsPromisedToANewPlanAreNotReleased() {
+    @ParameterizedTest(name = "panelden kapatıldı: {0}, plan iptal edildi: {1}")
+    @CsvSource({"false,false,8", "false,true,10", "true,false,8", "true,true,10"})
+    @DisplayName("Depoya dönüp yeni bir plana söz verilen mal çıkmış sayılmaz: plan kapanınca düşer, iptal edilince rafta kalır")
+    void goodsPromisedToANewPlanStayWithThePlan(boolean closedFromThePanel, boolean cancelled, int after) {
         Product fridge = product("Buzdolabı");
         Stock inA = stock(fridge, warehouseA, 10, 5);
         Order order = order(ayse, OrderStatus.PREPARING, share(inA, 5));
         Long shipped = handOver(order, null, warehouseA, fridge, 5).transfer().getId();
         bringBack(shipped, 3, TransferReturnOrderOutcome.KEEP_ORDER);
         Long plan = plan(order, warehouseA, fridge, 2).transfer().getId();
+        Long request = approvedReturn(order, 2);
+        if (closedFromThePanel) {
+            changeStatus(order, OrderStatus.RETURNED);
+            assertStock(inA, 8, 2);
+        }
 
-        receive(approvedReturn(order, 2));
+        receive(request);
 
-        assertStock(inA, 8, 0);
-        transferService.completeTransfer(plan, null);
-        assertStock(inA, 8, 0);
+        assertStock(inA, 10, 2);
+        finish(plan, cancelled);
+        assertStock(inA, after, 0);
+    }
+
+    @ParameterizedTest(name = "panelden kapatıldı: {0}, sevkiyat iptal edildi: {1}")
+    @CsvSource({"false,false,7", "false,true,10", "true,false,7", "true,true,10"})
+    @DisplayName("Kalanı yoldayken iade edilen siparişte yoldaki mal, sevkiyat iptal edilirse kaybolmaz")
+    void goodsOnTheRoadAreNotLostWhenTheirShipmentIsCancelled(boolean closedFromThePanel, boolean cancelled,
+                                                              int after) {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10, 5);
+        Order order = order(ayse, OrderStatus.PREPARING, share(inA, 5));
+        handOver(order, null, warehouseA, fridge, 2);
+        Long onTheRoad = plan(order, warehouseA, fridge, 3).transfer().getId();
+        jdbc.update("UPDATE orders SET status = 'SHIPPED' WHERE id = ?", order.getId());
+        Long request = approvedReturn(order, 2);
+        if (closedFromThePanel) {
+            changeStatus(order, OrderStatus.RETURNED);
+            assertStock(inA, 8, 3);
+        }
+
+        receive(request);
+
+        assertStock(inA, 10, 3);
+        finish(onTheRoad, cancelled);
+        assertStock(inA, after, 0);
+    }
+
+    @ParameterizedTest(name = "panelden kapatıldı: {0}, sevkiyat iptal edildi: {1}")
+    @CsvSource({"false,false,6", "false,true,10", "true,false,6", "true,true,10"})
+    @DisplayName("Sevkiyatı kapatılmadan müşteriden dönen mal o sevkiyatla çıkmıştır, bir kez geri eklenir")
+    void goodsReturnedBeforeTheirShipmentIsClosedAreCountedOnce(boolean closedFromThePanel, boolean cancelled,
+                                                                int after) {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10, 5);
+        Order order = order(ayse, OrderStatus.PREPARING, share(inA, 5));
+        Long onTheRoad = plan(order, warehouseA, fridge, 5).transfer().getId();
+        jdbc.update("UPDATE orders SET status = 'SHIPPED' WHERE id = ?", order.getId());
+        Long request = approvedReturn(order, 1);
+        if (closedFromThePanel) {
+            changeStatus(order, OrderStatus.RETURNED);
+            assertStock(inA, 9, 4);
+        }
+
+        receive(request);
+
+        assertStock(inA, 10, 4);
+        finish(onTheRoad, cancelled);
+        assertStock(inA, after, 0);
+    }
+
+    @Test
+    @DisplayName("Talepten önce dönüp talepten sonra kaydedilen mal, istenen malın yerine sayılmaz")
+    void goodsAreCountedByTheDayTheyCameBackNotTheDayOfEntry() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10, 3);
+        Order order = order(ayse, OrderStatus.PREPARING, share(inA, 3));
+        Long shipped = handOver(order, null, warehouseA, fridge, 3).transfer().getId();
+        jdbc.update("UPDATE stock_transfers SET completed_date = ? WHERE id = ?",
+                LocalDateTime.now().minusDays(3), shipped);
+        Long request = approvedReturn(order, 1);
+        bringBack(shipped, 2, TransferReturnOrderOutcome.KEEP_ORDER, LocalDateTime.now().minusDays(2));
+        assertStock(inA, 9, 2);
+
+        receive(request);
+
+        assertStock(inA, 10, 0);
     }
 
     @Test
@@ -511,14 +582,30 @@ class ReturnedOrderStockTest extends OrderReservationFixture {
         return returnService.markReceived(returnId, null);
     }
 
+    /** Yoldaki sevkiyatı iptal eder ya da tamamlar. */
+    private void finish(Long shipment, boolean cancelled) {
+        if (cancelled) {
+            transferService.cancelTransfer(shipment, "Sipariş iade edildi");
+        } else {
+            transferService.completeTransfer(shipment, null);
+        }
+    }
+
+    /** Döndüğü an kaydedilen iade. */
     private void bringBack(Long shipped, int quantity, TransferReturnOrderOutcome outcome) {
+        // Veritabanı çıkış saatini yukarı yuvarlayabilir; iade çıkıştan önce görünmesin.
+        bringBack(shipped, quantity, outcome, LocalDateTime.now().plusSeconds(1));
+        // Hemen ardından açılan talep iadeden sonra kalsın.
+        jdbc.update("UPDATE transfer_returns SET returned_at = created_at WHERE stock_transfer_id = ?", shipped);
+    }
+
+    private void bringBack(Long shipped, int quantity, TransferReturnOrderOutcome outcome, LocalDateTime returnedAt) {
         TransferReturnRequest.Item line = new TransferReturnRequest.Item();
         line.setTransferItemId(jdbc.queryForObject(
                 "SELECT MIN(id) FROM stock_transfer_items WHERE stock_transfer_id = ?", Long.class, shipped));
         line.setQuantity(quantity);
         TransferReturnRequest request = new TransferReturnRequest();
-        // Veritabanı çıkış saatini yukarı yuvarlayabilir; iade çıkıştan önce görünmesin.
-        request.setReturnedAt(LocalDateTime.now().plusSeconds(1));
+        request.setReturnedAt(returnedAt);
         request.setReason(TransferReturnReason.UNDELIVERED);
         request.setOrderOutcome(outcome);
         request.setItems(List.of(line));

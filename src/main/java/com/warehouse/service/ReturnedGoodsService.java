@@ -92,7 +92,7 @@ public class ReturnedGoodsService {
     public void receive(ReturnRequest request) {
         Order order = request.getOrder();
         Map<Long, Stock> rows = lockRows(order, request);
-        settleOpenShares(order);
+        settleOpenShares(request);
 
         List<OrderStockAllocation> shares = allocations.findByOrderId(order.getId());
         Map<Long, Integer> stillOut = shares.stream().collect(Collectors.toMap(
@@ -104,9 +104,8 @@ public class ReturnedGoodsService {
                 putBackToLineRow(request, item, rows);
                 continue;
             }
-            OrderAllocationService.orderedUnits(line).forEach((productId, ordered) -> {
-                int units = (int) ((long) ordered * item.getQuantity() / line.getQuantity());
-                units -= takeUpTo(units, alreadyBack, productId);
+            requestedUnits(item).forEach((productId, requested) -> {
+                int units = requested - takeUpTo(requested, alreadyBack, productId);
                 putBackToShares(request, line, productId, units, shares, stillOut, rows);
             });
         }
@@ -121,24 +120,43 @@ public class ReturnedGoodsService {
      */
     @Transactional
     public void closeOrder(Order order) {
-        if (requests.findByOrderIdAndStatusIn(order.getId(), AWAITS_GOODS).isEmpty()) {
-            orderAllocations.releaseRemaining(order, RETURN_REASON);
-        } else {
-            settleOpenShares(order);
-        }
+        // Siparişin aynı anda en çok bir açık talebi olur.
+        requests.findByOrderIdAndStatusIn(order.getId(), AWAITS_GOODS).stream().findFirst().ifPresentOrElse(
+            this::settleOpenShares, () -> orderAllocations.releaseRemaining(order, RETURN_REASON));
     }
 
     /**
-     * Sevkiyatla geri gelip yeniden ayrılmış mal raftadır, serbest kalır; kalan açık paylar sevkiyat
-     * kaydı olmadan kargoyla çıkmıştır, stoktan düşer.
+     * Sevkiyatla geri gelip yeniden ayrılmış mal raftadır, serbest kalır. Yoldaki sevkiyatın malını o
+     * sevkiyat kapanırken düşer. Kalan açık paylar sevkiyat kaydı olmadan kargoyla çıkmıştır, stoktan
+     * düşer.
      */
-    private void settleOpenShares(Order order) {
+    private void settleOpenShares(ReturnRequest request) {
+        Order order = request.getOrder();
         // Kargo takip numarası varsa geri gelen mal kargoyla yeniden gönderilmiş olabilir; çıkış anı
         // saklanmadığından satışa açılmaz.
         if (order.getCargoTrackingNo() == null || order.getCargoTrackingNo().isBlank()) {
             orderAllocations.releaseReturned(order, broughtBack(order, item -> 0), RETURN_REASON);
         }
+        orderAllocations.leaveToShipments(order, stillWithCustomer(request));
         orderAllocations.deliverRemaining(order);
+    }
+
+    /** Ürün başına, talebin sevkiyat iadesiyle dönmemiş adedi; müşteriden gelecektir. */
+    private Map<Long, Integer> stillWithCustomer(ReturnRequest request) {
+        Map<Long, Integer> units = new HashMap<>();
+        request.getItems().forEach(item -> requestedUnits(item).forEach((productId, requested) ->
+            units.merge(productId, requested, Integer::sum)));
+        broughtBackSinceRequest(request, allocations.findByOrderId(request.getOrder().getId()))
+            .forEach((productId, back) -> units.computeIfPresent(productId, (id, wanted) -> wanted - back));
+        return units;
+    }
+
+    /** İade edilen kalemin ürün başına adedi; sette üyeler kendi adetleriyle. */
+    private static Map<Long, Integer> requestedUnits(ReturnRequestItem item) {
+        OrderItem line = item.getOrderItem();
+        Map<Long, Integer> units = OrderAllocationService.orderedUnits(line);
+        units.replaceAll((productId, ordered) -> (int) ((long) ordered * item.getQuantity() / line.getQuantity()));
+        return units;
     }
 
     /** Pay kaydından önce teslim edilmiş sipariş: malın çıktığı tek bilinen satır kalemindir. */
@@ -190,7 +208,7 @@ public class ReturnedGoodsService {
     private Map<Long, Integer> broughtBackSinceRequest(ReturnRequest request, List<OrderStockAllocation> shares) {
         Order order = request.getOrder();
         Map<Long, Integer> sinceRequest = shipmentReturns
-            .findItemsRecordedAfter(order.getId(), request.getCreatedAt()).stream()
+            .findItemsReturnedAfter(order.getId(), request.getCreatedAt()).stream()
             .collect(Collectors.toMap(item -> item.getTransferItem().getId(), TransferReturnItem::getQuantity,
                 Integer::sum));
         Map<Long, Integer> returned = broughtBack(order,

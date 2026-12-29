@@ -763,6 +763,45 @@ public class OrderAllocationService {
         allocations.saveAll(newestFirst);
     }
 
+    /**
+     * İade yüzünden kapanan siparişin yoldaki sevkiyatlara söz verdiği malı o sevkiyatların kendi
+     * ayırdığı mal yapar; stok ve satırdaki toplam rezerve değişmez. Sevkiyat kapanırsa mal stoktan
+     * düşer, iptal edilirse serbest kalır. Sipariş onu şimdi çıkmış saysaydı, iptal edilen sevkiyatın
+     * malı stoğa bir daha dönmezdi.
+     *
+     * <p>Müşterinin geri vereceği adet siparişten başka yolla çıkmış maldan fazlaysa, fazlası sevkiyatı
+     * daha kapatılmamış maldır. O kadarı siparişte kalır ve {@link #deliverRemaining} ile düşer.</p>
+     *
+     * @param fromCustomer ürün başına, müşteriden geri gelecek adet
+     */
+    @Transactional
+    public void leaveToShipments(Order order, Map<Long, Integer> fromCustomer) {
+        orders.findByIdForUpdate(order.getId());
+        List<OrderStockAllocation> open = openAllocations(order);
+        Map<Long, Integer> staysWithOrder = new HashMap<>();
+        for (StockTransferItem item : shipmentItems.findOnTheRoadByOrderId(order.getId())) {
+            Long productId = item.getProduct().getId();
+            int stays = Math.min(item.closedShare(), staysWithOrder.computeIfAbsent(productId, id ->
+                Math.max(0, fromCustomer.getOrDefault(id, 0) - unitsSentOtherwise(order.getId(), id))));
+            staysWithOrder.merge(productId, -stays, Integer::sum);
+            int toMove = item.closedShare() - stays;
+            for (OrderStockAllocation share : open) {
+                if (!share.getProductId().equals(productId) || !share.getStockId().equals(item.getStockId())) continue;
+                int units = Math.min(toMove, share.remaining());
+                share.setReleasedQuantity(share.getReleasedQuantity() + units);
+                item.setOrderQuantity(item.getOrderQuantity() - units);
+                toMove -= units;
+            }
+        }
+        allocations.saveAll(open);
+    }
+
+    /** Siparişten çıkmış ya da yoldaki hiçbir sevkiyata söz verilmediği için çıkmış sayılacak adet. */
+    private int unitsSentOtherwise(Long orderId, Long productId) {
+        return sharesOf(orderId, productId).stream().mapToInt(OrderStockAllocation::getShippedQuantity).sum()
+            + claimable(orderId, productId, null);
+    }
+
     private void freeUnits(Order order, OrderStockAllocation share, Map<Long, Stock> rows, int units, String reason) {
         share.setReleasedQuantity(share.getReleasedQuantity() + units);
         rowOf(share, rows).ifPresent(stock -> {
