@@ -65,9 +65,10 @@ public class StockTransferItem {
     private int deductedByOrder;
 
     /**
-     * Yoldaki sevkiyatın kendi ayırdığı malın, iade yüzünden kapanan siparişten devraldığı kısmı.
-     * Bu adedi sevkiyat kapanırken kendisi düşer; siparişin kendi tesliminde düşen adet başka
-     * maldır. Sevkiyat kapanınca ya da iptal edilince 0'a döner.
+     * Sevkiyatın kendi malının, yoldayken iade yüzünden kapanan siparişten devraldığı kısmı. Bu
+     * adedi sevkiyat kapanırken kendisi düşer; siparişin kendi tesliminde düşen adet başka maldır.
+     * Kapandıktan sonra da durur: silinen bir fişin boşalttığı adet bu malın yerine yazılamaz.
+     * Sevkiyat iptal edilince 0'a döner.
      */
     @Min(0)
     @Column(name = "released_by_order", nullable = false)
@@ -91,9 +92,14 @@ public class StockTransferItem {
     @Column(name = "untouched_quantity", nullable = false)
     private int untouchedQuantity;
 
-    /** Stoktan bu sevkiyatla düşen adet. */
+    /** Stoktan bu sevkiyatla düşen adet; silinince ya da azaltılınca stoğa yalnızca bu kadarı döner. */
     public int deductedHere() {
-        return quantity - deductedByOrder;
+        return quantity - deductedByOrder - untouchedQuantity;
+    }
+
+    /** Siparişe yazılı olmayan ve siparişin tesliminde düşmüş malla eşleşebilecek adet. */
+    public int mayMatchDelivery() {
+        return quantity - orderQuantity - releasedByOrder;
     }
 
     /** Siparişin payından bu sevkiyatın kendisinin kapattığı adet. */

@@ -7,6 +7,8 @@ import com.warehouse.dto.OrderLinkSuggestionRequest;
 import com.warehouse.dto.ScheduledDeliveryCompleteRequest;
 import com.warehouse.dto.ScheduledDeliveryRescheduleRequest;
 import com.warehouse.dto.ServiceHandoverRequest;
+import com.warehouse.dto.SlipCorrectionDto;
+import com.warehouse.dto.SlipCorrectionsRequest;
 import com.warehouse.dto.TransferReturnDto;
 import com.warehouse.dto.TransferReturnRequest;
 import com.warehouse.dto.PagedResponse;
@@ -26,6 +28,7 @@ import com.warehouse.mapper.StockTransferMapper;
 import com.warehouse.service.StockTransferService;
 import com.warehouse.service.AdminSecurityService;
 import com.warehouse.service.OrderLinkSuggestionService;
+import com.warehouse.service.PaperSlipService;
 import com.warehouse.service.ServiceHandoverService;
 import com.warehouse.util.CurrentUser;
 import jakarta.validation.Valid;
@@ -56,18 +59,21 @@ public class StockTransferController {
     private final AdminSecurityService adminSecurityService;
     private final ServiceHandoverService serviceHandoverService;
     private final OrderLinkSuggestionService orderLinkSuggestionService;
+    private final PaperSlipService paperSlipService;
 
     @Autowired
     public StockTransferController(StockTransferService stockTransferService,
                                    StockTransferMapper transferMapper,
                                    AdminSecurityService adminSecurityService,
                                    ServiceHandoverService serviceHandoverService,
-                                   OrderLinkSuggestionService orderLinkSuggestionService) {
+                                   OrderLinkSuggestionService orderLinkSuggestionService,
+                                   PaperSlipService paperSlipService) {
         this.stockTransferService = stockTransferService;
         this.transferMapper = transferMapper;
         this.adminSecurityService = adminSecurityService;
         this.serviceHandoverService = serviceHandoverService;
         this.orderLinkSuggestionService = orderLinkSuggestionService;
+        this.paperSlipService = paperSlipService;
     }
 
     @GetMapping
@@ -231,6 +237,18 @@ public class StockTransferController {
     public ResponseEntity<List<OrderLinkSuggestionDto>> suggestOrders(
             @Valid @RequestBody OrderLinkSuggestionRequest request) {
         return ResponseEntity.ok(orderLinkSuggestionService.suggest(request));
+    }
+
+    /**
+     * Elle fişin tarihinden sonra stoğu elle düzeltilmiş ürünler. Form bunları kalemin altında gösterip
+     * stoktan düşülsün mü diye sorar; sunucu kayıtta aynı denetimi tekrarlar.
+     */
+    @PostMapping("/slip-corrections")
+    @PreAuthorize("hasAnyRole('ADMIN', 'STOCK_OUT')")
+    public ResponseEntity<List<SlipCorrectionDto>> slipCorrections(
+            @Valid @RequestBody SlipCorrectionsRequest request) {
+        return ResponseEntity.ok(paperSlipService.correctionsAfter(
+                request.getWarehouseId(), request.getHandedOverAt(), request.getProductIds()));
     }
 
     /**

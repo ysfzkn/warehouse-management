@@ -33,6 +33,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 class HandoverOrderLinkSecurityTest {
 
+    private static final String SLIP_QUESTION =
+            "{\"warehouseId\": -1, \"handedOverAt\": \"2026-12-01T10:00:00\", \"productIds\": [-1]}";
+
     @Autowired private MockMvc mockMvc;
 
     /** Bu projede yönetim uçları girişsiz isteğe de 403 döner. */
@@ -88,6 +91,24 @@ class HandoverOrderLinkSecurityTest {
         mockMvc.perform(confirmation("{bozuk").with(user("cikis").roles(role))).andExpect(status().isBadRequest());
     }
 
+    /** Fiş düzeltmeleri, stoğu değiştiren kullanıcının adını gösterir. */
+    @Test
+    void slipCorrectionsAreClosedToStockInAndAnonymous() throws Exception {
+        mockMvc.perform(slipCorrections(SLIP_QUESTION).with(user("giris").roles("STOCK_IN")))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(slipCorrections(SLIP_QUESTION)).andExpect(status().isForbidden());
+        mockMvc.perform(slipCorrections("{bozuk").with(user("giris").roles("STOCK_IN")))
+                .andExpect(status().isForbidden());
+        assertThat(guardOf(StockTransferController.class, "slipCorrections"))
+                .isEqualTo("hasAnyRole('ADMIN', 'STOCK_OUT')");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ADMIN", "STOCK_OUT"})
+    void whoeverCanEnterASlipSeesItsCorrections(String role) throws Exception {
+        mockMvc.perform(slipCorrections(SLIP_QUESTION).with(user("cikis").roles(role))).andExpect(status().isOk());
+    }
+
     /** URL kuralı silinse de uçlar kapalı kalmalı. */
     @Test
     void bothEndpointsAreAlsoGuardedOnTheMethod() {
@@ -106,6 +127,11 @@ class HandoverOrderLinkSecurityTest {
     private static MockHttpServletRequestBuilder suggestions() {
         return post("/api/admin/stock-transfers/order-suggestions")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"productIds\":[-1]}");
+    }
+
+    private static MockHttpServletRequestBuilder slipCorrections(String body) {
+        return post("/api/admin/stock-transfers/slip-corrections")
+                .contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
     private static MockHttpServletRequestBuilder confirmation(String body) {

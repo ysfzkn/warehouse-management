@@ -118,6 +118,19 @@ public class OrderLinkSuggestionService {
         return awaitingGoods(withoutNulls(productIds), phone).stream().anyMatch(Candidate::phoneMatches);
     }
 
+    /**
+     * {@link #hasPhoneMatch} gibi, malı teslimde düşmüş ama hiçbir makbuza yazılmamış siparişler için.
+     * Yalnızca elle fişte sorulur; form da teslim edilmiş siparişleri yalnızca orada gösterir.
+     */
+    public boolean hasDeliveredPhoneMatch(Collection<Long> productIds, String phone) {
+        Set<Long> wanted = withoutNulls(productIds);
+        if (wanted.isEmpty()) return false;
+        List<Long> matching = orders.findDeliveredWithProducts(wanted).stream()
+            .filter(order -> matches(phone, order.getCustomerPhone(), order.getShippingAddress()))
+            .map(OrderRepository.DeliveredOrder::getId).toList();
+        return orderAllocations.hasDeliveredUnits(matching, wanted);
+    }
+
     private List<Candidate> awaitingGoods(Set<Long> productIds, String phone) {
         orderAllocations.recordPastSharesOfProducts(productIds);
         return openCandidates(orderAllocations.viewOpenSharesOfProducts(productIds), phone, MAY_AWAIT_GOODS);

@@ -1,6 +1,8 @@
 package com.warehouse.service;
 
 import com.warehouse.controller.AdminOrderController;
+import com.warehouse.dto.HandoverContentsUpdateRequest;
+import com.warehouse.dto.ServiceHandoverRequest;
 import com.warehouse.dto.TransferReturnRequest;
 import com.warehouse.dto.admin.OrderStatusUpdateRequest;
 import com.warehouse.entity.Order;
@@ -434,8 +436,10 @@ class ReturnedOrderStockTest extends OrderReservationFixture {
         assertStock(inA, received, 3 - Math.max(0, requested - 2));
         finish(plan, cancelled);
         assertStock(inA, after, 0);
+        // Tamamlanan plan kendi düştüğü malı bilmeye devam eder; iptal edilen hiçbir şey düşmemiştir.
         assertThat(jdbc.queryForObject("SELECT released_by_order FROM stock_transfer_items "
-                + "WHERE stock_transfer_id = ?", Integer.class, plan)).as("kapanan planda kalan iz").isZero();
+                + "WHERE stock_transfer_id = ?", Integer.class, plan)).as("siparişin bıraktığı adet")
+                .isEqualTo(cancelled ? 0 : 3 - Math.max(0, requested - 2));
     }
 
     @Test
@@ -589,7 +593,80 @@ class ReturnedOrderStockTest extends OrderReservationFixture {
                 + "AND new_status = 'RETURNED'", Integer.class, order.getId())).as("kapanış kaydı").isEqualTo(1);
     }
 
+    // ─── Elle fişle birlikte ─────────────────────────────────────────────────
+
+    @ParameterizedTest(name = "planın makbuzu azaltıldı: {0}")
+    @CsvSource({"false,7", "true,8"})
+    @DisplayName("İade edilen siparişin planı kendi malını düşmüşse, silinen yanlış fişin adedini devralmaz")
+    void aClosedPlanKeepsItsOwnGoodsWhenAMistakenSlipIsDeleted(boolean lowered, int after) {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10, 4);
+        Order order = order(ayse, OrderStatus.PREPARING, share(inA, 4));
+        deliverFromPanel(order);
+        Long broughtBack = slip(order, fridge, 2);
+        Long mistaken = slip(order, fridge, 1);
+        bringBack(broughtBack, 2, TransferReturnOrderOutcome.KEEP_ORDER);
+        Long plan = plan(order, warehouseA, fridge, 2).transfer().getId();
+        receive(approvedReturn(order, 1));
+        assertStock(inA, 9, 2);
+        finish(plan, false);
+        assertStock(inA, 7, 0);
+        if (lowered) edit(plan, inA, 1, null);
+
+        transferService.deleteTransfer(mistaken, "kod");
+
+        assertStock(inA, after, 0);
+    }
+
+    @Test
+    @DisplayName("Yoldayken fiş numarası yazılan sevkiyat da siparişin bıraktığı malı kendisi düşer")
+    void aShipmentThatGotASlipNumberOnTheRoadDeductsItsOwnGoods() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 10, 5);
+        Order order = order(ayse, OrderStatus.PREPARING, share(inA, 5));
+        Long shipment = plan(order, warehouseA, fridge, 3).transfer().getId();
+        jdbc.update("UPDATE stock_transfers SET scheduled_delivery_at = NULL WHERE id = ?", shipment);
+        jdbc.update("UPDATE orders SET status = 'SHIPPED' WHERE id = ?", order.getId());
+        edit(shipment, inA, 3, "F-100");
+        receive(approvedReturn(order, 1));
+        assertStock(inA, 9, 3);
+
+        finish(shipment, false);
+
+        assertStock(inA, 6, 0);
+    }
+
     // ─── Adımlar ─────────────────────────────────────────────────────────────
+
+    /** Geçmişteki bir çıkışın sonradan girilen elle fişi. */
+    private Long slip(Order order, Product product, int quantity) {
+        ServiceHandoverRequest request = new ServiceHandoverRequest();
+        request.setSourceWarehouseId(warehouseA.getId());
+        request.setCustomerFullName("Fatma Demir");
+        request.setCustomerPhone("05001234567");
+        request.setCustomerAddress("Kale Mah. Niğde");
+        request.setOrderId(order.getId());
+        request.setPaperSlipNo("F-" + System.nanoTime());
+        request.setHandedOverAt(LocalDateTime.now().minusDays(9));
+        ServiceHandoverRequest.Item line = new ServiceHandoverRequest.Item();
+        line.setProductId(product.getId());
+        line.setQuantity(quantity);
+        request.setItems(List.of(line));
+        return handoverService.handOver(request, "admin").transfer().getId();
+    }
+
+    private void edit(Long shipment, Stock row, int quantity, String slipNo) {
+        ServiceHandoverRequest.Item line = new ServiceHandoverRequest.Item();
+        line.setProductId(row.getProduct().getId());
+        line.setStockId(row.getId());
+        line.setQuantity(quantity);
+        HandoverContentsUpdateRequest request = new HandoverContentsUpdateRequest();
+        request.setSourceWarehouseId(row.getWarehouse().getId());
+        request.setItems(List.of(line));
+        request.setPaperSlipNo(slipNo);
+        request.setReason("yanlış yazılmış");
+        transferService.updateHandoverContents(shipment, request);
+    }
 
     private Long approvedReturn(Order order, int quantity) {
         return approvedReturn(order, orderItemRepository.findByOrderId(order.getId()).get(0), quantity);

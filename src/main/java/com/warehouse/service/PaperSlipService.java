@@ -1,10 +1,12 @@
 package com.warehouse.service;
 
 import com.warehouse.constants.BusinessMessages;
+import com.warehouse.dto.SlipCorrectionDto;
 import com.warehouse.entity.DeliveryReceipt;
 import com.warehouse.entity.StockTransfer;
 import com.warehouse.exception.ErrorCode;
 import com.warehouse.exception.WarehouseManagementException;
+import com.warehouse.repository.AuditLogRepository;
 import com.warehouse.repository.DeliveryReceiptRepository;
 import com.warehouse.repository.StockTransferRepository;
 import com.warehouse.util.TurkishText;
@@ -12,11 +14,14 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Collection;
+import java.util.List;
 
 /**
- * Sonradan girilen elle fişin mükerrer denetimi: aynı fiş iki kez girilirse aynı mal stoktan iki
- * kez düşer.
+ * Sonradan girilen elle fişin denetimleri. Aynı fiş iki kez girilirse ya da fiş girilene kadar stok
+ * elle düzeltilmişse aynı mal stoktan iki kez düşer.
  */
 @Service
 public class PaperSlipService {
@@ -27,11 +32,14 @@ public class PaperSlipService {
 
     private final StockTransferRepository transferRepository;
     private final DeliveryReceiptRepository receiptRepository;
+    private final AuditLogRepository auditLogRepository;
 
     public PaperSlipService(StockTransferRepository transferRepository,
-                            DeliveryReceiptRepository receiptRepository) {
+                            DeliveryReceiptRepository receiptRepository,
+                            AuditLogRepository auditLogRepository) {
         this.transferRepository = transferRepository;
         this.receiptRepository = receiptRepository;
+        this.auditLogRepository = auditLogRepository;
     }
 
     /**
@@ -68,6 +76,20 @@ public class PaperSlipService {
     public static boolean isDuplicateSlip(DataIntegrityViolationException e) {
         String message = e.getMostSpecificCause().getMessage();
         return message != null && message.contains(UNIQUE_INDEX);
+    }
+
+    /**
+     * Mal çıktıktan sonra bu depoda ürünlerin stoğuna elle yapılan düzeltmeler, eskiden yeniye. Mal
+     * girişi, sevkiyat, iade ve sipariş hareketi düzeltme değildir.
+     */
+    @Transactional(readOnly = true)
+    public List<SlipCorrectionDto> correctionsAfter(Long warehouseId, LocalDateTime handedOverAt,
+                                                    Collection<Long> productIds) {
+        if (productIds.isEmpty()) return List.of();
+        return auditLogRepository.findStockCorrections(warehouseId, productIds, handedOverAt).stream()
+                .map(log -> new SlipCorrectionDto(log.getProductId(), log.getCreatedAt(), log.getUsername(),
+                        log.getOldQuantity(), log.getNewQuantity(), log.getQuantity()))
+                .toList();
     }
 
     private String receiptNoOf(StockTransfer transfer) {

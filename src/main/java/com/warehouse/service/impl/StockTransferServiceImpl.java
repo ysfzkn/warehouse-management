@@ -8,6 +8,7 @@ import com.warehouse.dto.CarrierAssignmentRequest;
 import com.warehouse.dto.DeliveryReceiptDto;
 import com.warehouse.dto.ServiceHandoverRequest;
 import com.warehouse.dto.NotificationRequest;
+import com.warehouse.dto.SlipCorrectionDto;
 import com.warehouse.event.ScheduledDeliveryPlannedEvent;
 import com.warehouse.dto.StockTransferFilter;
 import com.warehouse.dto.StockTransferSummary;
@@ -27,6 +28,7 @@ import com.warehouse.entity.Warehouse;
 import com.warehouse.enums.AuditAction;
 import com.warehouse.enums.OrderStatus;
 import com.warehouse.enums.ShortagePolicy;
+import com.warehouse.enums.SlipStockDecision;
 import com.warehouse.enums.TransferStatus;
 import com.warehouse.enums.TransferType;
 import com.warehouse.enums.TransferApprovalStatus;
@@ -80,6 +82,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -633,6 +636,8 @@ public class StockTransferServiceImpl implements StockTransferService {
         refuseSets(request.getItems());
         if (fromPaperSlip) {
             paperSlips.requireUnused(request.getSourceWarehouseId(), request.getPaperSlipNo(), null);
+        } else {
+            refuseRecordOnly(request.getItems());
         }
         requireOrderDecision(request);
 
@@ -665,6 +670,9 @@ public class StockTransferServiceImpl implements StockTransferService {
             product.setId(line.getProductId());
             item.setProduct(product);
             item.setQuantity(line.getQuantity());
+            if (line.getStockDecision() == SlipStockDecision.RECORD_ONLY) {
+                item.setUntouchedQuantity(line.getQuantity());
+            }
             item.setTransfer(transfer);
             items.add(item);
         }
@@ -677,6 +685,7 @@ public class StockTransferServiceImpl implements StockTransferService {
         // leave, and therefore no way for these goods to be deducted twice when the carrier is
         // filled in later.
         StockTransfer created = clearStartApprovalForHandover(createTransfer(transfer, ShortagePolicy.ALLOW));
+        if (fromPaperSlip) requireStockDecisions(created, request.getItems());
         ShortageApproval approval = ShortageApproval.of(request.getAcknowledgedShortages());
 
         if (scheduled) {
@@ -710,34 +719,100 @@ public class StockTransferServiceImpl implements StockTransferService {
                 });
     }
 
+    /** Seçim yalnızca fişe yeni yazılan adette geçerlidir; başka yerde yok sayılsaydı mal kullanıcıya rağmen düşerdi. */
+    private static void refuseRecordOnly(List<ServiceHandoverRequest.Item> lines) {
+        if (lines.stream().anyMatch(line -> line.getStockDecision() == SlipStockDecision.RECORD_ONLY)) {
+            throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
+                    BusinessMessages.RECORD_ONLY_NEEDS_NEW_UNITS);
+        }
+    }
+
+    /** Yeni fişin stoktan düşecek kalemlerinde seçimleri denetler ({@link #requireChoices}). */
+    private void requireStockDecisions(StockTransfer slip, List<ServiceHandoverRequest.Item> lines) {
+        Map<Long, List<ServiceHandoverRequest.Item>> byProduct = lines.stream().collect(Collectors.groupingBy(
+                ServiceHandoverRequest.Item::getProductId, LinkedHashMap::new, Collectors.toList()));
+        // Tamamı siparişin tesliminde düşmüş ürün buradan düşmez, sorulacak bir şey de kalmaz.
+        Map<Long, Integer> delivered = deliveredWithoutShipment(
+                lockOrder(slip.getOrderId()), slip, slip.getItems());
+        byProduct.entrySet().removeIf(product -> product.getValue().stream()
+                .mapToLong(ServiceHandoverRequest.Item::getQuantity).sum()
+                <= delivered.getOrDefault(product.getKey(), 0));
+
+        Map<Long, Product> products = slip.getItems().stream().map(StockTransferItem::getProduct)
+                .collect(Collectors.toMap(Product::getId, product -> product, (first, same) -> first));
+        requireChoices(slip, byProduct.entrySet().stream().map(product -> new SlipChoice(
+                products.get(product.getKey()),
+                product.getValue().stream().anyMatch(line -> line.getStockDecision() == null),
+                product.getValue().stream()
+                        .anyMatch(line -> line.getStockDecision() == SlipStockDecision.RECORD_ONLY))).toList());
+    }
+
+    /** Stoktan düşecek ürün için formdan gelen seçim. */
+    private record SlipChoice(Product product, boolean undecided, boolean recordOnly) {}
+
+    /**
+     * Fiş tarihinden sonra stoğu elle düzeltilmiş ürünlerde, malın stoktan düşüp düşmeyeceği seçilmiş
+     * olmalıdır. Düzeltme yoksa kalem yalnızca makbuza yazılamaz; yazılabilseydi çıkan mal stoktan hiç
+     * düşmezdi.
+     *
+     * <p>Satırlar kilitlendikten sonra çağrılır: önce bakılsaydı araya giren düzeltme görülmez, mal iki
+     * kez düşerdi.</p>
+     */
+    private void requireChoices(StockTransfer slip, List<SlipChoice> choices) {
+        Set<Long> corrected = paperSlips.correctionsAfter(slip.getSourceWarehouse().getId(), slip.getTransferDate(),
+                        choices.stream().map(choice -> choice.product().getId()).collect(Collectors.toSet())).stream()
+                .map(SlipCorrectionDto::productId).collect(Collectors.toSet());
+        Set<String> undecided = new LinkedHashSet<>();
+        for (SlipChoice choice : choices) {
+            String name = choice.product().getName();
+            if (corrected.contains(choice.product().getId())) {
+                if (choice.undecided()) undecided.add(name);
+            } else if (choice.recordOnly()) {
+                throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
+                        String.format(BusinessMessages.SLIP_STOCK_NOT_CORRECTED, name));
+            }
+        }
+        if (!undecided.isEmpty()) {
+            throw new WarehouseManagementException(ErrorCode.SLIP_STOCK_DECISION_REQUIRED,
+                    String.format(BusinessMessages.SLIP_STOCK_CORRECTED, String.join(", ", undecided)));
+        }
+    }
+
     /**
      * Makbuzun siparişle ilişkisi belli olmadan stok oynamaz.
      *
      * <p>Bağlanan sipariş stok satırlarından önce kilitlenir ve durumu güncel satırdan okunur: form
      * açıkken iptal ya da teslim edilmiş olabilir. Bağlanmadan kesilen makbuzda ise, telefonu
      * eşleşen açık sipariş varken karar istenir; yoksa aynı mal sipariş teslim edilince ikinci kez
-     * düşerdi.</p>
+     * düşerdi. Elle fiş geçmişteki bir çıkışı anlattığı için orada teslim edilmiş sipariş de sorulur.</p>
      */
     private void requireOrderDecision(ServiceHandoverRequest request) {
         List<Long> productIds = request.getItems().stream()
                 .map(ServiceHandoverRequest.Item::getProductId).toList();
+        boolean fromPaperSlip = request.getPaperSlipNo() != null;
         if (request.getOrderId() != null) {
             // Bulunamayan siparişi createTransfer kendi mesajıyla reddeder.
             Order order = lockOrder(request.getOrderId());
-            if (order != null) requireLinkable(order, productIds);
+            if (order != null) requireLinkable(order, productIds, fromPaperSlip);
             return;
         }
         if (Boolean.TRUE.equals(request.getOrderLinkDeclined())) return;
         if (orderLinkSuggestions.hasPhoneMatch(productIds, request.getCustomerPhone())) {
             throw new WarehouseManagementException(ErrorCode.ORDER_LINK_DECISION_REQUIRED);
         }
+        if (fromPaperSlip && orderLinkSuggestions.hasDeliveredPhoneMatch(productIds, request.getCustomerPhone())) {
+            throw new WarehouseManagementException(ErrorCode.ORDER_LINK_DECISION_REQUIRED,
+                    BusinessMessages.SLIP_MATCHES_DELIVERED_ORDER);
+        }
     }
 
     /**
      * Durum tek başına yetmez: form açıkken payın tamamı başka bir sevkiyata gitmiş olabilir.
      * Hiçbir adedi karşılamayan makbuz bağlansaydı aynı sipariş için stoktan ikinci bir mal çıkardı.
+     *
+     * <p>Elle fiş, malı kendi tesliminde düşmüş siparişe de bağlanır: fişteki mal odur, yeniden düşmez.</p>
      */
-    private void requireLinkable(Order order, List<Long> productIds) {
+    private void requireLinkable(Order order, List<Long> productIds, boolean fromPaperSlip) {
         OrderStatus status = order.getStatus();
         if (status == OrderStatus.PENDING_PAYMENT) {
             throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
@@ -745,6 +820,8 @@ public class StockTransferServiceImpl implements StockTransferService {
         }
         if (LINKABLE_TO_HANDOVER.contains(status)
                 && orderAllocations.hasClaimable(order.getId(), productIds)) return;
+        if (fromPaperSlip && status == OrderStatus.DELIVERED
+                && orderAllocations.hasDeliveredUnits(List.of(order.getId()), productIds)) return;
         // Teslim edilmiş siparişte bağlamadan devam etmek önerilmez: malı teslimde düşmüş olabilir.
         boolean stillOpen = LINKABLE_TO_HANDOVER.contains(status) && status != OrderStatus.DELIVERED;
         throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
@@ -983,6 +1060,10 @@ public class StockTransferServiceImpl implements StockTransferService {
             requireEditableLines(transfer);
             refuseSets(request.getItems());
         }
+        boolean reserved = transfer.getStatus() == TransferStatus.IN_TRANSIT;
+        // Yoldaki mal henüz stoktan düşmediği için orada seçilecek bir şey yoktur.
+        boolean stockDecisionsApply = newSlipNo != null && !reserved && !slipOnly;
+        if (!stockDecisionsApply) refuseRecordOnly(request.getItems());
         if (slipChanged && transfer.getScheduledDeliveryAt() != null) {
             throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
                     BusinessMessages.SLIP_CANNOT_BE_PLANNED);
@@ -1001,7 +1082,7 @@ public class StockTransferServiceImpl implements StockTransferService {
         // artık okunamaz.
         String before = describeItems(oldItems);
         String after = describeItems(newItems);
-        boolean reserved = transfer.getStatus() == TransferStatus.IN_TRANSIT;
+        Map<Long, Integer> freedFromDelivery = unitsDeductedByOrder(oldItems);
 
         Map<Long, Stock> rows = new LinkedHashMap<>();
         Map<Long, Integer> delta = new LinkedHashMap<>();
@@ -1013,8 +1094,17 @@ public class StockTransferServiceImpl implements StockTransferService {
             delta.merge(stock.getId(), reserved ? ownReservationOn(stock, item) : item.getQuantity(), Integer::sum);
         }
         Map<String, Stock> newStocks = loadSourceStocks(newWarehouse, newItems);
+        Set<String> undecidedLines = request.getItems().stream().filter(line -> line.getStockDecision() == null)
+                .map(StockTransferServiceImpl::lineKey).collect(Collectors.toSet());
+        Set<Long> undecidedRows = new HashSet<>();
+        Map<Long, Integer> recordOnly = new HashMap<>();
         for (StockTransferItem item : newItems) {
             Stock stock = newStocks.get(stockKey(item));
+            if (undecidedLines.contains(stockKey(item))) undecidedRows.add(stock.getId());
+            recordOnly.merge(stock.getId(), item.getUntouchedQuantity(), Integer::sum);
+            // Formdaki seçim yalnızca istektir. Kalemde kalsaydı siparişin tesliminde düşmüş adet iki kez
+            // sayılır, düşecek adet eksiye inerdi.
+            item.setUntouchedQuantity(0);
             // Satır sabitleniyor: depoda aynı ürünün birden fazla satırı olabilir (emanet),
             // ve tamamlama/iptal yolları stoğu bu kimlikle bulacak.
             item.setStockId(stock.getId());
@@ -1029,7 +1119,10 @@ public class StockTransferServiceImpl implements StockTransferService {
             throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
                     "Kaydedilecek bir değişiklik yok.");
         }
-        if (!contentsChanged) return correctSlip(transfer, newSlipNo, request.getReason());
+        if (!contentsChanged) {
+            refuseRecordOnly(request.getItems());
+            return correctSlip(transfer, newSlipNo, request.getReason());
+        }
 
         transfer.setSourceWarehouse(newWarehouse);
         if (slipChanged) writePaperSlip(transfer, newSlipNo);
@@ -1041,9 +1134,16 @@ public class StockTransferServiceImpl implements StockTransferService {
         if (order != null) {
             // Stok farkından önce: yeni kalemlerin kapattığı pay, yeterlilik kontrolünde
             // siparişe ayrılmış görünmemeli.
-            reassignClaim(order, oldItems, oldStocks, newItems, rows)
+            reassignClaim(order, oldItems, oldStocks, newItems, rows, newSlipNo != null)
                     .forEach((stockId, units) -> delta.merge(stockId, units, Integer::sum));
         }
+        keepUntouched(oldItems, oldStocks, newItems)
+                .forEach((stockId, units) -> delta.merge(stockId, units, Integer::sum));
+        if (stockDecisionsApply) {
+            applyStockDecisions(transfer, oldItems, oldStocks, newItems, undecidedRows, recordOnly)
+                    .forEach((stockId, units) -> delta.merge(stockId, units, Integer::sum));
+        }
+        keepReleased(oldItems, newItems);
         // Önce geri verilenler: aynı depoda satır değiştiren bir düzeltmede serbest kalan
         // adet, düşülecek olanın yeterlilik kontrolünden önce görünür olmalı.
         delta.forEach((stockId, change) -> {
@@ -1059,11 +1159,13 @@ public class StockTransferServiceImpl implements StockTransferService {
         });
         if (!reserved) writeShortages(newItems, rows);
 
+        unitsDeductedByOrder(newItems).forEach((productId, units) ->
+                freedFromDelivery.merge(productId, -units, Integer::sum));
         reconcileItems(transfer, newItems);
         transfer.setQuantity(calculateTotalQuantity(newItems));
         transfer.setProduct(newItems.size() == 1 ? newItems.get(0).getProduct() : null);
         StockTransfer saved = stockTransferRepository.save(transfer);
-        handClaimToOtherShipments(order, saved, false);
+        handReleasedUnits(order, saved, Map.of(), freedFromDelivery);
         if (!reserved) linkedOrders.afterCorrection(saved, "Depo çıkış makbuzu düzeltildi");
 
         recordHandoverEdit(saved, changes, " | Ürünler: " + before + " → " + after, request.getReason());
@@ -1177,7 +1279,7 @@ public class StockTransferServiceImpl implements StockTransferService {
      */
     private Map<Long, Integer> reassignClaim(Order order, List<StockTransferItem> oldItems,
                                              Map<String, Stock> oldStocks, List<StockTransferItem> newItems,
-                                             Map<Long, Stock> rows) {
+                                             Map<Long, Stock> rows, boolean fromPaperSlip) {
         Map<Long, Integer> claimable = unclaimedUnits(order, newItems);
         Map<Long, Integer> raisedDeducted = raisedUnitsDeductedByOrder(order, oldItems, newItems);
         Map<Long, Integer> writtenDeducted = new HashMap<>();
@@ -1219,6 +1321,12 @@ public class StockTransferServiceImpl implements StockTransferService {
             int movedDeducted = takeUpTo(left, writtenDeducted, productId);
             deductedByOrder += movedDeducted;
             left -= movedDeducted;
+            if (fromPaperSlip) {
+                // Fiş geçmişteki çıkışı anlatır; eklenen adet de önce o teslimle eşleşir.
+                int delivered = takeUpTo(left, raisedDeducted, productId);
+                deductedByOrder += delivered;
+                left -= delivered;
+            }
             int fromOpenShare = takeUpTo(left, claimable, productId);
             left -= fromOpenShare;
             deductedByOrder += takeUpTo(left, raisedDeducted, productId);
@@ -1227,6 +1335,106 @@ public class StockTransferServiceImpl implements StockTransferService {
             item.setOrderQuantity(kept + closed + deductedByOrder);
             item.setDeductedByOrder(deductedByOrder);
             correction.merge(item.getStockId(), deductedByOrder, Integer::sum);
+        }
+        return correction;
+    }
+
+    /**
+     * Stoktan düşülmeden yazılmış adedi, satırı değişmeyen kaleme geçirir. Satırdan bu makbuzla hiç mal
+     * düşmemişse kalem yeni adediyle de yalnızca makbuzda kalır; bir kısmı düşmüşse fark düşen kısma
+     * işler. Deposu ya da ürünü değişen kalem sıradan maldır ve düşer.
+     *
+     * <p>{@link #reassignClaim} sonrasında çağrılır: siparişin tesliminde düşmüş adet bilinmelidir.</p>
+     *
+     * @return stok satırı başına, stoğa dokunmayan adedin kalem farkına düzeltmesi
+     */
+    private Map<Long, Integer> keepUntouched(List<StockTransferItem> oldItems, Map<String, Stock> oldStocks,
+                                             List<StockTransferItem> newItems) {
+        Map<ProductRow, Integer> untouched = new HashMap<>();
+        Map<ProductRow, Integer> deducted = new HashMap<>();
+        Map<Long, Integer> correction = new HashMap<>();
+        for (StockTransferItem item : oldItems) {
+            Long stockId = oldStocks.get(stockKey(item)).getId();
+            ProductRow row = new ProductRow(item.getProduct().getId(), stockId);
+            untouched.merge(row, item.getUntouchedQuantity(), Integer::sum);
+            deducted.merge(row, item.deductedHere(), Integer::sum);
+            correction.merge(stockId, -item.getUntouchedQuantity(), Integer::sum);
+        }
+        Set<ProductRow> recordOnly = untouched.keySet().stream()
+                .filter(row -> untouched.get(row) > 0 && deducted.get(row) == 0).collect(Collectors.toSet());
+        for (StockTransferItem item : newItems) {
+            ProductRow row = new ProductRow(item.getProduct().getId(), item.getStockId());
+            int units = recordOnly.contains(row)
+                    ? item.deductedHere() : takeUpTo(item.deductedHere(), untouched, row);
+            item.setUntouchedQuantity(units);
+            correction.merge(item.getStockId(), units, Integer::sum);
+        }
+        return correction;
+    }
+
+    /**
+     * Siparişin iadeyle kapanırken bıraktığı adedi yeni kalemlere geçirir. Azaltılan kalemde, siparişin
+     * payı gibi en son o eksilir. Seçimler ve siparişle eşleşen adet belli olduktan sonra çağrılır.
+     */
+    private static void keepReleased(List<StockTransferItem> oldItems, List<StockTransferItem> newItems) {
+        Map<Long, Integer> released = new HashMap<>();
+        oldItems.forEach(item -> released.merge(item.getProduct().getId(), item.getReleasedByOrder(), Integer::sum));
+        newItems.forEach(item -> item.setReleasedByOrder(takeUpTo(
+                item.getQuantity() - item.getOrderQuantity(), released, item.getProduct().getId())));
+    }
+
+    /**
+     * Fişin makbuzuna düzeltmede eklenen adet için, yeni fişteki seçimin aynısını ister ve uygular.
+     * İstenmeseydi fişte unutulup sonradan eklenen mal, stoğu bu arada elle düzeltilmişse ikinci kez
+     * düşerdi. Eklenen adet satır başına, bu makbuzla stoktan düşen adedin artışıdır; daha önce girilmiş
+     * adet sorulmaz ve ilk seçimini korur. Bir kısmı yalnızca makbuza yazılmış satırda seçim zaten
+     * yapılmıştır, söylenmedikçe artan kısım düşer.
+     *
+     * <p>{@link #keepUntouched} sonrasında çağrılır.</p>
+     *
+     * @param undecidedRows formda seçimi boş gelen stok satırları
+     * @param recordOnly    stok satırı başına, "yalnızca makbuza yaz" seçilmiş kalemlerin adedi
+     * @return stok satırı başına, stoğa dokunmayacak yeni adet
+     */
+    private Map<Long, Integer> applyStockDecisions(StockTransfer slip, List<StockTransferItem> oldItems,
+                                                   Map<String, Stock> oldStocks, List<StockTransferItem> newItems,
+                                                   Set<Long> undecidedRows, Map<Long, Integer> recordOnly) {
+        Map<ProductRow, Integer> written = new HashMap<>();
+        Map<ProductRow, Integer> deducted = new HashMap<>();
+        Map<ProductRow, Product> products = new LinkedHashMap<>();
+        Set<ProductRow> partlyRecorded = new HashSet<>();
+        for (StockTransferItem item : newItems) {
+            ProductRow row = new ProductRow(item.getProduct().getId(), item.getStockId());
+            products.putIfAbsent(row, item.getProduct());
+            written.merge(row, item.getQuantity(), Integer::sum);
+            deducted.merge(row, item.deductedHere(), Integer::sum);
+        }
+        for (StockTransferItem item : oldItems) {
+            ProductRow row = new ProductRow(item.getProduct().getId(), oldStocks.get(stockKey(item)).getId());
+            written.merge(row, -item.getQuantity(), Integer::sum);
+            deducted.merge(row, -item.deductedHere(), Integer::sum);
+            if (item.getUntouchedQuantity() > 0) partlyRecorded.add(row);
+        }
+        List<SlipChoice> choices = new ArrayList<>();
+        Map<Long, Integer> toRecord = new HashMap<>();
+        products.forEach((row, product) -> {
+            int chosen = recordOnly.getOrDefault(row.stockId(), 0);
+            if (chosen > 0 && written.get(row) <= 0) {
+                throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
+                        BusinessMessages.RECORD_ONLY_NEEDS_NEW_UNITS);
+            }
+            int added = deducted.get(row);
+            if (added <= 0) return;
+            choices.add(new SlipChoice(product,
+                    undecidedRows.contains(row.stockId()) && !partlyRecorded.contains(row), chosen > 0));
+            toRecord.put(row.stockId(), Math.min(chosen, added));
+        });
+        requireChoices(slip, choices);
+
+        Map<Long, Integer> correction = Map.copyOf(toRecord);
+        for (StockTransferItem item : newItems) {
+            item.setUntouchedQuantity(item.getUntouchedQuantity()
+                    + takeUpTo(item.deductedHere(), toRecord, item.getStockId()));
         }
         return correction;
     }
@@ -1299,16 +1507,20 @@ public class StockTransferServiceImpl implements StockTransferService {
         }
     }
 
-    /** İstek satırlarını kalemlere çevirir; aynı stok satırı iki kez geldiyse birleştirir. */
+    /**
+     * İstek satırlarını kalemlere çevirir; aynı stok satırı iki kez geldiyse birleştirir. "Yalnızca
+     * makbuza yaz" seçilen adet kaleme yazılır, ne kadarının geçerli olduğu sonra belirlenir.
+     */
     private List<StockTransferItem> resolveHandoverLines(List<ServiceHandoverRequest.Item> lines,
                                                          StockTransfer transfer) {
         Map<String, StockTransferItem> merged = new LinkedHashMap<>();
         for (ServiceHandoverRequest.Item line : lines) {
             Product product = findProductOrThrow(line.getProductId());
-            String key = line.getStockId() != null ? "S" + line.getStockId() : "P" + product.getId();
-            StockTransferItem existing = merged.get(key);
+            int recordOnly = line.getStockDecision() == SlipStockDecision.RECORD_ONLY ? line.getQuantity() : 0;
+            StockTransferItem existing = merged.get(lineKey(line));
             if (existing != null) {
                 existing.setQuantity(existing.getQuantity() + line.getQuantity());
+                existing.setUntouchedQuantity(existing.getUntouchedQuantity() + recordOnly);
                 continue;
             }
             StockTransferItem item = new StockTransferItem();
@@ -1316,9 +1528,15 @@ public class StockTransferServiceImpl implements StockTransferService {
             item.setProduct(product);
             item.setStockId(line.getStockId());
             item.setQuantity(line.getQuantity());
-            merged.put(key, item);
+            item.setUntouchedQuantity(recordOnly);
+            merged.put(lineKey(line), item);
         }
         return new ArrayList<>(merged.values());
+    }
+
+    /** Formdaki satırın, satırı sabitlenmemiş kaleminkiyle ({@link #stockKey}) aynı anahtarı. */
+    private static String lineKey(ServiceHandoverRequest.Item line) {
+        return line.getStockId() != null ? "S" + line.getStockId() : "P" + line.getProductId();
     }
 
     private void giveBackForHandoverEdit(Stock stock, int quantity, StockTransfer transfer,
@@ -1388,6 +1606,8 @@ public class StockTransferServiceImpl implements StockTransferService {
             match.setQuantity(wanted.getQuantity());
             match.setOrderQuantity(wanted.getOrderQuantity());
             match.setDeductedByOrder(wanted.getDeductedByOrder());
+            match.setReleasedByOrder(wanted.getReleasedByOrder());
+            match.setUntouchedQuantity(wanted.getUntouchedQuantity());
             match.setShortageQuantity(wanted.getShortageQuantity());
             result.add(match);
         }
@@ -1563,7 +1783,7 @@ public class StockTransferServiceImpl implements StockTransferService {
 
         transfer.setReturnedQuantity(returnedAfter);
         if (restoreReservation) {
-            handClaimToOtherShipments(order, transfer, false);
+            handReleasedUnits(order, transfer, Map.of(), Map.of());
         }
         stockTransferRepository.save(transfer);
         TransferReturn savedReturn = transferReturnRepository.save(transferReturn);
@@ -1886,8 +2106,9 @@ public class StockTransferServiceImpl implements StockTransferService {
      */
     private record ClosingLine(StockTransferItem item, Stock row, int closed, int deductedByOrder, int own) {
 
+        /** Kaleme yazılınca {@link StockTransferItem#deductedHere()} olacak adet. */
         int leaving() {
-            return item.getQuantity() - deductedByOrder;
+            return Math.max(0, item.getQuantity() - deductedByOrder - item.getUntouchedQuantity());
         }
     }
 
@@ -1909,8 +2130,7 @@ public class StockTransferServiceImpl implements StockTransferService {
                 .map(item -> holdOf(item, onTheRoad ? sourceStocks.get(stockKey(item)) : null)).toList();
         // Sipariş teslim edilirken bu sevkiyatın payından düşen adet, sonradan geri gelip yeniden
         // ayrılan maldan önce sayılır; yoksa o mal ikinci kez düşerdi.
-        List<Integer> deliveredByLine = items.stream().map(item ->
-                takeUpTo(item.getDeductedByOrder(), alreadyDeducted, item.getProduct().getId())).toList();
+        List<Integer> deliveredByLine = matchDelivery(transfer, items, alreadyDeducted);
         items.forEach(item -> {
             item.setOrderQuantity(0);
             item.setDeductedByOrder(0);
@@ -1938,6 +2158,32 @@ public class StockTransferServiceImpl implements StockTransferService {
         return lines;
     }
 
+    /**
+     * Kalem başına, açık paydan önce siparişin kendi teslimiyle eşleşen adet.
+     *
+     * <p>Elle fiş geçmişteki çıkışı anlattığı için bütün adedi önce o teslimle eşleşir: önce stoktan
+     * düşecek kalemler, artanla "yalnızca makbuza yaz" seçilenler. İkinciler atlansaydı geri gelip
+     * müşteriye yeniden ayrılmış malın payını kapatır, o mal satışa açılırdı.</p>
+     */
+    private static List<Integer> matchDelivery(StockTransfer transfer, List<StockTransferItem> items,
+                                               Map<Long, Integer> alreadyDeducted) {
+        // Fiş no'su yoldayken yazılmış sevkiyatta, iade edilen siparişin bıraktığı mal eşleşmez.
+        boolean fromPaperSlip = transfer.getPaperSlipNo() != null;
+        List<Integer> units = new ArrayList<>();
+        for (StockTransferItem item : items) {
+            units.add(takeUpTo(fromPaperSlip ? item.deductedHere() - item.getReleasedByOrder()
+                    : item.getDeductedByOrder(), alreadyDeducted, item.getProduct().getId()));
+        }
+        if (!fromPaperSlip) return units;
+        for (int i = 0; i < items.size(); i++) {
+            StockTransferItem item = items.get(i);
+            units.set(i, units.get(i)
+                    + takeUpTo(item.getQuantity() - units.get(i) - item.getReleasedByOrder(),
+                            alreadyDeducted, item.getProduct().getId()));
+        }
+        return units;
+    }
+
     /** Paylar kapandıktan sonraki istek: kapanan adet serbesttir, siparişin kalanı ayrıca sayılır. */
     private List<Demand> demandsOfClosing(Order order, List<ClosingLine> lines) {
         Set<Long> counted = new HashSet<>();
@@ -1951,12 +2197,14 @@ public class StockTransferServiceImpl implements StockTransferService {
         Map<Long, Stock> rows = new HashMap<>();
         for (ClosingLine line : lines) {
             StockTransferItem item = line.item();
+            int leaving = line.leaving();
             item.setOrderQuantity(line.closed() + line.deductedByOrder());
             item.setDeductedByOrder(line.deductedByOrder());
-            item.setReleasedByOrder(0);
+            // Siparişin tesliminde düşmüş adet ayrıca "stoğa dokunmadı" sayılmaz.
+            item.setUntouchedQuantity(item.getQuantity() - line.deductedByOrder() - leaving);
             Stock row = line.row();
             if (row == null) continue;
-            deductStock(row, line.leaving(), line.own(), line.own() + line.closed() > 0, transfer);
+            deductStock(row, leaving, line.own(), line.own() + line.closed() > 0, transfer);
             if (item.getStockId() == null) item.setStockId(row.getId());
             rows.put(row.getId(), row);
         }
@@ -1991,8 +2239,9 @@ public class StockTransferServiceImpl implements StockTransferService {
             requireMayMoveLinkedOrder(transfer);
             List<StockTransferItem> items = getTransferItemsOrFallback(transfer);
             Order order = lockOrderAndStock(transfer.getOrderId(), items, transfer.getSourceWarehouse());
+            Map<Long, Integer> freedFromDelivery = unitsDeductedByOrder(items);
             releaseOwnReservations(transfer, items);
-            handClaimToOtherShipments(order, transfer, false);
+            handReleasedUnits(order, transfer, Map.of(), freedFromDelivery);
         }
 
         transfer.setStatus(TransferStatus.CANCELLED);
@@ -2348,10 +2597,10 @@ public class StockTransferServiceImpl implements StockTransferService {
      *   <li>IN_TRANSIT (yolda ya da planlı çıkış): sevkiyatın kendi rezervasyonu —
      *       kalem adedinden bağlı siparişin zaten tuttuğu pay çıkarılmış hâli.
      *       {@link #cancelTransfer} ile aynı geri bırakma.</li>
-     *   <li>COMPLETED: kaynakta, siparişin kendi tesliminde düşmüş kısmı dışında adet kadar düşüş ve
+     *   <li>COMPLETED: kaynakta, bu sevkiyatın düşürdüğü adet ({@code deductedHere}) kadar düşüş ve
      *       siparişin rezervasyon payı kadar rezerv tüketimi (yoldan da beklemeden de tamamlansa net etki bu); depo
      *       transferinde ayrıca hedefe eklenen adet. Siparişin payı yeniden açılır ve varsa
-     *       öbür canlı sevkiyatına geçer.</li>
+     *       öbür canlı sevkiyatına geçer; siparişin kendi tesliminde düşmüş adet de öyle.</li>
      * </ul>
      *
      * <p>Mükerrer iki kaydın hangisi silinirse silinsin sonuç aynı: ikisi de aynı adımları
@@ -2378,13 +2627,17 @@ public class StockTransferServiceImpl implements StockTransferService {
         }
         Order order = lockOrderAndStock(transfer.getOrderId(), items, transfer.getSourceWarehouse());
 
+        Map<Long, Integer> freedFromDelivery = unitsDeductedByOrder(items);
         if (status == TransferStatus.IN_TRANSIT) {
             releaseOwnReservations(transfer, items);
-            handClaimToOtherShipments(order, transfer, false);
+            handReleasedUnits(order, transfer, Map.of(), freedFromDelivery);
             return;
         }
 
-        requireAnotherLiveShipmentForOrder(transfer, order);
+        // Malı siparişin kendi tesliminde düşmüş elle fiş siparişi taşımaz, yalnızca belgeler.
+        boolean onlyDocumentsTheOrder = transfer.getPaperSlipNo() != null
+                && items.stream().allMatch(item -> item.closedShare() == 0);
+        if (!onlyDocumentsTheOrder) requireAnotherLiveShipmentForOrder(transfer, order);
         Map<String, Stock> sourceStocks = loadRemainingSourceStocks(transfer, items);
         Map<Long, Stock> destinationRows = new LinkedHashMap<>();
         Map<Long, Integer> destinationTake = new LinkedHashMap<>();
@@ -2414,14 +2667,22 @@ public class StockTransferServiceImpl implements StockTransferService {
             });
         }
 
+        Map<Long, Integer> reopenedShares = new HashMap<>();
         for (StockTransferItem item : items) {
             Stock sourceStock = sourceStocks.get(stockKey(item));
-            if (sourceStock == null) continue;
-            // Siparişin kendi tesliminde düşen adet bu sevkiyatın izi değildir; stoğa dönmez.
+            if (sourceStock == null) {
+                // Satırı silinmiş malın payı geri kurulamaz, ama teslimde düşmüş adedi boşa çıkar.
+                item.setOrderQuantity(item.closedShare());
+                item.setDeductedByOrder(0);
+                continue;
+            }
+            // Siparişin kendi tesliminde düşen ve yalnızca makbuza yazılan adet bu sevkiyatın izi
+            // değildir; stoğa dönmez.
             int deductedHere = item.deductedHere();
             sourceStock.setQuantity(sourceStock.getQuantity() + deductedHere);
             if (order != null && item.closedShare() > 0) {
                 orderAllocations.restore(order, item.getProduct().getId(), sourceStock, item.closedShare());
+                reopenedShares.merge(item.getProduct().getId(), item.closedShare(), Integer::sum);
             }
             item.setOrderQuantity(0);
             item.setDeductedByOrder(0);
@@ -2435,7 +2696,7 @@ public class StockTransferServiceImpl implements StockTransferService {
             Stock saved = stockRepository.save(destination);
             logStockReversal(saved, -quantity, transfer, actionLabel);
         });
-        handClaimToOtherShipments(order, transfer, true);
+        handReleasedUnits(order, transfer, reopenedShares, freedFromDelivery);
     }
 
     /** Yoldaki sevkiyatın yalnızca kendi ayırdığını bırakır; siparişin payı siparişte kalır. */
@@ -2453,19 +2714,115 @@ public class StockTransferServiceImpl implements StockTransferService {
         }
     }
 
+    /** Ürün başına, siparişin kendi tesliminde düşmüş olup bu kalemlerde yazılı duran adet. */
+    private static Map<Long, Integer> unitsDeductedByOrder(List<StockTransferItem> items) {
+        Map<Long, Integer> units = new HashMap<>();
+        items.forEach(item -> units.merge(item.getProduct().getId(), item.getDeductedByOrder(), Integer::sum));
+        return units;
+    }
+
+    /**
+     * Bir sevkiyatın bıraktığı adetleri siparişin öbür sevkiyatlarına geçirir. Elle fiş önce siparişin
+     * kendi teslimiyle, makbuz önce açık payla eşleşir; sıra, sevkiyatlar yazılırkenkiyle aynıdır.
+     *
+     * @param reopenedShares    ürün başına, silinen çıkmış sevkiyatın yeniden açtığı pay. İadede ve
+     *                          düzeltmede boştur: orada sipariş malı yeniden bekliyor.
+     * @param freedFromDelivery ürün başına, siparişin kendi tesliminde düşmüş olup artık bu sevkiyatta
+     *                          yazılı olmayan adet
+     */
+    private void handReleasedUnits(Order order, StockTransfer released, Map<Long, Integer> reopenedShares,
+                                   Map<Long, Integer> freedFromDelivery) {
+        if (order == null) return;
+        handDeliveredUnits(order, released, freedFromDelivery, true);
+        handClaimToOtherShipments(order, released, new HashMap<>(reopenedShares));
+        handDeliveredUnits(order, released, freedFromDelivery, false);
+    }
+
+    /**
+     * Siparişin kendi tesliminde düşmüş adedi, yazılı olduğu sevkiyat onu bırakınca aynı malı anlatan
+     * öbür çıkmış sevkiyata yazar. Adet dolu olduğu için o sevkiyat malı stoktan bir daha düşürmüştü;
+     * fazladan düşen stoğa döner. Dönmeseydi stok, iki kayıttan hangisinin silindiğine göre değişirdi.
+     */
+    private void handDeliveredUnits(Order order, StockTransfer released, Map<Long, Integer> freed,
+                                    boolean toPaperSlips) {
+        if (freed.values().stream().noneMatch(units -> units > 0)) return;
+        List<StockTransfer> others = stockTransferRepository.findByOrderId(order.getId()).stream()
+                .filter(other -> other.getStatus() == TransferStatus.COMPLETED
+                        && !Objects.equals(other.getId(), released.getId())
+                        && (other.getPaperSlipNo() != null) == toPaperSlips
+                        && mayHaveMissedUnitsOf(released, other))
+                .toList();
+        others.forEach(other -> takeOverDelivered(order, released, other, freed, true));
+        others.forEach(other -> takeOverDelivered(order, released, other, freed, false));
+    }
+
+    /**
+     * Öbür sevkiyat, adedi bu sevkiyat tuttuğu için mi alamamış olabilir? Elle fiş ne zaman girilirse
+     * girilsin o teslimi anlatır. Makbuz ise yalnızca bu kayıttan sonra kapandıysa: önce kapananın
+     * siparişi aşan malı başka maldır ve stoğa dönemez.
+     */
+    private static boolean mayHaveMissedUnitsOf(StockTransfer released, StockTransfer other) {
+        return other.getPaperSlipNo() != null || (other.getCompletedDate() != null
+                && other.getCompletedDate().isAfter(released.getCreatedAt()));
+    }
+
+    /**
+     * @param fromStock önce stoktan düşmüş adet devralınır ve stoğa döner; {@code false} iken yalnızca
+     *                  makbuza yazılmış adet devralınır, stok değişmez
+     */
+    private void takeOverDelivered(Order order, StockTransfer released, StockTransfer other,
+                                   Map<Long, Integer> freed, boolean fromStock) {
+        List<StockTransferItem> items = getTransferItemsOrFallback(other);
+        Map<String, Stock> rows = loadRemainingSourceStocks(other, items);
+        for (StockTransferItem item : items) {
+            Long productId = item.getProduct().getId();
+            Stock row = rows.get(stockKey(item));
+            if (row == null || freed.getOrDefault(productId, 0) <= 0) continue;
+            int wanted = Math.min(fromStock ? item.deductedHere() : item.getUntouchedQuantity(),
+                    item.mayMatchDelivery());
+            int units = takeUpTo(Math.min(wanted,
+                    orderAllocations.deliveredWithoutAnyShipment(order.getId(), productId)), freed, productId);
+            if (units <= 0) continue;
+            int returnedBefore = Math.min(returnedQuantityOf(item), item.getOrderQuantity());
+            item.setOrderQuantity(item.getOrderQuantity() + units);
+            item.setDeductedByOrder(item.getDeductedByOrder() + units);
+            if (fromStock) {
+                row.setQuantity(row.getQuantity() + units);
+                item.setShortageQuantity(Math.max(0, item.getShortageQuantity() - units));
+                logStockReversal(stockRepository.save(row), units, other,
+                        "siparişin tesliminde düşmüş malı #" + released.getId() + " sevkiyatından devraldı");
+            } else {
+                item.setUntouchedQuantity(item.getUntouchedQuantity() - units);
+            }
+            int returnedOfOrder = Math.min(returnedQuantityOf(item), item.getOrderQuantity()) - returnedBefore;
+            if (returnedOfOrder > 0) settleEarlierReturn(order, other, productId, row, returnedOfOrder);
+        }
+    }
+
+    /** Devralan sevkiyattan daha önce geri gelen adet artık siparişindir; iade seçimi ona da uygulanır. */
+    private void settleEarlierReturn(Order order, StockTransfer returned, Long productId, Stock row, int units) {
+        boolean orderStillWaits = transferReturnRepository.findByTransferId(returned.getId()).stream()
+                .anyMatch(record -> record.getOrderOutcome() == TransferReturnOrderOutcome.KEEP_ORDER);
+        if (orderStillWaits) {
+            orderAllocations.restore(order, productId, row, units);
+        } else {
+            orderAllocations.settleReturned(order, productId, row, units);
+        }
+    }
+
     /**
      * Boşa çıkan payı siparişin öbür canlı sevkiyatlarına yazar. Payı başkası sahiplendiği için
      * onlar malı serbest stoktan almıştı; devredilmezse aynı mal iki kez ayrılmış kalır ve
      * siparişin payını hiçbir yol kapatmaz.
      *
-     * @param includeCompleted çıkmış sevkiyatlar da payı kapatsın mı. Silmede evet: mükerrer kaydın
-     *                         kalanı teslimatı taşır. İadede hayır: sipariş malı yeniden bekliyor.
+     * @param reopened ürün başına, çıkmış sevkiyatların da kapatabileceği pay: mükerrer kaydın kalanı
+     *                 teslimatı taşır. Siparişin bundan başka açık payı iadeden sonra yeniden ayrılmıştır,
+     *                 onu çıkmış bir sevkiyat kapatamaz.
      */
-    private void handClaimToOtherShipments(Order order, StockTransfer released, boolean includeCompleted) {
-        if (order == null) return;
+    private void handClaimToOtherShipments(Order order, StockTransfer released, Map<Long, Integer> reopened) {
         for (StockTransfer other : stockTransferRepository.findByOrderId(order.getId())) {
             boolean onTheRoad = other.getStatus() == TransferStatus.IN_TRANSIT;
-            boolean completed = includeCompleted && other.getStatus() == TransferStatus.COMPLETED;
+            boolean completed = !reopened.isEmpty() && other.getStatus() == TransferStatus.COMPLETED;
             if (Objects.equals(other.getId(), released.getId()) || !(onTheRoad || completed)) continue;
             List<StockTransferItem> items = getTransferItemsOrFallback(other);
             Map<String, Stock> sourceStocks = loadRemainingSourceStocks(other, items);
@@ -2480,8 +2837,9 @@ public class StockTransferServiceImpl implements StockTransferService {
                     releaseReservedStock(sourceStock, Math.min(taken, own));
                 } else {
                     int stillOut = item.getQuantity() - Math.max(item.getOrderQuantity(), returnedQuantityOf(item));
+                    int claimable = orderAllocations.claimable(order.getId(), productId, null);
                     taken = orderAllocations.consume(order, productId, sourceStock,
-                            Math.min(stillOut, orderAllocations.claimable(order.getId(), productId, null)));
+                            takeUpTo(Math.min(stillOut, claimable), reopened, productId));
                 }
                 item.setOrderQuantity(item.getOrderQuantity() + taken);
             }
@@ -2959,6 +3317,7 @@ public class StockTransferServiceImpl implements StockTransferService {
                 normalized.setProduct(product);
                 normalized.setQuantity(item.getQuantity());
                 normalized.setStockId(item.getStockId());
+                normalized.setUntouchedQuantity(item.getUntouchedQuantity());
                 resolved.add(normalized);
             }
         } else {
