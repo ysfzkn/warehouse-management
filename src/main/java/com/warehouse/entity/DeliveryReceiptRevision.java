@@ -54,6 +54,12 @@ public class DeliveryReceiptRevision {
     @Column(name = "source_warehouse_after", length = 150, updatable = false)
     private String sourceWarehouseAfter;
 
+    @Column(name = "paper_slip_before", length = 50, updatable = false)
+    private String paperSlipBefore;
+
+    @Column(name = "paper_slip_after", length = 50, updatable = false)
+    private String paperSlipAfter;
+
     @Column(name = "items_before_json", nullable = false, columnDefinition = "TEXT", updatable = false)
     private String itemsBeforeJson;
 

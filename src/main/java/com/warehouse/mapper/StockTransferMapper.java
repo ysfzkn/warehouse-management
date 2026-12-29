@@ -62,6 +62,7 @@ public class StockTransferMapper {
         dto.setCustomerAddress(entity.getCustomerAddress());
         dto.setOrderId(entity.getOrderId());
         dto.setOrderNumber(entity.getOrderNumber());
+        dto.setPaperSlipNo(entity.getPaperSlipNo());
         dto.setCustomerId(entity.getCustomerId());
         dto.setCompletionNote(entity.getCompletionNote());
         dto.setCreatedBy(entity.getCreatedBy());

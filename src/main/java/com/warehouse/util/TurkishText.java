@@ -57,6 +57,11 @@ public final class TurkishText {
         return sb.toString().trim().replaceAll("\\s+", " ");
     }
 
+    /** {@link #normalize} without the blanks, for codes typed with or without separators: "Ş-12" → "s12". */
+    public static String normalizeCompact(String raw) {
+        return normalize(raw).replace(" ", "");
+    }
+
     /**
      * Joins the given parts and normalises them into the value stored in a {@code *_search}
      * column. Returns null for an all-blank input so the column stays NULL rather than empty,

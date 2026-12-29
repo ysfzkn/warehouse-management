@@ -25,6 +25,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_stock_transfers_paper_slip
 ALTER TABLE delivery_receipts
     ADD COLUMN IF NOT EXISTS paper_slip_no VARCHAR(50);
 
+-- Yanlış yazılan fiş numarasının düzeltilmesi de makbuzun geçmişinde görünür.
+ALTER TABLE delivery_receipt_revisions
+    ADD COLUMN IF NOT EXISTS paper_slip_before VARCHAR(50),
+    ADD COLUMN IF NOT EXISTS paper_slip_after  VARCHAR(50);
+
 -- Kullanıcının "stok zaten düzeltilmiş, yalnızca makbuza yaz" seçimiyle stoğa dokunmadan yazılan adet.
 --
 -- deducted_by_order ile aynı adedi saymaz: o, siparişin kendi tesliminde stoktan düşmüştür. İkisi

@@ -35,6 +35,14 @@ public final class BusinessMessages {
             "%s için emanet depoda birden fazla müşterinin kaydı var; hangi kayıttan çıkacağını seçin.";
     public static final String SET_HAS_NO_STOCK =
             "%s bir ürün seti ve kendi stoğu yok; set yerine setin içindeki ürünleri ayrı ayrı ekleyin.";
+
+    public static final String SLIP_NUMBER_EMPTY = "Fiş numarası en az bir harf ya da rakam içermelidir";
+    public static final String SLIP_DATE_REQUIRED = "Elle fişin çıkış tarihini girin";
+    public static final String SLIP_DATE_IN_FUTURE = "Elle fişin çıkış tarihi gelecekte olamaz";
+    public static final String SLIP_CANNOT_BE_PLANNED =
+            "Elle fişi olan çıkış ileri tarihli olamaz; mal zaten çıkmıştır";
+    /** Fiş no, ilk makbuzun numarası, çıkış tarihi ve müşterisi. */
+    public static final String SLIP_ALREADY_ENTERED = "\"%s\" numaralı fiş bu depo için zaten girilmiş: %s, %s, %s.";
 }
 
 

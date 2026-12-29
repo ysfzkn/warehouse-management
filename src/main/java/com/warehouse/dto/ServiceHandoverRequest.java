@@ -76,6 +76,13 @@ public class ServiceHandoverRequest {
 
     // ── Belge ─────────────────────────────────────────────────────────────────
 
+    /**
+     * Bu çıkış için önceden elle yazılmış fişin numarası; elle fiş yoksa {@code null}. Doluysa
+     * {@link #handedOverAt} zorunludur, {@link #scheduledDeliveryAt} verilemez: mal çoktan çıkmıştır.
+     */
+    @Size(max = 50, message = "Fiş numarası 50 karakteri aşamaz")
+    private String paperSlipNo;
+
     /** When the goods physically changed hands. Defaults to now when omitted. */
     @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss")
     private LocalDateTime handedOverAt;

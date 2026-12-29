@@ -48,6 +48,7 @@ import com.warehouse.service.LinkedOrderProgressService.ShipmentStage;
 import com.warehouse.service.NotificationService;
 import com.warehouse.service.OrderAllocationService;
 import com.warehouse.service.OrderLinkSuggestionService;
+import com.warehouse.service.PaperSlipService;
 import com.warehouse.service.ShortageApproval;
 import com.warehouse.service.ShortageNotice;
 import com.warehouse.service.StockTransferService;
@@ -141,6 +142,7 @@ public class StockTransferServiceImpl implements StockTransferService {
     private final OrderAllocationService orderAllocations;
     private final OrderLinkSuggestionService orderLinkSuggestions;
     private final LinkedOrderProgressService linkedOrders;
+    private final PaperSlipService paperSlips;
     private final EntityManager entityManager;
 
     public StockTransferServiceImpl(StockTransferRepository stockTransferRepository,
@@ -163,6 +165,7 @@ public class StockTransferServiceImpl implements StockTransferService {
                                     OrderAllocationService orderAllocations,
                                     OrderLinkSuggestionService orderLinkSuggestions,
                                     LinkedOrderProgressService linkedOrders,
+                                    PaperSlipService paperSlips,
                                     EntityManager entityManager) {
         this.stockTransferRepository = stockTransferRepository;
         this.transferReturnRepository = transferReturnRepository;
@@ -184,6 +187,7 @@ public class StockTransferServiceImpl implements StockTransferService {
         this.orderAllocations = orderAllocations;
         this.orderLinkSuggestions = orderLinkSuggestions;
         this.linkedOrders = linkedOrders;
+        this.paperSlips = paperSlips;
         this.entityManager = entityManager;
     }
 
@@ -586,6 +590,15 @@ public class StockTransferServiceImpl implements StockTransferService {
                             + "kullanıcı tarafından düzenlenebilir.");
         }
 
+        boolean fromPaperSlip = request.getPaperSlipNo() != null;
+        if (fromPaperSlip && request.getScheduledDeliveryAt() != null) {
+            throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
+                    BusinessMessages.SLIP_CANNOT_BE_PLANNED);
+        }
+        if (fromPaperSlip && request.getHandedOverAt() == null) {
+            // Bugün varsayılmaz: fiş sonradan giriliyor ve malın gerçekten çıktığı gün üzerinde yazıyor.
+            throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR, BusinessMessages.SLIP_DATE_REQUIRED);
+        }
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime handedOverAt = request.getHandedOverAt() != null
                 ? request.getHandedOverAt()
@@ -595,7 +608,8 @@ public class StockTransferServiceImpl implements StockTransferService {
             // scheduledDeliveryAt'te ifade ediliyor — ikisini aynı alana yığmak "geçmişte
             // çıktı" ile "gelecekte çıkacak"ı ayırt edilemez hâle getirirdi.
             throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
-                    "Belge tarihi ileri bir tarih olamaz. İleri tarihli teslimat için "
+                    fromPaperSlip ? BusinessMessages.SLIP_DATE_IN_FUTURE
+                            : "Belge tarihi ileri bir tarih olamaz. İleri tarihli teslimat için "
                             + "\"Planlanan Teslim Tarihi\" alanını kullanın.");
         }
 
@@ -607,9 +621,13 @@ public class StockTransferServiceImpl implements StockTransferService {
                             + "planlı teslimat seçeneğini kapatın.");
         }
         refuseSets(request.getItems());
+        if (fromPaperSlip) {
+            paperSlips.requireUnused(request.getSourceWarehouseId(), request.getPaperSlipNo(), null);
+        }
         requireOrderDecision(request);
 
         StockTransfer transfer = new StockTransfer();
+        if (fromPaperSlip) writePaperSlip(transfer, request.getPaperSlipNo());
         Warehouse source = new Warehouse();
         source.setId(request.getSourceWarehouseId());
         transfer.setSourceWarehouse(source);
@@ -660,6 +678,11 @@ public class StockTransferServiceImpl implements StockTransferService {
 
         return completeTransfer(created.getId(),
                 "Servise teslim edildi — taşıyıcı sonradan belirlenecek", approval);
+    }
+
+    private static void writePaperSlip(StockTransfer transfer, String slipNo) {
+        transfer.setPaperSlipNo(slipNo.trim());
+        transfer.setPaperSlipKey(PaperSlipService.keyOf(slipNo));
     }
 
     /**
@@ -938,6 +961,17 @@ public class StockTransferServiceImpl implements StockTransferService {
 
         Warehouse oldWarehouse = transfer.getSourceWarehouse();
         Warehouse newWarehouse = findWarehouseOrThrow(request.getSourceWarehouseId());
+        boolean warehouseChanged = !Objects.equals(oldWarehouse.getId(), newWarehouse.getId());
+        String oldSlipNo = transfer.getPaperSlipNo();
+        String newSlipNo = request.getPaperSlipNo() == null ? oldSlipNo : request.getPaperSlipNo().trim();
+        boolean slipChanged = !Objects.equals(oldSlipNo, newSlipNo);
+        if (slipChanged && transfer.getScheduledDeliveryAt() != null) {
+            throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
+                    BusinessMessages.SLIP_CANNOT_BE_PLANNED);
+        }
+        if (newSlipNo != null && (slipChanged || warehouseChanged)) {
+            paperSlips.requireUnused(newWarehouse.getId(), newSlipNo, transferId);
+        }
         List<StockTransferItem> oldItems = new ArrayList<>(getTransferItemsOrFallback(transfer));
         List<StockTransferItem> newItems = resolveHandoverLines(request.getItems(), transfer);
         openMissingRows(newWarehouse, newItems);
@@ -948,7 +982,6 @@ public class StockTransferServiceImpl implements StockTransferService {
         // artık okunamaz.
         String before = describeItems(oldItems);
         String after = describeItems(newItems);
-        boolean warehouseChanged = !Objects.equals(oldWarehouse.getId(), newWarehouse.getId());
         boolean reserved = transfer.getStatus() == TransferStatus.IN_TRANSIT;
 
         Map<Long, Stock> rows = new LinkedHashMap<>();
@@ -972,12 +1005,24 @@ public class StockTransferServiceImpl implements StockTransferService {
 
         // Karşılaştırma stok satırı üzerinden: eski kalemde satır kimliği boş olabilir,
         // formdan gelen aynı satır ise kimlikle geliyor — ikisi aynı çıkış.
-        if (!warehouseChanged && delta.values().stream().allMatch(change -> change == 0)) {
+        boolean contentsChanged = warehouseChanged || delta.values().stream().anyMatch(change -> change != 0);
+        if (!contentsChanged && !slipChanged) {
             throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
                     "Kaydedilecek bir değişiklik yok.");
         }
 
         transfer.setSourceWarehouse(newWarehouse);
+        if (slipChanged) writePaperSlip(transfer, newSlipNo);
+        // Aynı fişi o anda bir başkası girdiyse kayıt burada, stok oynamadan durur.
+        stockTransferRepository.flush();
+        List<String> changes = new ArrayList<>();
+        if (warehouseChanged) changes.add("Depo: " + oldWarehouse.getName() + " → " + newWarehouse.getName());
+        if (slipChanged) changes.add("Fiş no: " + (oldSlipNo == null ? "-" : oldSlipNo) + " → " + newSlipNo);
+        if (!contentsChanged) {
+            // Mal aynı: stok, siparişin payı ve kalemin sakladığı eksik yeniden hesaplanmaz.
+            recordHandoverEdit(transfer, changes, "", request.getReason());
+            return stockTransferRepository.findByIdWithRelations(transferId).orElse(transfer);
+        }
         if (order != null) {
             // Stok farkından önce: yeni kalemlerin kapattığı pay, yeterlilik kontrolünde
             // siparişe ayrılmış görünmemeli.
@@ -1006,31 +1051,30 @@ public class StockTransferServiceImpl implements StockTransferService {
         handClaimToOtherShipments(order, saved, false);
         if (!reserved) linkedOrders.afterCorrection(saved, "Depo çıkış makbuzu düzeltildi");
 
-        String username = CurrentUser.usernameOrSystem();
-        String reason = request.getReason().trim();
-        StringBuilder details = new StringBuilder("Depo çıkışı düzenlendi");
-        if (warehouseChanged) {
-            details.append(" | Depo: ").append(oldWarehouse.getName())
-                   .append(" → ").append(newWarehouse.getName());
-        }
-        details.append(" | Ürünler: ").append(before).append(" → ").append(after)
-               .append(" | Sebep: ").append(reason);
-        auditService.log(AuditAction.TRANSFER_UPDATE, DomainEntityType.StockTransfer.name(),
-                saved.getId(), username, details.toString(), buildTransferMetadata(saved));
-        notificationService.create(buildTransferNotification(
-                NotificationMessages.TRANSFER_UPDATED_TITLE,
-                String.format("Kullanıcı %s, #%d numaralı depo çıkışının içeriğini düzenledi. %s Sebep: %s",
-                        username, saved.getId(),
-                        warehouseChanged ? "Depo: " + oldWarehouse.getName() + " → "
-                                + newWarehouse.getName() + "." : "",
-                        reason),
-                saved));
+        recordHandoverEdit(saved, changes, " | Ürünler: " + before + " → " + after, request.getReason());
         boolean wentBelowZero = !reserved && delta.entrySet().stream()
                 .anyMatch(change -> change.getValue() < 0 && rows.get(change.getKey()).getQuantity() < 0);
         if (wentBelowZero) notifyShortage(saved);
         logger.info("Handover contents edited. transferId={}, warehouseChanged={}", saved.getId(), warehouseChanged);
 
         return stockTransferRepository.findByIdWithRelations(saved.getId()).orElse(saved);
+    }
+
+    /** Düzeltmenin denetim kaydı ile yönetici bildirimi; kalemler yalnızca denetim kaydına yazılır. */
+    private void recordHandoverEdit(StockTransfer transfer, List<String> changes, String productChange,
+                                    String reason) {
+        String username = CurrentUser.usernameOrSystem();
+        auditService.log(AuditAction.TRANSFER_UPDATE, DomainEntityType.StockTransfer.name(),
+                transfer.getId(), username,
+                "Depo çıkışı düzenlendi" + changes.stream().map(change -> " | " + change).collect(Collectors.joining())
+                        + productChange + " | Sebep: " + reason.trim(),
+                buildTransferMetadata(transfer));
+        notificationService.create(buildTransferNotification(
+                NotificationMessages.TRANSFER_UPDATED_TITLE,
+                String.format("Kullanıcı %s, #%d numaralı depo çıkışının içeriğini düzenledi. %sSebep: %s",
+                        username, transfer.getId(),
+                        changes.stream().map(change -> change + ". ").collect(Collectors.joining()), reason.trim()),
+                transfer));
     }
 
     /** Yalnızca satırdan daha fazla çıkan adet sorulur; makbuzda zaten yazılı olan çıkmıştır. */

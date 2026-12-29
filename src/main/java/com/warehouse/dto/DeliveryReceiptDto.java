@@ -32,6 +32,8 @@ public class DeliveryReceiptDto {
     private String customerPhone;
     private String customerAddress;
     private String orderNumber;
+    /** Elle yazılmış fişin numarası; elle fiş yoksa boş. */
+    private String paperSlipNo;
     private String driverName;
     private String driverPhone;
     private String vehiclePlate;
@@ -82,6 +84,8 @@ public class DeliveryReceiptDto {
         private String reason;
         private String sourceWarehouseBefore;
         private String sourceWarehouseAfter;
+        private String paperSlipBefore;
+        private String paperSlipAfter;
         private List<ItemLine> itemsBefore;
         private List<ItemLine> itemsAfter;
     }
