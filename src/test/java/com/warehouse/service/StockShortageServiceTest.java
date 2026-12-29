@@ -8,6 +8,7 @@ import com.warehouse.dto.StockReservationBreakdownDto.Line;
 import com.warehouse.dto.SupplyNeedDto;
 import com.warehouse.dto.TransferReturnRequest;
 import com.warehouse.entity.Order;
+import com.warehouse.entity.Product;
 import com.warehouse.entity.Stock;
 import com.warehouse.entity.StockTransfer;
 import com.warehouse.enums.OrderStatus;
@@ -47,6 +48,8 @@ class StockShortageServiceTest extends OrderReservationFixture {
     private static final int EVERYTHING = 200;
 
     @Autowired private StockShortageService shortages;
+    @Autowired private OrderDeliveryService deliveryService;
+    @Autowired private StockService stockService;
     @Autowired private EntityManagerFactory entityManagers;
     @Autowired private MockMvc mockMvc;
 
@@ -150,12 +153,52 @@ class StockShortageServiceTest extends OrderReservationFixture {
     }
 
     @Test
+    @DisplayName("Plan siparişin yalnızca bir kısmını kapsıyorsa kalanın kendi tarihi kaybolmaz")
+    void aPartialPlanDoesNotHideTheOrdersOwnDate() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 0, 5);
+        Order order = order(ayse, OrderStatus.PAID, share(fridge, 5));
+        dueOn(order, LocalDate.now().plusDays(5));
+        planLinked(order, fridge, 1, LocalDateTime.now().plusDays(22));
+
+        assertThat(needOf(fridge).earliestDelivery()).as("4 adet hâlâ siparişin tarihinde")
+                .isEqualTo(LocalDate.now().plusDays(5));
+
+        planLinked(order, fridge, 4, LocalDateTime.now().plusDays(10));
+        assertThat(needOf(fridge).earliestDelivery()).as("bütün adetler planlı")
+                .isEqualTo(LocalDate.now().plusDays(10));
+    }
+
+    @Test
+    @DisplayName("Plan siparişin tarihinden önceyse kısmi de olsa planın tarihi yazılır")
+    void anEarlierPartialPlanWins() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 0, 5);
+        Order order = order(ayse, OrderStatus.PAID, share(fridge, 5));
+        dueOn(order, LocalDate.now().plusDays(9));
+        planLinked(order, fridge, 1, LocalDateTime.now().plusDays(2));
+
+        assertThat(needOf(fridge).earliestDelivery()).isEqualTo(LocalDate.now().plusDays(2));
+    }
+
+    @Test
+    @DisplayName("Öbür depodan yapılan plan bu deponun eksiğine tarih vermez")
+    void aPlanFromTheOtherWarehouseDatesOnlyItsOwnRow() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 0, 3);
+        Stock inB = stock(fridge, warehouseB, 0, 2);
+        Order order = order(ayse, OrderStatus.PAID,
+                new OrderLine(fridge, 5, List.of(allocation(inA, 3), allocation(inB, 2))));
+        planLinked(order, inA, 3, LocalDateTime.now().plusDays(1));
+
+        assertThat(needOf(inA).earliestDelivery()).isEqualTo(LocalDate.now().plusDays(1));
+        assertThat(needOf(inB).earliestDelivery()).as("B deposundan plan yok").isNull();
+    }
+
+    @Test
     @DisplayName("Planı olmayan siparişin tahmini teslim tarihi kullanılır")
     void anOrderBringsItsOwnDeliveryDate() {
         Stock fridge = stock(product("Buzdolabı"), warehouseA, 0, 1);
         Order order = order(ayse, OrderStatus.PAID, share(fridge, 1));
-        jdbc.update("UPDATE orders SET estimated_delivery_date = ? WHERE id = ?",
-                LocalDate.now().plusDays(1), order.getId());
+        dueOn(order, LocalDate.now().plusDays(1));
 
         assertThat(needOf(fridge).earliestDelivery()).isEqualTo(LocalDate.now().plusDays(1));
     }
@@ -171,7 +214,77 @@ class StockShortageServiceTest extends OrderReservationFixture {
 
         assertThat(negativeOf(washer).receipts())
                 .extracting(NegativeStockDto.Receipt::receiptNo, NegativeStockDto.Receipt::quantity)
-                .containsExactly(tuple(newest, 1), tuple(middle, 2));
+                .as("adetler bugünkü 2 eksiği aşmaz").containsExactly(tuple(newest, 1), tuple(middle, 1));
+    }
+
+    @Test
+    @DisplayName("Eksiği girişle kapanmış makbuz, sipariş tesliminin sonraki eksiğinden sorumlu tutulmaz")
+    void aRefilledReceiptIsNotBlamedForALaterOrderDelivery() {
+        Stock washer = stock(product("Çamaşır Makinesi"), warehouseA, 0, 0);
+        exit(washer, 3, null);
+        stockService.addToStock(washer.getId(), 10);
+        Order order = order(ayse, OrderStatus.PAID, share(washer, 2));
+        jdbc.update("UPDATE stocks SET reserved_quantity = 2 WHERE id = ?", washer.getId());
+        exit(washer, 7, null);
+        deliveryService.applyDeliveredEffects(order, "admin", "ADMIN");
+
+        NegativeStockDto negative = negativeOf(washer);
+        assertThat(negative.missing()).isEqualTo(2);
+        assertThat(negative.receipts()).as("eksiği sipariş teslimi doğurdu").isEmpty();
+    }
+
+    @Test
+    @DisplayName("Kapanmış eksikten sonra yeni makbuz eksiye düşürürse yalnızca o makbuz gösterilir")
+    void onlyExitsSinceTheRowWasLastCoveredAreBlamed() {
+        Stock washer = stock(product("Çamaşır Makinesi"), warehouseA, 0, 0);
+        exit(washer, 3, null);
+        stockService.addToStock(washer.getId(), 3);
+        String current = exit(washer, 2, null).receipt().getReceiptNo();
+        Order order = order(ayse, OrderStatus.PAID, share(washer, 2));
+        deliveryService.applyDeliveredEffects(order, "admin", "ADMIN");
+
+        NegativeStockDto negative = negativeOf(washer);
+        assertThat(negative.missing()).isEqualTo(4);
+        assertThat(negative.receipts())
+                .extracting(NegativeStockDto.Receipt::receiptNo, NegativeStockDto.Receipt::quantity)
+                .containsExactly(tuple(current, 2));
+    }
+
+    @Test
+    @DisplayName("Giriş eksiği tam kapatmadıysa makbuz kalan eksikle görünmeye devam eder")
+    void aPartlyRefilledShortageStillNamesItsReceipt() {
+        Stock washer = stock(product("Çamaşır Makinesi"), warehouseA, 0, 0);
+        String receiptNo = exit(washer, 3, null).receipt().getReceiptNo();
+        stockService.addToStock(washer.getId(), 1);
+        String second = exit(washer, 1, null).receipt().getReceiptNo();
+        stockService.addToStock(washer.getId(), 1);
+
+        assertThat(negativeOf(washer).receipts())
+                .extracting(NegativeStockDto.Receipt::receiptNo, NegativeStockDto.Receipt::quantity)
+                .containsExactly(tuple(second, 1), tuple(receiptNo, 1));
+    }
+
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    @DisplayName("Stoğu eksiye düşüren sipariş teslimi satırın hareketlerinde görünür")
+    void theOrderDeliveryBehindAShortageIsInTheRowsMovements() throws Exception {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 2, 2);
+        Stock inB = stock(fridge, warehouseB, 1, 1);
+        Order order = order(ayse, OrderStatus.PAID,
+                new OrderLine(fridge, 3, List.of(allocation(inA, 2), allocation(inB, 1))));
+        exit(inA, 2, null);
+        deliveryService.applyDeliveredEffects(order, "admin", "ADMIN");
+
+        assertThat(negativeOf(inA).receipts()).isEmpty();
+        mockMvc.perform(get("/api/admin/stock-events").param("stockId", inA.getId().toString())
+                        .param("eventType", "QUANTITY_CHANGED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].stockId").value(inA.getId()))
+                .andExpect(jsonPath("$.content[0].oldValue").value(0))
+                .andExpect(jsonPath("$.content[0].newValue").value(-2))
+                .andExpect(jsonPath("$.content[0].orderNumber").value(order.getOrderNumber()));
     }
 
     @Test
@@ -301,6 +414,16 @@ class StockShortageServiceTest extends OrderReservationFixture {
     /** Eksiği onaylanmış makbuz; tarih verilirse ileri tarihli çıkış. */
     private ServiceHandoverService.Result exit(Stock row, int quantity, LocalDateTime scheduledAt) {
         return issue(request(row, quantity, scheduledAt), row);
+    }
+
+    private void planLinked(Order order, Stock row, int quantity, LocalDateTime day) {
+        ServiceHandoverRequest request = request(row, quantity, day);
+        request.setOrderId(order.getId());
+        issue(request, row);
+    }
+
+    private void dueOn(Order order, LocalDate day) {
+        jdbc.update("UPDATE orders SET estimated_delivery_date = ? WHERE id = ?", day, order.getId());
     }
 
     private ServiceHandoverService.Result issue(ServiceHandoverRequest request, Stock... rows) {

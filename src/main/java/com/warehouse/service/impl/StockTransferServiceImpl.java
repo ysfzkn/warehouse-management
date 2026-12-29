@@ -48,6 +48,7 @@ import com.warehouse.service.LinkedOrderProgressService.ShipmentStage;
 import com.warehouse.service.NotificationService;
 import com.warehouse.service.OrderAllocationService;
 import com.warehouse.service.OrderLinkSuggestionService;
+import com.warehouse.service.ReceiptShortages;
 import com.warehouse.service.ShortageApproval;
 import com.warehouse.service.ShortageNotice;
 import com.warehouse.service.StockTransferService;
@@ -141,6 +142,7 @@ public class StockTransferServiceImpl implements StockTransferService {
     private final OrderAllocationService orderAllocations;
     private final OrderLinkSuggestionService orderLinkSuggestions;
     private final LinkedOrderProgressService linkedOrders;
+    private final ReceiptShortages receiptShortages;
     private final EntityManager entityManager;
 
     public StockTransferServiceImpl(StockTransferRepository stockTransferRepository,
@@ -163,6 +165,7 @@ public class StockTransferServiceImpl implements StockTransferService {
                                     OrderAllocationService orderAllocations,
                                     OrderLinkSuggestionService orderLinkSuggestions,
                                     LinkedOrderProgressService linkedOrders,
+                                    ReceiptShortages receiptShortages,
                                     EntityManager entityManager) {
         this.stockTransferRepository = stockTransferRepository;
         this.transferReturnRepository = transferReturnRepository;
@@ -184,6 +187,7 @@ public class StockTransferServiceImpl implements StockTransferService {
         this.orderAllocations = orderAllocations;
         this.orderLinkSuggestions = orderLinkSuggestions;
         this.linkedOrders = linkedOrders;
+        this.receiptShortages = receiptShortages;
         this.entityManager = entityManager;
     }
 
@@ -2686,12 +2690,14 @@ public class StockTransferServiceImpl implements StockTransferService {
      * Çıkan malı satırdan düşer; eksiye inebilir. Emanet depoda inemez: rezerve alındıktan sonra stok
      * elle azaltılmış olsa bile eksik, başka bir müşterinin malından kapanırdı.
      */
-    private static void lowerQuantity(Stock stock, int quantity) {
-        int left = stock.getQuantity() - quantity;
+    private void lowerQuantity(Stock stock, int quantity) {
+        int before = stock.getQuantity();
+        int left = before - quantity;
         if (left < 0 && isConsignment(stock.getWarehouse())) {
             throw new WarehouseManagementException(ErrorCode.INSUFFICIENT_STOCK);
         }
         stock.setQuantity(left);
+        receiptShortages.closeOldOnesIfNewlyShort(stock, before);
     }
 
     private void deductStockDirectly(Stock stock, Integer quantity, StockTransfer transfer) {

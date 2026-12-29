@@ -78,11 +78,13 @@ public class OrderAllocationService {
     private final StockRepository stocks;
     private final StockEventRepository stockEvents;
     private final StockTransferItemRepository shipmentItems;
+    private final ReceiptShortages receiptShortages;
 
     public OrderAllocationService(OrderStockAllocationRepository allocations, OrderRepository orders,
                                   OrderItemRepository orderItems, OrderStatusHistoryRepository statusHistory,
                                   StockRepository stocks, StockEventRepository stockEvents,
-                                  StockTransferItemRepository shipmentItems) {
+                                  StockTransferItemRepository shipmentItems,
+                                  ReceiptShortages receiptShortages) {
         this.allocations = allocations;
         this.orders = orders;
         this.orderItems = orderItems;
@@ -90,6 +92,7 @@ public class OrderAllocationService {
         this.stocks = stocks;
         this.stockEvents = stockEvents;
         this.shipmentItems = shipmentItems;
+        this.receiptShortages = receiptShortages;
     }
 
     /** Bir stok satırından ayrılan adet. */
@@ -659,6 +662,7 @@ public class OrderAllocationService {
                 stock.setReservedQuantity(Math.max(0, reservedOf(stock) - units));
                 logEvent(order, StockEventType.QUANTITY_CHANGED, share.getProductId(), stock.getId(),
                     oldQuantity, stock.getQuantity(), "teslim edildi (" + units + " adet)");
+                receiptShortages.closeOldOnesIfNewlyShort(stock, oldQuantity);
             });
         }
         stocks.saveAll(rows.values());

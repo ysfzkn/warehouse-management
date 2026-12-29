@@ -209,15 +209,20 @@ function NegativeRow({ row, onOpenShipment, onAddStock, onShowMovements }) {
   );
 }
 
-/** Makbuzların açıklamadığı eksik: sipariş teslimi ya da makbuzdan önceki bir hareket olabilir. */
+/**
+ * Makbuzların açıklamadığı eksik: sipariş teslimi ya da makbuzdan önceki bir hareket olabilir.
+ * Hareketler makbuz eksiği karşılasa da açılır; araya giren giriş ve teslimleri makbuz göstermez.
+ */
 function UncoveredUnits({ row, onShowMovements }) {
   const uncovered = row.missing - row.receipts.reduce((sum, receipt) => sum + receipt.quantity, 0);
-  if (uncovered <= 0) return null;
+  if (uncovered <= 0 && !onShowMovements) return null;
   return (
     <div>
-      <span>
-        {row.receipts.length === 0 ? 'Makbuz bulunamadı.' : `${uncovered} adedin makbuzu bulunamadı.`}
-      </span>{' '}
+      {uncovered > 0 && (
+        <span>
+          {row.receipts.length === 0 ? 'Makbuz bulunamadı.' : `${uncovered} adedin makbuzu bulunamadı.`}
+        </span>
+      )}{' '}
       {onShowMovements ? (
         <button
           type="button"

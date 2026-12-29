@@ -90,7 +90,7 @@ test('eksi satır makbuzunu gösterir, makbuz sevkiyatı açar, stok ekle satır
     screen.getByText(/Bu mallar çıkmış ama girişi ya da sayımı eksik\. Önce giriş fişini kontrol edin\./)
   ).toBeInTheDocument();
   expect(screen.getByText('28.12.2026 · 3 eksik')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /Stok hareketleri/ })).not.toBeInTheDocument();
+  expect(screen.queryByText(/makbuzu bulunamadı/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'MKB-9' }));
   expect(onOpenShipment).toHaveBeenCalledWith(90);
   fireEvent.click(screen.getByRole('button', { name: 'Çamaşır Makinesi X için stok ekle' }));
@@ -116,6 +116,20 @@ test('makbuz bulunamazsa ya da eksiğin tamamını açıklamazsa stok hareketler
   expect(screen.getByRole('button', { name: 'Sevkiyat #91' })).toBeInTheDocument();
   fireEvent.click(screen.getAllByRole('button', { name: 'Stok hareketleri' })[1]);
   expect(onShowMovements).toHaveBeenCalledWith(12);
+});
+
+test('makbuz eksiği karşılasa da stok hareketleri açılabilir', () => {
+  const onShowMovements = jest.fn();
+  show('negative', [negative()], { handlers: { onShowMovements } });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Stok hareketleri' }));
+  expect(onShowMovements).toHaveBeenCalledWith(11);
+});
+
+test('makbuz eksiği karşılıyorsa hareketlere giremeyene bildirim istenmez', () => {
+  show('negative', [negative()]);
+
+  expect(screen.queryByText(/Yöneticiye bildirin/)).not.toBeInTheDocument();
 });
 
 test('yetkisi olmayan stok ekleyemez, hareketlere giremez', () => {

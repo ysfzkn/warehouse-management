@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import { mergeStockMovements } from '../utils/stockMovements';
 
 // Hook to detect mobile screen
 const useIsMobile = () => {
@@ -361,9 +362,15 @@ const AuditTimelineModal = ({ entityType, entityId, onClose }) => {
       try {
         setLoading(true);
 
-        // Fetch audit logs
-        const logsRes = await axios.get('/api/audit', { params: { entityType, entityId, size: 500 } });
-        setLogs(logsRes.data || []);
+        const [logsRes, eventsRes] = await Promise.all([
+          axios.get('/api/audit', { params: { entityType, entityId, size: 500 } }),
+          entityType === 'Stock'
+            ? axios.get('/api/admin/stock-events', {
+                params: { stockId: entityId, eventType: 'QUANTITY_CHANGED', size: 500 },
+              })
+            : null,
+        ]);
+        setLogs(mergeStockMovements(logsRes.data || [], eventsRes?.data?.content || []));
 
         // Fetch entity data if it's a Stock
         if (entityType === 'Stock') {
@@ -611,7 +618,7 @@ const AuditTimelineModal = ({ entityType, entityId, onClose }) => {
     if (!details) return null;
 
     // Format: "Stok artırma: +100 adet → Yeni=200 | Depo=X, Ürün=Y"
-    let m = details.match(/^Stok (artırma|azaltma): ([+-]?\d+) adet → Yeni=(\d+) \| Depo=(.*), Ürün=(.*)$/);
+    let m = details.match(/^Stok (artırma|azaltma): ([+-]?\d+) adet → Yeni=(-?\d+) \| Depo=(.*), Ürün=(.*)$/);
     if (m) {
       return {
         type: m[1] === 'artırma' ? 'add' : 'remove',
@@ -623,7 +630,7 @@ const AuditTimelineModal = ({ entityType, entityId, onClose }) => {
     }
 
     // Format: "Stok artırıldı: -100 adet → Yeni=100 | Depo=X, Ürün=Y"
-    m = details.match(/^Stok (artırıldı|azaltıldı): ([+-]?\d+) adet → Yeni=(\d+) \| Depo=(.*), Ürün=(.*)$/);
+    m = details.match(/^Stok (artırıldı|azaltıldı): ([+-]?\d+) adet → Yeni=(-?\d+) \| Depo=(.*), Ürün=(.*)$/);
     if (m) {
       return {
         type: m[1] === 'artırıldı' ? 'add' : 'remove',
@@ -636,7 +643,7 @@ const AuditTimelineModal = ({ entityType, entityId, onClose }) => {
 
     // Format with Önceki: "Stok azaltıldı: -100 adet (Önceki=200, Yeni=100) | Depo=X, Ürün=Y"
     m = details.match(
-      /^Stok (artırıldı|azaltıldı): ([+-]?\d+) adet \(Önceki=(\d+),?\s*Yeni=(\d+)\) \| Depo=(.*), Ürün=(.*)$/
+      /^Stok (artırıldı|azaltıldı): ([+-]?\d+) adet \(Önceki=(-?\d+),?\s*Yeni=(-?\d+)\) \| Depo=(.*), Ürün=(.*)$/
     );
     if (m) {
       return {
@@ -650,7 +657,9 @@ const AuditTimelineModal = ({ entityType, entityId, onClose }) => {
     }
 
     // Simple format: "Stok azaltıldı: DEPO | Ürün=X | Miktar=-100 | Yeni=100"
-    m = details.match(/^Stok (artırıldı|azaltıldı): (.*?) \| Ürün=(.*?) \| Miktar=([+-]?\d+) \| Yeni=(\d+)$/);
+    m = details.match(
+      /^Stok (artırıldı|azaltıldı): (.*?) \| Ürün=(.*?) \| Miktar=([+-]?\d+) \| Yeni=(-?\d+)$/
+    );
     if (m) {
       return {
         type: m[1] === 'artırıldı' ? 'add' : 'remove',
@@ -733,7 +742,7 @@ const AuditTimelineModal = ({ entityType, entityId, onClose }) => {
 
     // Format: "Stok transfer yoluyla azaltıldı: -X adet → Yeni=Y (Rezerve'den çıkarıldı) | Transfer #Z - ... | Depo=..., Ürün=..."
     m = details.match(
-      /^Stok transfer yoluyla azaltıldı: ([+-]?\d+) adet → Yeni=(\d+)([^|]*) \| ([^|]+) \| Depo=([^,]+), Ürün=(.+?)(?:\s*\||$)/
+      /^Stok transfer yoluyla azaltıldı: ([+-]?\d+) adet → Yeni=(-?\d+)([^|]*) \| ([^|]+) \| Depo=([^,]+), Ürün=(.+?)(?:\s*\||$)/
     );
     if (m) {
       return {
@@ -748,7 +757,7 @@ const AuditTimelineModal = ({ entityType, entityId, onClose }) => {
 
     // Fallback: Try to parse any stock-related detail with common patterns
     // Format: "... adet ... Depo=X ... Ürün=Y"
-    m = details.match(/([+-]?\d+)\s*adet.*?(?:→|->)?\s*(?:Yeni=)?(\d+)?.*?Depo=([^,|]+).*?Ürün=(.+)$/i);
+    m = details.match(/([+-]?\d+)\s*adet.*?(?:→|->)?\s*(?:Yeni=)?(-?\d+)?.*?Depo=([^,|]+).*?Ürün=(.+)$/i);
     if (m) {
       const delta = parseInt(m[1], 10);
       return {

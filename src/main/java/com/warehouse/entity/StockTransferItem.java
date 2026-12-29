@@ -66,7 +66,8 @@ public class StockTransferItem {
 
     /**
      * Bu kalemin stoğu 0'ın altına ittiği adet. Çıkış tamamlanınca ve makbuz düzeltilince satırın
-     * o anki hâline göre yeniden yazılır; mal hâlâ depodayken 0'dır.
+     * o anki hâline göre yeniden yazılır; mal hâlâ depodayken 0'dır. Satır bu eksik kapandıktan sonra
+     * yeniden eksiye inerse 0'a döner.
      */
     @Min(0)
     @Column(name = "shortage_quantity", nullable = false)

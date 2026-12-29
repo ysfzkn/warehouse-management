@@ -68,13 +68,12 @@ public class StockReservationService {
         if (stockIds.isEmpty()) return Map.of();
         Map<Holder, Line> lines = new LinkedHashMap<>();
         List<OrderStockAllocation> shares = orderAllocations.viewOpenSharesOnRows(stockIds);
-        Map<OrderedProduct, LocalDate> plannedDays = plannedDaysOf(shares);
+        Map<OrderOnRow, LocalDate> deliveryDays = deliveryDaysOf(shares);
         for (OrderStockAllocation share : shares) {
             Order order = share.getOrderItem().getOrder();
-            LocalDate plannedDay = plannedDays.get(new OrderedProduct(order.getId(), share.getProductId()));
             add(lines, new Holder(share.getStockId(), Source.ORDER, order.getId()), new Line(Source.ORDER,
                 order.getOrderNumber(), order.getCustomer().getFirstName() + " " + order.getCustomer().getLastName(),
-                share.remaining(), plannedDay != null ? plannedDay : order.getEstimatedDeliveryDate()));
+                share.remaining(), deliveryDays.get(OrderOnRow.of(share))));
         }
         List<HeldByShipment> shipments = shipmentItems.findReservationsOnTheRoad(stockIds);
         Map<Long, String> receiptNumbers = receiptNumbersOf(shipments);
@@ -99,15 +98,35 @@ public class StockReservationService {
             first.customerName(), first.quantity() + next.quantity(), first.deliveryDate()));
     }
 
-    private record OrderedProduct(Long orderId, Long productId) {}
+    /** Siparişin bir satırdaki payı; satır ürünü de belirler. */
+    private record OrderOnRow(Long orderId, Long stockId) {
+        static OrderOnRow of(OrderStockAllocation share) {
+            return new OrderOnRow(share.getOrderItem().getOrder().getId(), share.getStockId());
+        }
+    }
 
-    /** Siparişe bağlı planın adedini sipariş tutar; tarihi buradan gelmezse listede hiç görünmez. */
-    private Map<OrderedProduct, LocalDate> plannedDaysOf(List<OrderStockAllocation> shares) {
-        Map<OrderedProduct, LocalDate> days = new HashMap<>();
+    /**
+     * Payların en erken teslim günü; tarihi bilinmeyen pay sonuçta yer almaz. Siparişe bağlı planın
+     * adedini sipariş tutar, tarihi buradan gelmezse listede hiç görünmez. Plan payın yalnızca bir
+     * kısmını kapsıyorsa kalanı hâlâ siparişin kendi tarihinde beklenir.
+     */
+    private Map<OrderOnRow, LocalDate> deliveryDaysOf(List<OrderStockAllocation> shares) {
+        Map<OrderOnRow, LocalDate> days = new HashMap<>();
         if (shares.isEmpty()) return days;
+        Map<OrderOnRow, Integer> unplanned = new HashMap<>();
+        shares.forEach(share -> unplanned.merge(OrderOnRow.of(share), share.remaining(), Integer::sum));
         List<Long> orderIds = shares.stream().map(share -> share.getOrderItem().getOrder().getId()).distinct().toList();
         for (PlannedForOrder plan : shipmentItems.findPlannedDeliveries(orderIds)) {
-            days.put(new OrderedProduct(plan.getOrderId(), plan.getProductId()), plan.getDeliveryAt().toLocalDate());
+            OrderOnRow key = new OrderOnRow(plan.getOrderId(), plan.getStockId());
+            days.put(key, plan.getDeliveryAt().toLocalDate());
+            unplanned.merge(key, -plan.getUnits().intValue(), Integer::sum);
+        }
+        for (OrderStockAllocation share : shares) {
+            LocalDate ownDay = share.getOrderItem().getOrder().getEstimatedDeliveryDate();
+            OrderOnRow key = OrderOnRow.of(share);
+            if (ownDay != null && unplanned.get(key) > 0) {
+                days.merge(key, ownDay, (planned, own) -> own.isBefore(planned) ? own : planned);
+            }
         }
         return days;
     }

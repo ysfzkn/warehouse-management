@@ -74,17 +74,24 @@ public interface StockTransferItemRepository extends JpaRepository<StockTransfer
         Integer getUnits();
     }
 
-    /** Siparişlerin payını taşıyan açık planların, sipariş ve ürün başına en erken teslim zamanı. */
-    @Query("SELECT t.orderId AS orderId, i.product.id AS productId, MIN(t.scheduledDeliveryAt) AS deliveryAt "
+    /**
+     * Siparişlerin payını taşıyan açık planlar: malın çıkacağı satır başına planlı adet ve en erken
+     * teslim zamanı. Satır ürünü de belirler; plan payı kendi satırına taşıdığı için adetler o
+     * satırdaki payla karşılaştırılabilir.
+     */
+    @Query("SELECT t.orderId AS orderId, i.stockId AS stockId, MIN(t.scheduledDeliveryAt) AS deliveryAt, "
+        + "SUM(i.orderQuantity - i.deductedByOrder) AS units "
         + "FROM StockTransferItem i JOIN i.transfer t WHERE t.orderId IN :orderIds "
         + "AND t.status = com.warehouse.enums.TransferStatus.IN_TRANSIT AND t.scheduledDeliveryAt IS NOT NULL "
-        + "AND i.orderQuantity > i.deductedByOrder GROUP BY t.orderId, i.product.id")
+        + "AND i.orderQuantity > i.deductedByOrder GROUP BY t.orderId, i.stockId")
     List<PlannedForOrder> findPlannedDeliveries(@Param("orderIds") Collection<Long> orderIds);
 
     interface PlannedForOrder {
         Long getOrderId();
-        Long getProductId();
+        /** Satır silindiyse {@code null}. */
+        Long getStockId();
         LocalDateTime getDeliveryAt();
+        Long getUnits();
     }
 
     /**
@@ -98,6 +105,10 @@ public interface StockTransferItemRepository extends JpaRepository<StockTransfer
         + "AND t.status = com.warehouse.enums.TransferStatus.COMPLETED "
         + "ORDER BY t.completedDate DESC, t.id DESC, i.id")
     List<ShortExit> findExitsBelowZero(@Param("stockIds") Collection<Long> stockIds);
+
+    /** Bu satırda eksiği hâlâ yazılı duran kalemler. */
+    @Query("SELECT i FROM StockTransferItem i WHERE i.stockId = :stockId AND i.shortageQuantity > 0")
+    List<StockTransferItem> findShortOnRow(@Param("stockId") Long stockId);
 
     interface ShortExit {
         Long getStockId();

@@ -38,6 +38,7 @@ public class AdminStockEventController {
             @RequestParam(required = false) String source,
             @RequestParam(required = false) String eventType,
             @RequestParam(required = false) Long productId,
+            @RequestParam(required = false) Long stockId,
             @RequestParam(required = false) String startDate,
             @RequestParam(required = false) String endDate,
             @RequestParam(required = false) String search) {
@@ -51,7 +52,7 @@ public class AdminStockEventController {
         String searchTerm = search != null && !search.isBlank() ? search : null;
 
         Page<StockEvent> result = stockEventRepository.findAll(
-            com.warehouse.repository.StockEventSpecifications.withFilters(sourceEnum, typeEnum, productId, start, end, searchTerm),
+            com.warehouse.repository.StockEventSpecifications.withFilters(sourceEnum, typeEnum, productId, stockId, start, end, searchTerm),
             PageRequest.of(page, size, Sort.by("createdAt").descending()));
 
         // Enrich with product names + SKUs

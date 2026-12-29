@@ -94,15 +94,19 @@ public class StockShortageService {
             Math.max(0, reserved - held));
     }
 
-    /** Aynı makbuzun kalemleri birleşir; eksik karşılanınca daha eski makbuza bakılmaz. */
+    /**
+     * Aynı makbuzun kalemleri birleşir; eksik karşılanınca daha eski makbuza bakılmaz. Arada giriş
+     * yapıldıysa makbuzun kendi eksiği bugünkünden büyüktür, yalnızca hâlâ açık olan adedi yazılır.
+     */
     private static List<Receipt> receiptsCovering(int missing, List<ShortExit> newestFirst) {
         Map<Long, Receipt> receipts = new LinkedHashMap<>();
-        int covered = 0;
+        int uncovered = missing;
         for (ShortExit exit : newestFirst) {
-            if (covered >= missing && !receipts.containsKey(exit.getTransferId())) break;
-            covered += exit.getUnits();
+            if (uncovered == 0) break;
+            int units = Math.min(uncovered, exit.getUnits());
+            uncovered -= units;
             receipts.merge(exit.getTransferId(),
-                new Receipt(exit.getReceiptNo(), exit.getTransferId(), exit.getUnits(),
+                new Receipt(exit.getReceiptNo(), exit.getTransferId(), units,
                     exit.getCompletedAt().toLocalDate()),
                 (first, next) -> new Receipt(first.receiptNo(), first.transferId(),
                     first.quantity() + next.quantity(), first.date()));
