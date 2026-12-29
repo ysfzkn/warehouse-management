@@ -581,6 +581,10 @@ button.gunluk-row:focus-visible {
   text-align: right;
 }
 
+.gunluk-table s {
+  color: var(--text-secondary);
+}
+
 .gunluk-name {
   overflow-wrap: anywhere;
 }
@@ -605,18 +609,19 @@ button.gunluk-row:focus-visible {
   cursor: pointer;
 }
 
-.gunluk-pick .form-check-input {
+.gunluk .form-check-input {
+  flex: none;
   width: 22px;
   height: 22px;
   margin: 0;
   border: 2px solid var(--color-gray-500);
 }
 
-.gunluk-pick .form-check-input:is(:checked, :indeterminate) {
+.gunluk .form-check-input:is(:checked, :indeterminate) {
   border-color: var(--color-primary-600);
 }
 
-.gunluk-pick .form-check-input:focus-visible {
+.gunluk .form-check-input:focus-visible {
   box-shadow: var(--focus-ring);
 }
 
@@ -642,6 +647,87 @@ button.gunluk-row:focus-visible {
 .gunluk-pages .page-link {
   min-width: 44px;
   min-height: 44px;
+}
+
+/* ── Giderler ── */
+.gunluk-period {
+  margin-bottom: 0;
+}
+
+/* Düğme, etiketlerin değil tarih alanlarının hizasında durur. */
+.gunluk-period .btn {
+  margin-top: 28px;
+}
+
+.gunluk .gunluk-spent {
+  margin: var(--sp-2) 0;
+}
+
+.gunluk-spent li {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 7px 0;
+}
+
+.gunluk-spent li > div > div {
+  height: 16px;
+  border-radius: 4px;
+  background: var(--color-primary-500);
+}
+
+.gunluk-spent li > div > .gunluk-spent-commission {
+  background: var(--color-gray-500);
+}
+
+.gunluk-row.gunluk-row-day {
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+}
+
+/* Başka yılın günü "25 Ara / 2025" diye iki satıra iner. */
+.gunluk-row-day > .gunluk-num:first-child {
+  white-space: normal;
+}
+
+.gunluk-rows-flush .gunluk-row {
+  padding-inline: 0;
+}
+
+/* ── Tüm hareketler: süzgeçler ── */
+.gunluk-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  align-items: start;
+  gap: var(--sp-3);
+}
+
+.gunluk-filters .gunluk-line {
+  grid-column: 1 / -1;
+}
+
+/* Geniş ekranda bütün süzgeçler görünür; düğme yalnızca telefondadır. */
+.gunluk-more {
+  display: contents;
+}
+
+.gunluk .gunluk-more-toggle {
+  display: none;
+}
+
+.gunluk-check {
+  display: flex;
+  align-items: center;
+  align-self: end;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.gunluk .gunluk-clear {
+  margin-top: var(--sp-2);
+  padding-inline: 0;
 }
 
 /* ── Pencereler: gövdeye çizilir, .gunluk kurallarını sınıfından alır ── */
@@ -773,6 +859,46 @@ body:has(.gunluk-overlay) {
   .gunluk-tight td {
     padding-inline: 4px;
     white-space: normal;
+  }
+
+  /* Tek başına kalan ekleme düğmesi yarım satırda durmasın. */
+  .gunluk-day-tools .btn:only-of-type {
+    grid-column: 1 / -1;
+  }
+
+  /* Adı ve tutarı üstte, çubuk altlarında tam genişlikte. */
+  .gunluk-spent li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .gunluk-spent li > div {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .gunluk-period .btn {
+    width: 100%;
+    margin-top: 0;
+  }
+
+  .gunluk-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Arama, tür ve kasa tam satır; tarihler ve kısa seçimler yan yana. */
+  .gunluk-filters > .gunluk-field:nth-child(-n + 2),
+  .gunluk-more > .gunluk-field:first-child,
+  .gunluk-check,
+  .gunluk .gunluk-more-toggle {
+    grid-column: 1 / -1;
+  }
+
+  .gunluk .gunluk-more-toggle {
+    display: block;
+  }
+
+  .gunluk-more:not(.gunluk-more-open) {
+    display: none;
   }
 
   .gunluk-pick-bar .btn-primary {

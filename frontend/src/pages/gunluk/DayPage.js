@@ -1,65 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
 import { useAdminToast } from '../../components/AdminToast';
-import EmptyState from '../../components/EmptyState';
 import ErrorState from '../../components/ErrorState';
 import CloseDayModal from '../../components/gunluk/CloseDayModal';
 import DayBook from '../../components/gunluk/DayBook';
 import LedgerLoading from '../../components/gunluk/LedgerLoading';
+import NoAddReason from '../../components/gunluk/NoAddReason';
+import NoRegister from '../../components/gunluk/NoRegister';
 import OpenButton from '../../components/gunluk/OpenButton';
 import RefreshProblem from '../../components/gunluk/RefreshProblem';
 import ReopenDayModal from '../../components/gunluk/ReopenDayModal';
+import StoreSelect from '../../components/gunluk/StoreSelect';
 import { useDayView } from '../../hooks/useDayView';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { useLedgerWindow } from '../../hooks/useLedgerWindow';
 import { useNewEntryWindow } from '../../hooks/useNewEntryWindow';
 import { formatDayTr, shiftIsoDate } from '../../utils/date';
-import { activeFirst, itemName } from '../../utils/ledgerItems';
-import { allRegisters, managesAny, whyCannotAdd, writableRegisters } from '../../utils/ledgerRegisters';
-
-function NoRegister() {
-  const { me } = useLedgerSetup();
-  const navigate = useNavigate();
-  const canSetUp = managesAny(me);
-  return (
-    <>
-      <h1>{formatDayTr(me.today)}</h1>
-      <div className="gunluk-card">
-        <EmptyState
-          icon="fas fa-cash-register"
-          title="Henüz kasa yok"
-          description={
-            canSetUp
-              ? 'Kayıt girmek için bir mağaza ve o mağazada bir kasa gerekir. Önce onları ekleyin.'
-              : 'Kayıt girmek için bir kasa gerekir. Yöneticinizden eklemesini isteyin.'
-          }
-          actionLabel={canSetUp ? 'Mağazalar ve yetkiler' : undefined}
-          onAction={() => navigate('/gunluk/magazalar')}
-        />
-      </div>
-    </>
-  );
-}
-
-/** Bu güne neden kayıt eklenemediği; kasayı kendisi ekleyebilecek kişiye yolu gösterir. */
-function NoAddReason({ branchId, date }) {
-  const { me, setup } = useLedgerSetup();
-  const reason = whyCannotAdd({ me, setup, date, branchId });
-  if (!reason) return null;
-  const { text, canSetUp } = reason;
-  return (
-    <p className="gunluk-muted">
-      {text}
-      {canSetUp === false && ' Yöneticinizden eklemesini isteyin.'}
-      {canSetUp && (
-        <>
-          {' '}
-          <Link to="/gunluk/magazalar">Mağazalar ve yetkiler ekranından ekleyin</Link>.
-        </>
-      )}
-    </p>
-  );
-}
+import { allRegisters, writableRegisters } from '../../utils/ledgerRegisters';
 
 /** Aynı günün kısa süren yenilenmesi yanıp sönmesin; başka güne geçiş hemen belli olsun. */
 const QUIET_MS = 400;
@@ -147,22 +103,7 @@ function DayScreen() {
           </button>
         )}
         <div className="gunluk-bar gunluk-day-tools">
-          {setup.branches.length > 1 && (
-            <select
-              className="form-select"
-              aria-label="Mağaza"
-              disabled={!!opening}
-              value={branchId ?? ''}
-              onChange={(event) => setPickedBranch(Number(event.target.value) || null)}
-            >
-              <option value="">Tüm mağazalar</option>
-              {activeFirst(setup.branches).map((branch) => (
-                <option key={branch.id} value={branch.id}>
-                  {itemName(branch)}
-                </option>
-              ))}
-            </select>
-          )}
+          <StoreSelect value={branchId} disabled={!!opening} onChange={setPickedBranch} />
           {canAdd && (
             <>
               <OpenButton type="EXPENSE" className="btn-outline-secondary" opening={opening} onOpen={openNew}>
@@ -227,5 +168,9 @@ function DayScreen() {
 /** Bugün: bir günün satış, gider, kasa ve bankaya yatan hareketleri. Personelin asıl ekranı. */
 export default function DayPage() {
   const setupData = useLedgerSetup();
-  return allRegisters(setupData).length > 0 ? <DayScreen /> : <NoRegister />;
+  return allRegisters(setupData).length > 0 ? (
+    <DayScreen />
+  ) : (
+    <NoRegister title={formatDayTr(setupData.me.today)} />
+  );
 }

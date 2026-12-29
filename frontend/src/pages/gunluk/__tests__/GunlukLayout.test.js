@@ -69,6 +69,10 @@ test('yetkisi yetmeyen ya da olmayan alt sayfa Bugün ekranına döner', async (
   expect(screen.getByTestId('address')).toHaveTextContent(/^\/gunluk$/);
 });
 
+test('menüdeki her adresin sayfası vardır', () => {
+  expect(GUNLUK_PAGES.filter(({ Page }) => !Page)).toEqual([]);
+});
+
 test('sayfası henüz yazılmamış ekran menüde yer almaz', async () => {
   show(
     '/gunluk',
