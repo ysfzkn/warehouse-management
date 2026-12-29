@@ -1,10 +1,10 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import axios from 'axios';
 import HandoverContentsEditModal from '../HandoverContentsEditModal';
 
-jest.mock('axios', () => ({ get: jest.fn(), put: jest.fn() }));
+jest.mock('axios', () => ({ get: jest.fn(), put: jest.fn(), post: jest.fn() }));
 
 /**
  * Düzeltme ekranı, rafta kalmayan malı makbuza yazdırmıyordu; oysa mal çoktan çıkmış oluyordu.
@@ -21,6 +21,7 @@ let stocks;
 let transfer;
 let onSaved;
 let onClose;
+let corrections;
 
 const row = (id, warehouse, quantity) => ({
   id,
@@ -46,6 +47,11 @@ beforeEach(() => {
     updatedAt: '2026-12-29T10:00:00',
     items: [{ id: 1, stockId: 10, product: fridge, quantity: 2 }],
   };
+  corrections = [];
+  axios.post.mockImplementation(async (url) => {
+    if (url === '/api/stock-transfers/slip-corrections') return { data: corrections };
+    throw new Error(`beklenmeyen istek: ${url}`);
+  });
   axios.get.mockImplementation(async (url) => {
     if (url === '/api/warehouses') return { data: [MERKEZ, SUBE, EMANET] };
     if (url === '/api/admin/stock-transfers/77') return { data: transfer };
@@ -183,5 +189,153 @@ describe('HandoverContentsEditModal eksik stok', () => {
     expect(screen.getByText('En fazla 2 adet çıkılabilir.')).toBeInTheDocument();
     review();
     expect(screen.queryByRole('button', { name: /Onayla ve Stoğu Düzelt/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('HandoverContentsEditModal elle fiş', () => {
+  const slipNo = () => screen.getByLabelText(/^Fiş No/);
+  const setSlip = (value) => fireEvent.change(slipNo(), { target: { value } });
+  const saveSlip = () => fireEvent.click(screen.getByRole('button', { name: /Onayla ve Kaydet/ }));
+  const effect = () => screen.findByRole('row', { name: /Buzdolabı Y/ });
+  const correction = { productId: 5, at: '2026-12-22T09:15:00', by: 'ayşe', oldQuantity: 5, newQuantity: 3 };
+  const recordOnly = () => screen.findByRole('radio', { name: /yalnızca makbuza yaz/ });
+
+  beforeEach(() => {
+    transfer.paperSlipNo = 'A-12';
+    transfer.transferDate = '2026-12-20T14:30:00.123';
+    axios.put.mockResolvedValue({ data: {} });
+  });
+
+  test('yalnızca fiş no değişince kalemler makbuzdaki hâliyle gider ve stok değişmez', async () => {
+    transfer.items[0].stockId = null;
+    await openForm();
+    setSlip(' B-12 ');
+    review();
+    expect(screen.getByText(/stok değişmez/)).toBeInTheDocument();
+    expect(screen.getByText('A-12')).toBeInTheDocument();
+    saveSlip();
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(sent()[0]).toMatchObject({
+      paperSlipNo: 'B-12',
+      sourceWarehouseId: 1,
+      items: [{ stockId: null, productId: 5, quantity: 2 }],
+    });
+  });
+
+  test('iadesi olan makbuzda yalnızca fiş no düzeltilir', async () => {
+    transfer.returnedQuantity = 1;
+    stocks[1] = [];
+    render(
+      <HandoverContentsEditModal
+        transfer={{ id: 77 }}
+        receipt={receipt}
+        onClose={onClose}
+        onSaved={onSaved}
+      />
+    );
+    expect(await screen.findByText(/iade kaydı var/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Buzdolabı Y adedi')).toBeDisabled();
+    expect(screen.getByLabelText('Depo')).toBeDisabled();
+    expect(screen.getByRole('button', { name: /kalemini kaldır/ })).toBeDisabled();
+    expect(screen.queryByPlaceholderText(/Ürün adı, stok kodu/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Düzenleme Sebebi/), { target: { value: 'Yanlış yazılmış' } });
+    setSlip('B-12');
+    review();
+    saveSlip();
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(sent()[0].items).toEqual([{ stockId: 10, productId: 5, quantity: 2 }]);
+  });
+
+  test('fiş no silinemez, ileri tarihli çıkışta hiç sorulmaz', async () => {
+    await openForm();
+    setSlip('  ');
+    review();
+    expect(screen.getByText('Fiş numarasını yazın.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Onayla/ })).not.toBeInTheDocument();
+  });
+
+  test('ileri tarihli çıkışta fiş no alanı yoktur', async () => {
+    transfer.paperSlipNo = null;
+    transfer.scheduledDeliveryAt = '2026-12-30T10:00:00';
+    await openForm();
+    expect(screen.queryByLabelText(/^Fiş No/)).not.toBeInTheDocument();
+  });
+
+  test('daha önce girilmiş fiş, fiş no alanında söylenir', async () => {
+    const message = '"B-12" numaralı fiş bu depo için zaten girilmiş: DCM-3.';
+    axios.put.mockRejectedValueOnce(answer(409, { errorCode: 'TRANSFER_012', message }));
+    await openForm();
+    setSlip('B-12');
+    review();
+    saveSlip();
+
+    await waitFor(() => expect(slipNo()).toHaveAccessibleDescription(expect.stringContaining('DCM-3')));
+    expect(screen.getByLabelText(/Düzenleme Sebebi/)).toHaveValue('Eksik yazılmış');
+  });
+
+  test('eklenen adet için stok düzeltmesi sorulur, eski adet sorulmaz', async () => {
+    corrections = [correction];
+    await openForm();
+    expect(screen.queryByText(/stok elle değişmiş/)).not.toBeInTheDocument();
+    setQuantity(3);
+    expect(await screen.findByText('Eklenen 1 adet için seçin.')).toBeInTheDocument();
+    expect(axios.post.mock.calls[0][1]).toEqual({
+      warehouseId: 1,
+      handedOverAt: '2026-12-20T14:30:00',
+      productIds: [5],
+    });
+    review();
+    expect(await screen.findByText(/Stoğu elle değişmiş ürünlerde/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Onayla/ })).not.toBeInTheDocument();
+
+    fireEvent.click(await recordOnly());
+    expect(screen.queryByText(/Stok yetmiyor/)).not.toBeInTheDocument();
+    review();
+    expect(await effect()).toHaveTextContent('1 adet yalnızca makbuza yazılır, stok değişmez');
+    save();
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(sent()[0]).toMatchObject({
+      paperSlipNo: null,
+      items: [{ stockId: 10, productId: 5, quantity: 3, stockDecision: 'RECORD_ONLY' }],
+    });
+  });
+
+  test('sunucu stok seçimi isterse forma dönülür ve soru çıkar', async () => {
+    axios.put.mockImplementationOnce(async () => {
+      corrections = [correction];
+      throw answer(409, { errorCode: 'TRANSFER_013', message: 'Fiş tarihinden sonra düzeltilmiş.' });
+    });
+    await openForm();
+    setQuantity(3);
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    review();
+    fireEvent.click(await screen.findByRole('button', { name: /Onayla ve Stoğu Düzelt/ }));
+
+    expect(await screen.findByText('Fiş tarihinden sonra düzeltilmiş.')).toBeInTheDocument();
+    expect(await recordOnly()).not.toBeChecked();
+    expect(screen.getByLabelText('Buzdolabı Y adedi')).toHaveValue(3);
+  });
+
+  test('stoktan hiç düşmemiş kalem artırılınca da düşmez, sorulmaz ve eksik sayılmaz', async () => {
+    corrections = [correction];
+    transfer.items[0].untouchedQuantity = 2;
+    await openForm();
+    setQuantity(3);
+    expect(screen.queryByText(/Stok yetmiyor/)).not.toBeInTheDocument();
+    review();
+    expect(await effect()).toHaveTextContent('1 adet yalnızca makbuza yazılır, stok değişmez');
+    expect(within(await effect()).queryByText(/stoktan düşer/)).not.toBeInTheDocument();
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  test('siparişin tesliminde düşmüş adet azaltılınca stoğa dönmez', async () => {
+    Object.assign(transfer.items[0], { orderQuantity: 2, deductedByOrder: 2 });
+    await openForm();
+    setQuantity(1);
+    review();
+    expect(await effect()).toHaveTextContent('1 adet bu makbuzla stoktan düşmemişti, stok değişmez');
+    expect(screen.queryByText(/stoğa geri döner/)).not.toBeInTheDocument();
   });
 });

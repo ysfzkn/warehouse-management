@@ -15,7 +15,7 @@ kapsar. Hedef platform: **Railway / PaaS**.
 | DB shell | `railway run --service backend psql $DATABASE_URL` |
 | Restart | Railway dashboard → Service → "Restart" |
 | Deploy | `git push origin main` (CI otomatik) |
-| Rollback | Railway → Deployments → "Redeploy" eski commit |
+| Rollback | Railway → Deployments → "Redeploy" eski commit. V120 ve sonrasında **önce bölüm 3b** |
 
 ---
 
@@ -81,12 +81,93 @@ railway run pg_dump $DATABASE_URL > backup-$(date +%Y%m%d).sql.gz
 3. ~30s içinde önceki version aktif
 4. **NOT:** Flyway migration'lar geri alınmaz; schema-breaking değişiklik
    yapan deploy rollback edilirse manuel `flyway repair` veya hotfix gerekir.
+5. V120 ve sonrasından geri dönülüyorsa önce **bölüm 3b, Geri dönüş** okunur: eksi stok varken eski
+   sürüm çalışmaz.
 
 ### Migration kontrol
 Deploy öncesi yeni Vxx migration için:
 ```bash
 mvn flyway:validate -Dflyway.url=$DATABASE_URL
 ```
+
+---
+
+## 3b. Depo çıkışı, sipariş payı ve eksi stok sürümü (V120-V122)
+
+### Yayından önce
+1. **Migration numaraları yeniden kontrol edilir.** `out-of-order` kapalıdır; önce yayına çıkan dal küçük
+   numarayı alır. V119 `main` dalındadır (`feature/gunluk`). Birleştirmeden hemen önce:
+   `git fetch && git ls-tree --name-only origin/main src/main/resources/db/migration/ | sort -V | tail -5`.
+   Listede V120 ya da üstü varsa bu daldaki dosyalar yeniden numaralanır. Yayına çıkmış dosya değiştirilmez.
+2. **Birlikte çıkacaklar ayrılmaz.** Aşama 1'in görevleri (sipariş payları) tek yayında çıkar. Aşama 2'de
+   makbuzu siparişe bağlama, sipariş durumunun ilerlemesi ve formdaki öneriler (Görev 5-7) tek yayında
+   çıkar. Yalnız biri yayındayken stok ikinci kez düşebilir.
+3. Listeler alınır (hiçbir şey yazmaz): `psql "$DATABASE_URL" -f docs/release-checks-before.sql`
+
+| Liste | Ne yapılır |
+|---|---|
+| 1. Süresi dolmuş havale siparişleri | Bu iş bugüne kadar hiç çalışmıyordu. Yayından sonraki **ilk çalışmada listenin tamamı iptal edilir.** Ödemesi gelmiş olan önce onaylanır |
+| 2. Bağlanmadan çıkmış mal, açık sipariş | Sipariş teslim edilince stok ikinci kez düşer. Müşteri listeyi elle kontrol eder; otomatik düzeltme yoktur |
+| 3. Stok satırı yazılmamış emanet kalemleri | Yeni sürümde tamamlanınca da iptal edilince de stok oynatmaz. Yayından önce tamamlanır ya da iptal edilip yeniden girilir |
+| 4. Bir kısmı çıkmış, ikinci sevkiyatı açık siparişler | Çıkan ve yoldaki adet siparişle karşılaştırılır |
+| 5. Son migration'lar | V119 görünmüyorsa 1. adıma dönülür |
+
+4. Eski ve yeni sürüm birlikte ayaktayken **siparişe bağlı ileri tarihli çıkış girilmez**; eski sürüm
+   siparişin payını yazmaz.
+
+### Yayından sonra
+Aşamalar sırayla çıkar, her birinden sonra bir gün gerçek kullanım izlenir. Sonra:
+`psql "$DATABASE_URL" -f docs/release-checks-after.sql`
+
+- **1. liste, rezervesi tutmayan satırlar.** Önceki sürümde stok ayarları ekranında herhangi bir şeyi
+  kaydetmek, yalnızca not yazmak bile, satırın rezervesini **0'a çekiyordu**. Bozulmuş satırlar kendiliğinden
+  düzelmez. `fark` eksiyse rezerve söz verilen maldan azdır, o mal başkasına satılabilir. Artıysa sahibi
+  bulunamamıştır; ekranda "Kaynağı bulunamadı" yazar. Raftaki mal sayılır, sonra yönetici rezerveyi
+  düzeltir.
+- **2. liste, `REFUND_PENDING` ödemeler.** Ödenmiş siparişe gelen ikinci başarılı ödeme böyle saklanır.
+  Para **ödeme kuruluşunun panelinden elle** iade edilir; uygulama kendisi iade etmez.
+
+### Kullanımda bilinmesi gerekenler
+- Panelden teslim edilmiş siparişin yerine **değişim malı** gönderiliyorsa makbuz **siparişe bağlanmaz**.
+  Bağlanırsa mal, siparişin tesliminde düşmüş sayılır ve stoktan düşmez.
+- Elle fişte teslim edilmiş siparişi seçmek bunun için değildir: o mal zaten çıkmıştır.
+
+### Geri dönüş
+Önce eksi satırlar kapatılır (`release-checks-after.sql`, 3. liste). Eski sürüm eksideki satırı
+kaydedemez; mal girişi bile sonucu eksi bırakıyorsa reddedilir. `quantity >= 0` kısıtı da eksi satır
+varken geri konamaz.
+
+Önceki sürüme dönüldüyse yeni sürüm yeniden açılmadan önce [`rollback-repair.sql`](rollback-repair.sql)
+çalıştırılır. Eski sürüm bağlı sevkiyatın sipariş payını ve kapattığı siparişin payını yazmaz.
+Onarılmazsa yeni sürüm hata vermeden başka siparişin rezervesini siler. V120 bunu yalnız ilk yayında
+düzeltir.
+
+**Geri dönerken**
+1. Eksi stok satırlarını sıfırla.
+2. Eski sürümün açıldığı saati (Türkiye saati) not et. Betik bu saati ister, çünkü yeni sürümün bilerek
+   yazdığı 0 ile eski sürümün yazmadığı değer yalnız zamanla ayırt edilir.
+
+**Yeniden yayınlarken**
+1. Uygulamayı durdur ve yedek al.
+2. Denemeyi çalıştır; hiçbir şey yazılmaz:
+   `psql "$DATABASE_URL" -v baslangic="2027-01-05 14:30" -f docs/rollback-repair.sql`
+3. Listeleri oku. 1 ve 2 değişecek kayıtlardır. 3'te yalnız malı geri gelip yeniden gönderilecek
+   siparişler kalmalıdır.
+4. Aynı komuta `-v uygula=evet` ekleyip çalıştır. İkinci kez çalıştırmak bir şey değiştirmez.
+5. Yeni sürümü yayınla. Betik daha sonra yeniden çalıştırılacaksa eski sürümün kapandığı saat de verilir:
+   `-v bitis="2027-01-05 18:00"`.
+
+**4. liste: rezervesi sahipleriyle tutmayan satırlar.** Betik stoğa dokunmaz. Eski sürüm teslim ve iptalde
+kalemin tek satırını çözer; setin üyeleri, ikinci depo ve "İade Edildi" yapılan sipariş rezervede kalabilir.
+Fark geri dönüşten önce de olabilir (örneğin Excel'den yazılmış rezerve). Raftaki adet sayılır, farkın
+nedeni bulunursa yalnız o satır düzeltilir:
+`UPDATE stocks SET reserved_quantity = <bilinen_sahipler> WHERE id = <stok_satiri> AND reserved_quantity = <rezerve>;`
+
+**Betiğin düzeltmediği iki durum**
+- Eski sürümün tamamladığı bağlı makbuz: pay yazılmaz (V120 de yazmaz). Bu mal sonradan sevkiyat iadesiyle
+  dönerse, aynı siparişin iade talebinde "Teslim Alındı" malı ikinci kez ekler; stok elle düzeltilir.
+- Geri dönüşten önce planlanmış bağlı çıkışın adedi eski sürümde artırıldıysa payı eski kalır. Yeni sürüm
+  açılınca plan iptal edilip yeniden girilir.
 
 ---
 

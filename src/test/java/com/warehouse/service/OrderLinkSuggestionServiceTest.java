@@ -6,6 +6,7 @@ import com.warehouse.dto.OrderLinkSuggestionRequest;
 import com.warehouse.entity.Order;
 import com.warehouse.entity.Product;
 import com.warehouse.entity.Stock;
+import com.warehouse.entity.Warehouse;
 import com.warehouse.enums.OrderStatus;
 import com.warehouse.repository.OrderStatusHistoryRepository;
 import com.warehouse.util.OrderStatusHistoryFactory;
@@ -250,6 +251,28 @@ class OrderLinkSuggestionServiceTest extends OrderReservationFixture {
                 .extracting(OrderLinkSuggestionDto.Line::remaining).containsExactly(3);
     }
 
+    /** Form, teslimde düşmüş adet için "stoktan düşmüştü" der; ayrılmış duran adet ise çıkınca düşer. */
+    @Test
+    @DisplayName("Teslimde stoktan düşmüş adet, geri gelip yeniden ayrılmış olandan ayırt edilir")
+    void deductedUnitsAreToldApartFromReservedOnes() {
+        Product fridge = product("Buzdolabı");
+        Stock inA = stock(fridge, warehouseA, 9, 3);
+        Stock inB = stock(fridge, warehouseB, 9, 1);
+        Order delivered = order(ayse, OrderStatus.DELIVERED,
+                new OrderLine(fridge, 4, List.of(allocation(inA, 3), allocation(inB, 1))));
+        jdbc.update("UPDATE order_stock_allocations SET shipped_quantity = 2 WHERE stock_id = ?", inA.getId());
+        Order open = order(ayse, OrderStatus.PAID, share(inB, 1));
+
+        assertThat(suggestions.suggest(withDelivered(requestFor(delivered))))
+                .flatExtracting(OrderLinkSuggestionDto::lines).as("sipariş numarasıyla")
+                .containsExactly(line(fridge, 3, warehouseA, 2), line(fridge, 1, warehouseB, 0));
+        assertThat(suggestions.suggest(withDelivered(request(PHONE, fridge))))
+                .extracting(OrderLinkSuggestionDto::orderId, OrderLinkSuggestionDto::lines).as("ürünle")
+                .containsExactlyInAnyOrder(
+                        tuple(delivered.getId(), List.of(line(fridge, 3, warehouseA, 2), line(fridge, 1, warehouseB, 0))),
+                        tuple(open.getId(), List.of(line(fridge, 1, warehouseB, 0))));
+    }
+
     @Test
     @DisplayName("Sipariş panelden teslim edilse de yoldaki plana söz verilmiş adet yeniden önerilmez")
     void unitsOnTheRoadAreNotOfferedAfterTheOrderIsDelivered() {
@@ -276,7 +299,7 @@ class OrderLinkSuggestionServiceTest extends OrderReservationFixture {
         assertThat(suggestions.suggest(withDelivered(requestFor(order)))).hasSize(1).first()
                 .extracting(OrderLinkSuggestionDto::lines).asList()
                 .containsExactly(new OrderLinkSuggestionDto.Line(
-                        fridge.getId(), "Buzdolabı", 2, warehouseB.getName()));
+                        fridge.getId(), "Buzdolabı", 2, warehouseB.getName(), 2));
     }
 
     @Test
@@ -416,7 +439,8 @@ class OrderLinkSuggestionServiceTest extends OrderReservationFixture {
         assertThat(suggestion.keySet()).map(Object::toString).containsExactlyInAnyOrder("orderId", "orderNumber",
                 "customerName", "status", "phoneMatches", "linkable", "blockReason", "lines");
         assertThat(((Map<?, ?>) ((List<?>) suggestion.get("lines")).get(0)).keySet()).map(Object::toString)
-                .containsExactlyInAnyOrder("productId", "productName", "remaining", "warehouseName");
+                .containsExactlyInAnyOrder("productId", "productName", "remaining", "warehouseName",
+                        "deductedByOrder");
         assertThat(body).doesNotContain("5559876543", "987 65 43");
         assertThat(request.toString()).doesNotContain("987");
     }
@@ -424,6 +448,12 @@ class OrderLinkSuggestionServiceTest extends OrderReservationFixture {
     private List<Integer> remaining(Order order) {
         return suggestions.suggest(requestFor(order)).stream()
                 .flatMap(found -> found.lines().stream()).map(OrderLinkSuggestionDto.Line::remaining).toList();
+    }
+
+    private static OrderLinkSuggestionDto.Line line(Product product, int remaining, Warehouse warehouse,
+                                                    int deductedByOrder) {
+        return new OrderLinkSuggestionDto.Line(
+                product.getId(), product.getName(), remaining, warehouse.getName(), deductedByOrder);
     }
 
     private void deliverFromPanel(Order order) {
