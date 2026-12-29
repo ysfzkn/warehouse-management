@@ -14,6 +14,12 @@ public record OrderLinkSuggestionDto(Long orderId, String orderNumber, String cu
                                      boolean phoneMatches, boolean linkable, String blockReason,
                                      List<Line> lines) {
 
-    /** Bir ürünün bir depodaki kalan adedi; ürün iki depodan ayrıldıysa iki satır olur. */
-    public record Line(Long productId, String productName, int remaining, String warehouseName) {}
+    /**
+     * Bir ürünün bir depodaki kalan adedi; ürün iki depodan ayrıldıysa iki satır olur.
+     *
+     * @param deductedByOrder kalan adedin, siparişin kendi tesliminde stoktan zaten düşmüş kısmı. Gerisi
+     *                        hâlâ ayrılmış durur: malı geri gelip yeniden ayrılmış siparişte ikisi birden olur
+     */
+    public record Line(Long productId, String productName, int remaining, String warehouseName,
+                       int deductedByOrder) {}
 }

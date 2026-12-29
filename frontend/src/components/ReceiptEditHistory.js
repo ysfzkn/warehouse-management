@@ -89,6 +89,16 @@ export function RevisionEntry({ entry }) {
         </div>
       )}
 
+      {(entry.paperSlipBefore || '') !== (entry.paperSlipAfter || '') && (
+        <div className="small mt-2">
+          <i className="fas fa-pen me-1 text-muted" aria-hidden="true"></i>
+          Elle fiş no:{' '}
+          <span className="text-decoration-line-through text-muted">{entry.paperSlipBefore || '—'}</span>
+          <i className="fas fa-arrow-right mx-2 text-muted" aria-hidden="true"></i>
+          <strong>{entry.paperSlipAfter || '—'}</strong>
+        </div>
+      )}
+
       <div className="table-responsive mt-2">
         <table className="table table-sm align-middle mb-0 small">
           <caption className="visually-hidden">

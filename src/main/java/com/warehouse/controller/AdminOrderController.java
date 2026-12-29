@@ -187,8 +187,8 @@ public class AdminOrderController {
     }
 
     /**
-     * Shipments dispatched with our own vehicle for this order. Empty for cargo orders —
-     * those are tracked through the cargo provider instead.
+     * Warehouse shipments linked to this order, whatever its delivery method. Shipments handled
+     * by the cargo provider are tracked there and are not listed here.
      */
     @GetMapping("/{id}/transfers")
     @org.springframework.transaction.annotation.Transactional(readOnly = true)

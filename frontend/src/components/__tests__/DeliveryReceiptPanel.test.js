@@ -99,3 +99,28 @@ describe('DeliveryReceiptPanel teslimatı tamamlama', () => {
     expect(receiver()).toBeDisabled();
   });
 });
+
+describe('DeliveryReceiptPanel elle fiş', () => {
+  const show = async (extra) => {
+    axios.get.mockResolvedValue({ status: 200, data: { ...receipt, paperSlipNo: 'A-12' } });
+    render(<DeliveryReceiptPanel transfer={{ id: 77, status: 'COMPLETED', ...extra }} isAdmin />);
+    await screen.findByText('DCM-7');
+  };
+
+  test('fiş no makbuz ayrıntısında yazar', async () => {
+    await show();
+    expect(screen.getByText('Elle Fiş No')).toBeInTheDocument();
+    expect(screen.getByText('A-12')).toBeInTheDocument();
+  });
+
+  test('iadesi olan makbuzun fiş nosu düzeltilebilir', async () => {
+    await show({ returnedQuantity: 1 });
+    expect(screen.getByRole('button', { name: /İçeriği Düzenle/ })).toBeEnabled();
+    expect(screen.queryByText(/İçerik düzenlenemez/)).not.toBeInTheDocument();
+  });
+
+  test('ileri tarihli makbuzda iade düzenlemeyi kapatır', async () => {
+    await show({ returnedQuantity: 1, scheduledDeliveryAt: '2026-12-20T10:00:00' });
+    expect(screen.getByRole('button', { name: /İçeriği Düzenle/ })).toBeDisabled();
+  });
+});

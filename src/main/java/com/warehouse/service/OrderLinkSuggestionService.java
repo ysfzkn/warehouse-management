@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -89,11 +90,12 @@ public class OrderLinkSuggestionService {
         this.shipmentItems = shipmentItems;
     }
 
+    /** @param reserved {@code units} içinden hâlâ ayrılmış duranlar; gerisi siparişin tesliminde düşmüştür */
     private record Candidate(Long orderId, boolean phoneMatches, LocalDateTime createdAt,
-                             List<LinkableUnits> units) {
+                             List<LinkableUnits> units, List<LinkableUnits> reserved) {
 
-        private Candidate withUnits(List<LinkableUnits> found) {
-            return new Candidate(orderId, phoneMatches, createdAt, found);
+        private Candidate withUnits(List<LinkableUnits> found, List<LinkableUnits> stillReserved) {
+            return new Candidate(orderId, phoneMatches, createdAt, found, stillReserved);
         }
     }
 
@@ -210,7 +212,8 @@ public class OrderLinkSuggestionService {
         }
         return orders.findAllWithCustomerByIds(List.of(orderId)).stream()
             .filter(order -> order.getStatus() == OrderStatus.DELIVERED)
-            .map(order -> candidate(order, phone, orderAllocations.deliveredUnits(List.of(orderId))))
+            .map(order -> candidate(order, phone, orderAllocations.deliveredUnits(List.of(orderId)),
+                orderAllocations.claimableUnits(orderAllocations.viewOpenSharesOfOrder(orderId))))
             .filter(candidate -> !candidate.units().isEmpty()).toList();
     }
 
@@ -221,7 +224,7 @@ public class OrderLinkSuggestionService {
         Map<Long, Order> byId = open.stream().map(OrderLinkSuggestionService::orderOf)
             .collect(Collectors.toMap(Order::getId, Function.identity(), (first, same) -> first));
         return byOrder(orderAllocations.claimableUnits(open)).entrySet().stream()
-            .map(entry -> candidate(byId.get(entry.getKey()), phone, entry.getValue())).toList();
+            .map(entry -> candidate(byId.get(entry.getKey()), phone, entry.getValue(), entry.getValue())).toList();
     }
 
     /**
@@ -233,7 +236,7 @@ public class OrderLinkSuggestionService {
         List<Candidate> ranked = orders.findDeliveredWithProducts(productIds).stream()
             .map(order -> new Candidate(order.getId(),
                 matches(phone, order.getCustomerPhone(), order.getShippingAddress()),
-                order.getCreatedAt(), List.of()))
+                order.getCreatedAt(), List.of(), List.of()))
             .sorted(MATCHING_THEN_NEWEST).toList();
         List<Candidate> found = new ArrayList<>();
         for (int from = 0; from < ranked.size() && found.size() < MAX_SUGGESTIONS; from += MAX_SUGGESTIONS) {
@@ -242,9 +245,14 @@ public class OrderLinkSuggestionService {
                     chunk.stream().map(Candidate::orderId).toList()).stream()
                 .filter(line -> productIds.contains(line.productId())).toList());
             chunk.stream().filter(candidate -> units.containsKey(candidate.orderId()))
-                .map(candidate -> candidate.withUnits(units.get(candidate.orderId()))).forEach(found::add);
+                .map(candidate -> candidate.withUnits(units.get(candidate.orderId()), List.of())).forEach(found::add);
         }
-        return found.stream().limit(MAX_SUGGESTIONS).toList();
+        if (found.isEmpty()) return found;
+        // Adetlerden sonra okunur: pay kaydı olmayan eski siparişin payı yukarıda yazılır.
+        Map<Long, List<LinkableUnits>> reserved = byOrder(
+            orderAllocations.claimableUnits(orderAllocations.viewOpenSharesOfProducts(productIds)));
+        return found.stream().limit(MAX_SUGGESTIONS).map(candidate -> candidate.withUnits(
+            candidate.units(), reserved.getOrDefault(candidate.orderId(), List.of()))).toList();
     }
 
     private List<OrderLinkSuggestionDto> toSuggestions(List<Candidate> candidates) {
@@ -261,10 +269,31 @@ public class OrderLinkSuggestionService {
             .collect(Collectors.toMap(Warehouse::getId, Warehouse::getName));
         return candidates.stream().filter(candidate -> ordersById.containsKey(candidate.orderId()))
             .map(candidate -> toSuggestion(ordersById.get(candidate.orderId()), candidate,
-                candidate.units().stream().map(line -> new OrderLinkSuggestionDto.Line(line.productId(),
-                    productNames.get(line.productId()), line.units(),
-                    warehouseNames.get(line.warehouseId()))).toList()))
+                toLines(candidate, productNames, warehouseNames)))
             .toList();
+    }
+
+    /**
+     * Teslimde düşmüş adet ürünün bütün depolarında birlikte sayılır, çünkü makbuz da onu depoya
+     * bakmadan karşılar. Olduğundan fazla yazılsaydı form, stoktan düşecek mala "düşmüştü" derdi.
+     */
+    private static List<OrderLinkSuggestionDto.Line> toLines(Candidate candidate, Map<Long, String> productNames,
+                                                             Map<Long, String> warehouseNames) {
+        Map<Long, Integer> deductedLeft = new HashMap<>();
+        candidate.units().forEach(line -> deductedLeft.merge(line.productId(), line.units(), Integer::sum));
+        candidate.reserved().forEach(line -> deductedLeft.merge(line.productId(), -line.units(), Integer::sum));
+        List<OrderLinkSuggestionDto.Line> lines = new ArrayList<>();
+        for (LinkableUnits line : candidate.units()) {
+            int reservedHere = candidate.reserved().stream()
+                .filter(other -> other.productId().equals(line.productId())
+                    && other.warehouseId().equals(line.warehouseId()))
+                .mapToInt(LinkableUnits::units).sum();
+            int deducted = Math.max(0, Math.min(deductedLeft.get(line.productId()), line.units() - reservedHere));
+            deductedLeft.merge(line.productId(), -deducted, Integer::sum);
+            lines.add(new OrderLinkSuggestionDto.Line(line.productId(), productNames.get(line.productId()),
+                line.units(), warehouseNames.get(line.warehouseId()), deducted));
+        }
+        return lines;
     }
 
     private static OrderLinkSuggestionDto toSuggestion(Order order, Candidate candidate,
@@ -279,10 +308,11 @@ public class OrderLinkSuggestionService {
         return order.getCustomer().getFirstName() + " " + order.getCustomer().getLastName();
     }
 
-    private static Candidate candidate(Order order, String phone, List<LinkableUnits> units) {
+    private static Candidate candidate(Order order, String phone, List<LinkableUnits> units,
+                                       List<LinkableUnits> reserved) {
         return new Candidate(order.getId(),
             matches(phone, order.getCustomer().getPhone(), order.getShippingAddressSnapshot()),
-            order.getCreatedAt(), units);
+            order.getCreatedAt(), units, reserved);
     }
 
     /** Malı alan kişi hesabın sahibi olmayabilir; teslimat adresindeki telefon da sayılır. */

@@ -3,9 +3,12 @@ import axios from 'axios';
 import { PastCustomerPicker } from './TransferPeoplePicker';
 import WarehouseStockPicker from './WarehouseStockPicker';
 import OrderLinkPicker from './handover/OrderLinkPicker';
+import PaperSlipFields from './handover/PaperSlipFields';
+import SlipStockChoice, { CorrectionsLoadError } from './handover/SlipStockChoice';
 import ShortageConfirmDialog from './handover/ShortageConfirmDialog';
 import StockReservationBreakdown from './StockReservationBreakdown';
 import useOrderLink from '../hooks/useOrderLink';
+import useSlipStock from '../hooks/useSlipStock';
 import {
   extractPhoneDigits,
   formatPhoneForSubmit,
@@ -17,10 +20,16 @@ import { toTitleCaseTr } from '../utils/name';
 import {
   allowsShortage,
   availableAfterClaim,
-  claimsInWarehouse,
+  duplicateSlipMessage,
   isFromRow,
+  isSlipDecisionRequired,
+  lineIdOf,
+  planLines,
+  reservedClaimsInWarehouse,
   shortagesOf,
+  slipNoProblem,
   toAcknowledgements,
+  unitsDeductedByOrder,
   unitsShort,
   unopenedRow,
 } from '../utils/handover';
@@ -87,8 +96,13 @@ const emptyForm = () => ({
   // Boş bırakılırsa (mod = now) akış eskisi gibi: mal çıkar, stok o an düşer.
   deliveryMode: 'now',
   scheduledDeliveryAt: defaultScheduledAt(),
+  // Elle fiş sonradan giriliyor; kutu işaretliyken çıkış tarihi bugünü varsaymaz.
+  fromSlip: false,
+  paperSlipNo: '',
   notes: '',
 });
+
+const toRequestDate = (localInput) => (localInput ? `${localInput}:00` : null);
 
 export default function ServiceHandoverModal({ onClose }) {
   const [form, setForm] = useState(emptyForm);
@@ -107,14 +121,27 @@ export default function ServiceHandoverModal({ onClose }) {
   const [pickedStock, setPickedStock] = useState(null);
   const [reservationStock, setReservationStock] = useState(null);
   const [decisionMissed, setDecisionMissed] = useState(false);
+  const [stockChoiceMissed, setStockChoiceMissed] = useState(false);
   // Sunucunun onay beklediği eksikler; doluyken soru penceresi açıktır.
   const [shortages, setShortages] = useState(null);
   const orderPickerRef = useRef(null);
+  const itemsRef = useRef(null);
   const saveButtonRef = useRef(null);
 
   const set = (field, value) => {
     setForm((prev) => ({ ...prev, [field]: value }));
     setFieldErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev));
+  };
+
+  /** Mal çoktan çıkmıştır: tarih fişten yazılır, teslimat ileri tarihli olamaz. */
+  const toggleSlip = (fromSlip) => {
+    setForm((prev) => ({
+      ...prev,
+      fromSlip,
+      deliveryMode: 'now',
+      handedOverAt: fromSlip ? '' : toLocalInput(new Date()),
+    }));
+    setFieldErrors((prev) => ({ ...prev, handedOverAt: undefined, paperSlipNo: undefined }));
   };
 
   useEffect(() => {
@@ -166,16 +193,29 @@ export default function ServiceHandoverModal({ onClose }) {
   // sipariş seçildikten sonra makbuza eklenebilir.
   const linkProductIds = items.map((item) => item.productId);
   if (pickedStock?.product?.id != null) linkProductIds.push(pickedStock.product.id);
-  const orderLink = useOrderLink(linkProductIds, form.customerPhone);
+  const orderLink = useOrderLink(linkProductIds, form.customerPhone, form.fromSlip);
   const linkedOrder = orderLink.suggestions.find((s) => s.orderId === orderLink.selection?.orderId);
+  const slipStock = useSlipStock({
+    warehouseId: form.fromSlip ? form.sourceWarehouseId : null,
+    handedOverAt: toRequestDate(form.handedOverAt),
+    productIds: items.map((item) => item.productId),
+  });
+  const lines = planLines(items, unitsDeductedByOrder(linkedOrder), slipStock);
 
   /** Verilen kalemlerden sonra satırda kalan; bağlanan siparişin payı da sayılır, eksi olabilir. */
-  const remainingAfter = (stock, lines) =>
-    availableAfterClaim(stock, lines, claimsInWarehouse(linkedOrder, stock.warehouse?.name));
+  const remainingAfter = (stock, others, order = linkedOrder) =>
+    availableAfterClaim(
+      stock,
+      others.map((line) => ({ ...line, quantity: line.leaving })),
+      reservedClaimsInWarehouse(order, stock.warehouse?.name)
+    );
 
+  // Elle fişin malı stoktan zaten düşmüş olabilir; bu ancak kalem eklenip düzeltmesi ya da siparişi
+  // görülünce belli olur. Emanet deponun sınırı bu yüzden seçerken değil, kalemde aranır.
+  const canExceed = shortageAllowed || form.fromSlip;
   const availableFor = (stock) => {
-    const remaining = remainingAfter(stock, items);
-    return shortageAllowed ? remaining : Math.max(0, remaining);
+    const remaining = remainingAfter(stock, lines);
+    return canExceed ? remaining : Math.max(0, remaining);
   };
 
   /** Kalemin aldığı satır; stoklar okunamadıysa bilinmez. */
@@ -226,6 +266,13 @@ export default function ServiceHandoverModal({ onClose }) {
         errors.scheduledDeliveryAt = 'Teslim tarihi gelecekte olmalı.';
       }
     }
+    if (form.fromSlip) {
+      errors.paperSlipNo = slipNoProblem(form.paperSlipNo);
+      if (!form.handedOverAt) errors.handedOverAt = 'Fişteki çıkış tarihini ve saatini girin.';
+      else if (new Date(form.handedOverAt).getTime() > Date.now()) {
+        errors.handedOverAt = 'Fişteki çıkış tarihi gelecekte olamaz.';
+      }
+    }
     // Teslim eden ve teslim alan bilerek zorunlu değil: kâğıt tezgâhta, kurye beklerken
     // basılıyor ve iki imza bloğu çoğu zaman elle dolduruluyor. Boş bırakılırsa makbuz
     // o alanlara yazmak için çizgi basıyor.
@@ -236,7 +283,7 @@ export default function ServiceHandoverModal({ onClose }) {
       errors.handoverToPhone = 'Telefonu tam girin ya da boş bırakın.';
     }
     setFieldErrors(errors);
-    if (Object.keys(errors).length > 0) {
+    if (Object.values(errors).some(Boolean)) {
       setError('Eksik alanlar var, lütfen kontrol edin.');
       return false;
     }
@@ -256,8 +303,11 @@ export default function ServiceHandoverModal({ onClose }) {
   const save = async (acknowledgedShortages) => {
     setLoading(true);
     setError('');
-    const link = await orderLink.settle();
-    const problem = orderLinkProblem(link);
+    const [link, settledStock] = await Promise.all([orderLink.settle(), slipStock.settle()]);
+    const order = link?.suggestions.find((s) => s.orderId === link.selection?.orderId);
+    const planned = planLines(items, unitsDeductedByOrder(order), settledStock);
+    const problem =
+      orderLinkProblem(link, order) || slipStockProblem(planned) || consignmentProblem(planned, order);
     if (problem) {
       setShortages(null);
       setError(problem);
@@ -278,16 +328,19 @@ export default function ServiceHandoverModal({ onClose }) {
         customerAddress: form.customerAddress.trim(),
         orderId: link.selection?.orderId ?? null,
         orderLinkDeclined: Boolean(link.selection?.declined),
-        handedOverAt: form.handedOverAt ? `${form.handedOverAt}:00` : null,
+        // Kutu işaretli değilken null: boş metin, fişi olmayan çıkışı numarasız fiş sayardı.
+        paperSlipNo: form.fromSlip ? form.paperSlipNo.trim() : null,
+        handedOverAt: toRequestDate(form.handedOverAt),
         // Alanın dolu olması akışı değiştiriyor: stok düşmez, rezerve edilir ve teslim
         // gününde düşer. Mod "şimdi" iken null gitmeli — boş metin gönderilse sunucu
         // planlı çıkış kurardı.
-        scheduledDeliveryAt: scheduled && form.scheduledDeliveryAt ? `${form.scheduledDeliveryAt}:00` : null,
+        scheduledDeliveryAt: scheduled ? toRequestDate(form.scheduledDeliveryAt) : null,
         notes: form.notes.trim() || null,
-        items: items.map((item) => ({
-          stockId: item.stockId,
-          productId: item.productId,
-          quantity: item.quantity,
+        items: planned.map((line) => ({
+          stockId: line.stockId,
+          productId: line.productId,
+          quantity: line.quantity,
+          ...(form.fromSlip && { stockDecision: line.stockDecision }),
         })),
         acknowledgedShortages,
       });
@@ -305,7 +358,12 @@ export default function ServiceHandoverModal({ onClose }) {
       if (e?.response?.data?.errorCode === ORDER_LINK_DECISION_REQUIRED) {
         requestDecision();
         await orderLink.askForDecision();
-      } else if (link.selection?.orderId && e?.response?.status === 400) {
+      } else if (isSlipDecisionRequired(e)) {
+        requestStockChoice();
+        await Promise.all([refreshAvailability(), slipStock.reload()]);
+      } else if (duplicateSlipMessage(e)) {
+        setFieldErrors((prev) => ({ ...prev, paperSlipNo: duplicateSlipMessage(e) }));
+      } else if ((link.selection?.orderId || form.fromSlip) && e?.response?.status === 400) {
         // Form açıkken sipariş iptal ya da teslim edilmiş olabilir; rezerve de değişmiştir.
         await refreshAvailability();
       }
@@ -328,14 +386,39 @@ export default function ServiceHandoverModal({ onClose }) {
     orderPickerRef.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
   };
 
+  const requestStockChoice = () => {
+    setStockChoiceMissed(true);
+    itemsRef.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  };
+
+  /** Kaydı durduran stok seçimi; yoksa boş. */
+  const slipStockProblem = (planned) => {
+    if (!planned.some((line) => line.undecided)) return '';
+    requestStockChoice();
+    return 'Stoğu elle değişmiş ürünlerde stoktan düşülsün mü, seçin.';
+  };
+
+  /** Emanet depoda satırda kalanı aşan ve stoktan düşecek kalem kaydı durdurur; yoksa boş. */
+  const consignmentProblem = (planned, order) => {
+    const exceeds = (line) => {
+      const row = rowOf(line);
+      const others = planned.filter((other) => other !== line);
+      return row && unitsShort(remainingAfter(row, others, order), line.leaving) > 0;
+    };
+    if (shortageAllowed || !planned.some(exceeds)) return '';
+    // Mal bu arada gelmiş olabilir; sınır eski listeyle aranmaya devam etmesin.
+    loadStocks(form.sourceWarehouseId);
+    itemsRef.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    return 'Emanet depoda satırda kalandan fazla adet düşülemez. İşaretli ürünün adedini kontrol edin.';
+  };
+
   /** Kaydı durduran sipariş sorunu; yoksa boş. */
-  const orderLinkProblem = (link) => {
+  const orderLinkProblem = (link, order) => {
     if (!link) return 'Kaydederken bilgiler değişti. Kontrol edip yeniden kaydedin.';
     if (link.needsDecision) {
       requestDecision();
       return 'Makbuzun hangi siparişe ait olduğunu seçin.';
     }
-    const order = link.suggestions.find((s) => s.orderId === link.selection?.orderId);
     const coversAnItem = order?.lines.some((line) => items.some((item) => item.productId === line.productId));
     if (order && !coversAnItem) {
       return 'Seçtiğiniz siparişin ürünü makbuzda yok. Ürünü ekleyin ya da "Siparişe bağlama" seçin.';
@@ -461,7 +544,7 @@ export default function ServiceHandoverModal({ onClose }) {
               ) : (
                 <div className="alert alert-info py-2 px-3 small">
                   <i className="fas fa-info-circle me-1"></i>
-                  Ürünler stoktan düşüldü. Taşıyıcı belli olduğunda sevkiyat detayından{' '}
+                  {describeExit(result.transfer)} Taşıyıcı belli olduğunda sevkiyat detayından{' '}
                   <strong>Taşıyıcı Bilgisi Gir</strong> ile kaydedin —{' '}
                   <strong>yeni bir sevkiyat oluşturmayın</strong>, stok ikinci kez düşer.
                 </div>
@@ -557,8 +640,11 @@ export default function ServiceHandoverModal({ onClose }) {
                     key: 'scheduled',
                     icon: 'fa-calendar-day',
                     title: 'İleri tarihli teslimat',
-                    desc: 'Makbuz bugün, teslim ileri bir tarihte',
+                    desc: form.fromSlip
+                      ? 'Elle fişi olan mal zaten çıkmıştır'
+                      : 'Makbuz bugün, teslim ileri bir tarihte',
                     accent: '#b45309',
+                    disabled: form.fromSlip,
                   },
                 ].map((option) => {
                   const active = form.deliveryMode === option.key;
@@ -575,6 +661,7 @@ export default function ServiceHandoverModal({ onClose }) {
                           backgroundColor: active ? `${option.accent}12` : undefined,
                         }}
                         aria-pressed={active}
+                        disabled={option.disabled}
                         onClick={() => set('deliveryMode', option.key)}
                       >
                         <div
@@ -604,8 +691,17 @@ export default function ServiceHandoverModal({ onClose }) {
                 <div className="alert alert-warning py-2 px-3 small d-flex align-items-start gap-2">
                   <i className="fas fa-triangle-exclamation mt-1"></i>
                   <span>
-                    Bu işlem ürünleri <strong>hemen stoktan düşer</strong> ve tek nüshalık bir makbuz basar.
-                    Şoför ve plaka sonradan aynı kayda işlenir; ikinci bir sevkiyat açmayın.
+                    {form.fromSlip ? (
+                      <>
+                        Ürünler kaydedince <strong>stoktan düşer</strong>. Stok bu arada elle düzeltildiyse ya
+                        da sipariş teslim edildiyse ürünün altında ayrıca yazar.
+                      </>
+                    ) : (
+                      <>
+                        Bu işlem ürünleri <strong>hemen stoktan düşer</strong> ve tek nüshalık bir makbuz
+                        basar. Şoför ve plaka sonradan aynı kayda işlenir; ikinci bir sevkiyat açmayın.
+                      </>
+                    )}
                   </span>
                 </div>
               )}
@@ -627,6 +723,13 @@ export default function ServiceHandoverModal({ onClose }) {
                 <>
                   {/* ── Çıkış ── */}
                   <h6 className="text-uppercase text-muted small fw-bold mt-1 mb-2">Çıkış</h6>
+                  <PaperSlipFields
+                    checked={form.fromSlip}
+                    onToggle={toggleSlip}
+                    slipNo={form.paperSlipNo}
+                    onSlipNoChange={(value) => set('paperSlipNo', value)}
+                    error={fieldErrors.paperSlipNo}
+                  />
                   <div className="row g-3">
                     <div className="col-md-6">
                       <label className="form-label small mb-1" htmlFor="handover-source-warehouse">
@@ -636,7 +739,11 @@ export default function ServiceHandoverModal({ onClose }) {
                         id="handover-source-warehouse"
                         className={`form-select ${invalid('sourceWarehouseId')}`}
                         value={form.sourceWarehouseId}
-                        onChange={(e) => set('sourceWarehouseId', e.target.value)}
+                        onChange={(e) => {
+                          set('sourceWarehouseId', e.target.value);
+                          // Aynı fiş no yalnızca aynı depoda yinelenemez.
+                          setFieldErrors((prev) => ({ ...prev, paperSlipNo: undefined }));
+                        }}
                       >
                         <option value="">Seçiniz…</option>
                         {warehouses.map((w) => (
@@ -652,16 +759,24 @@ export default function ServiceHandoverModal({ onClose }) {
                       {/* Planlı çıkışta bu alan malın çıktığı an değil, kâğıdın kesildiği an.
                         Etiketin değişmesi şart: "Çıkış Tarihi" yazarken bugünü göstermesi,
                         mal hâlâ depodayken çıkmış gibi okunuyordu. */}
-                      <label className="form-label small mb-1">
+                      <label className="form-label small mb-1" htmlFor="handover-date">
                         {scheduled ? 'Belge Tarihi' : 'Çıkış Tarihi'}
+                        {form.fromSlip && <span className="text-danger"> *</span>}
                       </label>
                       <input
+                        id="handover-date"
                         type="datetime-local"
-                        className="form-control"
+                        className={`form-control ${invalid('handedOverAt')}`}
                         max={toLocalInput(new Date())}
                         value={form.handedOverAt}
                         onChange={(e) => set('handedOverAt', e.target.value)}
                       />
+                      <div className="invalid-feedback">{fieldErrors.handedOverAt}</div>
+                      {form.fromSlip && (
+                        <div className="form-text">
+                          Fişte saat yoksa günün başını girin; aynı gün yapılan stok düzeltmesi de sorulur.
+                        </div>
+                      )}
                     </div>
                     {scheduled && (
                       <div className="col-12">
@@ -807,7 +922,7 @@ export default function ServiceHandoverModal({ onClose }) {
                       disabled={!form.sourceWarehouseId}
                       availableFor={availableFor}
                       canSelect={(stock) => availableFor(stock) > 0 || stock.reservedQuantity > 0}
-                      allowShortage={shortageAllowed}
+                      allowShortage={canExceed}
                       onSearchMissing={shortageAllowed && stocksRead ? searchMissing : undefined}
                       warehouseId={form.sourceWarehouseId}
                       locked={loading}
@@ -816,8 +931,10 @@ export default function ServiceHandoverModal({ onClose }) {
                       onShowReservations={setReservationStock}
                     />
 
+                    {slipStock.error && <CorrectionsLoadError onRetry={slipStock.reload} />}
+
                     {items.length > 0 && (
-                      <div className="table-responsive mt-3">
+                      <div className="table-responsive mt-3" ref={itemsRef}>
                         <table className="table table-sm align-middle mb-0">
                           <thead className="table-light">
                             <tr>
@@ -829,8 +946,8 @@ export default function ServiceHandoverModal({ onClose }) {
                             </tr>
                           </thead>
                           <tbody>
-                            {items.map((item, index) => (
-                              <tr key={item.stockId ?? `product-${item.productId}`}>
+                            {lines.map((item, index) => (
+                              <tr key={lineIdOf(item)}>
                                 <td>
                                   <div className="fw-semibold">{item.name}</div>
                                   {item.sku && <small className="text-muted">{item.sku}</small>}
@@ -839,13 +956,25 @@ export default function ServiceHandoverModal({ onClose }) {
                                     availableOn={(row) =>
                                       remainingAfter(
                                         row,
-                                        items.filter((i) => i !== item)
+                                        lines.filter((line) => line !== item)
                                       )
                                     }
-                                    quantity={item.quantity}
+                                    quantity={item.leaving}
                                     shortageAllowed={shortageAllowed}
                                     onShowReservations={setReservationStock}
                                   />
+                                  {form.fromSlip && (
+                                    <SlipStockChoice
+                                      line={item}
+                                      lineId={lineIdOf(item)}
+                                      corrections={slipStock.correctionsOf(item.productId)}
+                                      onChoose={(value) =>
+                                        slipStock.choose(lineIdOf(item), item.productId, value)
+                                      }
+                                      invalid={stockChoiceMissed && item.undecided}
+                                      disabled={loading}
+                                    />
+                                  )}
                                 </td>
                                 <td className="text-center">{item.quantity}</td>
                                 <td className="text-end">
@@ -885,6 +1014,7 @@ export default function ServiceHandoverModal({ onClose }) {
                         required={orderLink.needsDecision}
                         selectionDropped={orderLink.selectionDropped}
                         invalid={decisionMissed && orderLink.needsDecision}
+                        includesDelivered={form.fromSlip}
                       />
                     </div>
                   )}
@@ -947,6 +1077,19 @@ export default function ServiceHandoverModal({ onClose }) {
     </div>
   );
 }
+
+/** Kaydın stoğa ne yaptığı; teslimde düşmüş ya da yalnızca makbuza yazılmış adet yeniden düşmez. */
+const describeExit = (transfer) => {
+  const recorded = (transfer?.items || []).reduce(
+    (sum, item) => sum + (item.deductedByOrder || 0) + (item.untouchedQuantity || 0),
+    0
+  );
+  if (recorded === 0) return 'Ürünler stoktan düşüldü.';
+  const total = transfer.items.reduce((sum, item) => sum + item.quantity, 0);
+  return recorded === total
+    ? 'Ürünler yalnızca makbuza yazıldı, stok değişmedi.'
+    : `${total - recorded} adet stoktan düşüldü, ${recorded} adet yalnızca makbuza yazıldı.`;
+};
 
 /** Kalem satırdakinden fazlaysa uyarır. Sipariş bağlantısı düşünce de kendiliğinden belirir. */
 function LineShortage({ row, availableOn, quantity, shortageAllowed, onShowReservations }) {

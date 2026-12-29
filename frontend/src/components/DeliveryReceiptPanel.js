@@ -292,7 +292,7 @@ export default function DeliveryReceiptPanel({
     setShowHistory(true);
     setHistoryVersion((v) => v + 1);
     setError('');
-    setNotice('Çıkış içeriği güncellendi, stok farkı işlendi.');
+    setNotice('Çıkış makbuzu güncellendi.');
     if (onChanged) onChanged();
     // Detay modalindeki ürün listesi ve depo adı da bu yanıtla tazeleniyor.
     if (result?.transfer && onTransferChanged) onTransferChanged(result.transfer);
@@ -631,7 +631,8 @@ export default function DeliveryReceiptPanel({
                 // Pasif düğme title göstermiyor; açıklama sarmalayıcıda duruyor.
                 <span
                   title={
-                    contentsEditBlocked || 'Çıkış deposunu ve ürünleri düzeltir; stok farkı otomatik işlenir.'
+                    contentsEditBlocked ||
+                    'Çıkış deposunu, ürünleri ve elle fiş numarasını düzeltir; stok farkı otomatik işlenir.'
                   }
                 >
                   <button
@@ -900,6 +901,12 @@ export default function DeliveryReceiptPanel({
                 )}
               </div>
             </div>
+            {receipt.paperSlipNo && (
+              <div className="col-sm-6 col-lg-3">
+                <div className="text-muted">Elle Fiş No</div>
+                <div className="fw-semibold text-break">{receipt.paperSlipNo}</div>
+              </div>
+            )}
             {/* Kapanmış planlı teslimatta iki tarih birlikte okunmalı: planlanan ve
                 gerçekleşen. Gecikme ancak ikisi yan yanayken görünür. */}
             {receipt.scheduledDeliveryAt && (

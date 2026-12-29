@@ -4,6 +4,8 @@ import com.warehouse.constants.BusinessMessages;
 import com.warehouse.controller.AdminOrderController;
 import com.warehouse.dto.AcknowledgedShortage;
 import com.warehouse.dto.HandoverContentsUpdateRequest;
+import com.warehouse.dto.OrderLinkSuggestionDto;
+import com.warehouse.dto.OrderLinkSuggestionRequest;
 import com.warehouse.dto.ServiceHandoverRequest;
 import com.warehouse.dto.TransferReturnRequest;
 import com.warehouse.dto.admin.OrderStatusUpdateRequest;
@@ -69,6 +71,7 @@ class PaperSlipStockDecisionTest extends OrderReservationFixture {
     @Autowired private StockService stockService;
     @Autowired private AdminOrderController adminOrders;
     @Autowired private TransactionTemplate transactions;
+    @Autowired private OrderLinkSuggestionService orderSuggestions;
 
     @MockBean private NotificationDispatchService customerNotifications;
     @MockBean private CargoApiService cargo;
@@ -540,6 +543,59 @@ class PaperSlipStockDecisionTest extends OrderReservationFixture {
         giveBack(id, 1, null);
 
         assertStock(washer, 4, 0);
+    }
+
+    // ─── Emanet depo: satır eksiye düşemez, ama malı zaten düşülmüş olabilir ─
+
+    @Test
+    @DisplayName("Emanet satır elle 0'a indirilmişse fiş yalnızca makbuza yazılır, stoktan düşülemez")
+    void aConsignedRowCorrectedToZeroMayBeRecordOnly() {
+        Stock consigned = consignedRow(product("Klima"), 2);
+        correct(consigned, 2);
+        isRefused(() -> enter(null, line(consigned, 2, DEDUCT)), ErrorCode.INSUFFICIENT_STOCK);
+
+        Long id = enter(null, line(consigned, 2, RECORD_ONLY));
+
+        assertStock(consigned, 0, 0);
+        assertThat(units(id, "untouched_quantity")).containsExactly(2);
+        assertThat(units(id, "shortage_quantity")).containsExactly(0);
+        transferService.deleteTransfer(id, "kod");
+        assertStock(consigned, 0, 0);
+    }
+
+    @Test
+    @DisplayName("Emanet satır elle 0'a indirilmişse ürün, düzeltmede de yalnızca makbuza yazılarak eklenir")
+    void aConsignedRowCorrectedToZeroMayBeAddedAsRecordOnly() {
+        Stock consigned = consignedRow(product("Klima"), 2);
+        Long id = enter(null, line(washer, 1));
+        correct(consigned, 2);
+        isRefused(() -> edit(id, warehouseA, line(washer, 1), line(consigned, 2, DEDUCT)),
+                ErrorCode.INSUFFICIENT_STOCK);
+
+        edit(id, warehouseA, line(washer, 1), line(consigned, 2, RECORD_ONLY));
+
+        assertStock(washer, 4, 0);
+        assertStock(consigned, 0, 0);
+        assertThat(units(id, "untouched_quantity")).containsExactly(0, 2);
+    }
+
+    @Test
+    @DisplayName("Emanetteki malı panelden teslim edilmiş siparişin fişi, rafta mal kalmasa da siparişin adedine çıkar")
+    void theSlipOfADeliveredConsignedOrderCanBeRaisedToItsUnits() {
+        Stock consigned = consignedRow(product("Klima"), 3);
+        jdbc.update("UPDATE stocks SET reserved_quantity = 3 WHERE id = ?", consigned.getId());
+        Order order = order(ayse, OrderStatus.PREPARING, share(consigned, 3));
+        deliverFromPanel(order);
+        Long id = enter(order, line(consigned, 2));
+        assertStock(consigned, 0, 0);
+        assertThat(offeredToTheEditForm(order)).as("formun sınıra ekleyeceği adet").containsExactly(1);
+
+        edit(id, warehouseA, line(consigned, 3));
+
+        assertStock(consigned, 0, 0);
+        assertThat(units(id, "deducted_by_order")).containsExactly(3);
+        assertThat(offeredToTheEditForm(order)).isEmpty();
+        isRefused(() -> edit(id, warehouseA, line(consigned, 4)), ErrorCode.INSUFFICIENT_STOCK);
     }
 
     // ─── Fişin siparişi zaten teslim edildiyse ───────────────────────────────
@@ -1224,6 +1280,15 @@ class PaperSlipStockDecisionTest extends OrderReservationFixture {
     }
 
     // ─── Okuma ───────────────────────────────────────────────────────────────
+
+    /** Düzeltme formunun sorduğu: siparişin tesliminde düşmüş, hiçbir makbuza yazılmamış adetler. */
+    private List<Integer> offeredToTheEditForm(Order order) {
+        OrderLinkSuggestionRequest request = new OrderLinkSuggestionRequest();
+        request.setOrderId(order.getId());
+        request.setIncludeDelivered(true);
+        return orderSuggestions.suggest(request).stream().flatMap(found -> found.lines().stream())
+                .map(OrderLinkSuggestionDto.Line::deductedByOrder).toList();
+    }
 
     private static void isRefused(ThrowingCallable action, ErrorCode expected) {
         assertThatThrownBy(action).isInstanceOfSatisfying(WarehouseManagementException.class,

@@ -22,11 +22,17 @@ const INITIAL = {
 /**
  * Makbuzun bağlanacağı sipariş: seçilen ürünleri ayırmış siparişleri getirir, kullanıcının
  * kararını tutar ve kararın dayandığı ürün ya da telefon değişince onu gözden geçirir.
+ *
+ * @param includeDelivered elle fiş, çoktan teslim edilmiş siparişe de ait olabilir
  */
-export default function useOrderLink(productIds, phone) {
+export default function useOrderLink(productIds, phone, includeDelivered = false) {
   // Yarım telefon hiçbir siparişle eşleşmez; her tuşta yeniden sormamak için boş sayılır.
   const customerPhone = formatPhoneForSubmit(phone) || null;
-  const key = JSON.stringify([[...new Set(productIds)].sort((a, b) => a - b), customerPhone]);
+  const key = JSON.stringify([
+    [...new Set(productIds)].sort((a, b) => a - b),
+    customerPhone,
+    includeDelivered,
+  ]);
 
   const [state, setState] = useState(INITIAL);
   // Kaydetme, öneriler gelince güncel kararı görmeli; kapanıştaki `state` o an eskidir.
@@ -42,7 +48,7 @@ export default function useOrderLink(productIds, phone) {
 
   const load = useCallback(() => {
     const current = ++request.current;
-    const [ids, requestedPhone] = JSON.parse(key);
+    const [ids, requestedPhone, withDelivered] = JSON.parse(key);
     const run = async () => {
       if (ids.length === 0) {
         // Karar durur: depo değişince ürünler yeniden eklenir, geçerliliğine o zaman bakılır.
@@ -54,6 +60,7 @@ export default function useOrderLink(productIds, phone) {
         const res = await axios.post('/api/stock-transfers/order-suggestions', {
           productIds: ids,
           customerPhone: requestedPhone,
+          includeDelivered: withDelivered || undefined,
         });
         if (current !== request.current) return;
         const suggestions = Array.isArray(res.data) ? res.data : [];

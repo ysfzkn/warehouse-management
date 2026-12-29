@@ -56,6 +56,7 @@ class StockTransferMapperTest {
         transferItem.setProduct(product);
         transferItem.setQuantity(50);
         transferItem.setOrderQuantity(20);
+        transferItem.setDeductedByOrder(8);
         transferItem.setUntouchedQuantity(5);
 
         stockTransfer = new StockTransfer();
@@ -146,6 +147,11 @@ class StockTransferMapperTest {
     @Test
     void theShareTakenFromTheOrderIsShown() {
         assertEquals(20, mapper.toDto(stockTransfer).getItems().get(0).getOrderQuantity());
+    }
+
+    @Test
+    void unitsDeductedWhenTheOrderWasDeliveredAreShown() {
+        assertEquals(8, mapper.toDto(stockTransfer).getItems().get(0).getDeductedByOrder());
     }
 
     @Test

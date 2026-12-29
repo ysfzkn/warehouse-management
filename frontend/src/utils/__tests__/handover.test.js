@@ -1,12 +1,19 @@
 import {
+  DEDUCT,
+  RECORD_ONLY,
   allowsShortage,
   availableAfterClaim,
   claimsInWarehouse,
   keepSelection,
   needsOrderDecision,
   ordersHolding,
+  planCorrection,
+  planLines,
+  reservedClaimsInWarehouse,
   shortagesOf,
+  slipNoProblem,
   toAcknowledgements,
+  unitsDeductedByOrder,
   unitsHeld,
   unitsShort,
   unopenedRow,
@@ -166,4 +173,140 @@ describe('eksik', () => {
     expect(unitsHeld(shortage({ onShelf: 1, available: 1 }))).toBe(0);
     expect(unitsHeld(shortage({ onShelf: 0, available: -3 }))).toBe(0);
   });
+});
+
+describe('siparişin tesliminde düşmüş adet', () => {
+  const lines = [
+    { productId: 5, remaining: 3, warehouseName: 'Merkez', deductedByOrder: 2 },
+    { productId: 5, remaining: 1, warehouseName: 'Şube', deductedByOrder: 1 },
+  ];
+
+  test('ayrılmış mal sayılmaz, ürün başına bütün depolar toplanır', () => {
+    expect(reservedClaimsInWarehouse({ lines }, 'Merkez')).toEqual({ 5: 1 });
+    expect(unitsDeductedByOrder({ lines })).toEqual({ 5: 3 });
+    expect(unitsDeductedByOrder(undefined)).toEqual({});
+  });
+
+  test('malı düşmüş sipariş, eksik ürünü ayırmış görünmez', () => {
+    const held = [order(1, { lines: [lines[1]] }), order(2, { lines: [lines[0]] })];
+    expect(ordersHolding({ productId: 5, warehouseName: 'Şube' }, held)).toEqual([]);
+    expect(ordersHolding({ productId: 5, warehouseName: 'Merkez' }, held)).toMatchObject([
+      { orderId: 2, units: 1 },
+    ]);
+  });
+});
+
+describe('planLines', () => {
+  const slip = (decisions = {}, corrected = [5]) => ({
+    decisionOf: (lineId) => decisions[lineId] || null,
+    correctionsOf: (productId) => (corrected.includes(productId) ? [{ productId }] : []),
+  });
+  const line = (stockId, quantity) => ({ stockId, productId: 5, quantity });
+
+  test('tamamı teslimde düşmüş ürün kilitlidir, sorulmaz ve stoktan düşmez', () => {
+    expect(planLines([line(10, 1), line(11, 1)], { 5: 2 }, slip())).toMatchObject([
+      { locked: true, stockDecision: RECORD_ONLY, undecided: false, leaving: 0 },
+      { locked: true, stockDecision: RECORD_ONLY, undecided: false, leaving: 0 },
+    ]);
+  });
+
+  test('bir kısmı düşmüşse seçim kullanıcınındır', () => {
+    expect(planLines([line(10, 3)], { 5: 2 }, slip())).toMatchObject([
+      { locked: false, undecided: true, deductedByOrder: 2, leaving: 1 },
+    ]);
+    expect(planLines([line(10, 3)], { 5: 2 }, slip({}, []))).toMatchObject([
+      { undecided: false, leaving: 1 },
+    ]);
+  });
+
+  test('düşmüş adet önce stoktan düşecek kaleme sayılır', () => {
+    const decisions = slip({ 10: RECORD_ONLY, 11: DEDUCT });
+    expect(planLines([line(10, 2), line(11, 2)], { 5: 2 }, decisions)).toMatchObject([
+      { deductedByOrder: 0, leaving: 0 },
+      { deductedByOrder: 2, leaving: 0 },
+    ]);
+  });
+});
+
+describe('planCorrection', () => {
+  const written = (quantity, extra) => ({
+    original: true,
+    productId: 5,
+    originalQuantity: 2,
+    quantity,
+    ...extra,
+  });
+  const plan = (line, sameWarehouse = true, decision = null) =>
+    planCorrection([line], sameWarehouse, () => decision)[0];
+
+  test('sıradan kalemde yalnızca fark stoğa yansır', () => {
+    expect(plan(written(3))).toMatchObject({ before: 2, after: 3, added: 1, asked: true });
+    expect(plan(written(1))).toMatchObject({ before: 2, after: 1, added: 0, asked: false });
+    expect(plan(written(2, { removed: true }))).toMatchObject({ before: 2, after: 0 });
+  });
+
+  test('yalnızca makbuza yaz, eklenen adet kadardır', () => {
+    expect(plan(written(3), true, RECORD_ONLY)).toMatchObject({ before: 2, after: 2, silentAfter: 1 });
+    expect(plan(written(1), true, RECORD_ONLY)).toMatchObject({ after: 1, silentAfter: 0 });
+  });
+
+  test('stoktan hiç düşmemiş kalem öyle kalır; bir kısmı düştüyse fark düşen kısma işler', () => {
+    expect(plan(written(5, { untouchedQuantity: 2 }))).toMatchObject({ before: 0, after: 0, asked: false });
+    expect(plan(written(3, { untouchedQuantity: 1 }))).toMatchObject({ before: 1, after: 2, asked: false });
+    expect(plan(written(1, { untouchedQuantity: 1 }))).toMatchObject({ before: 1, after: 0, silentAfter: 1 });
+  });
+
+  test('başka depoya geçen, stoktan düşmemiş kalem oradan düşer', () => {
+    expect(plan(written(2, { untouchedQuantity: 2 }), false)).toMatchObject({
+      before: 0,
+      after: 2,
+      asked: true,
+    });
+    expect(plan(written(2, { orderQuantity: 2, deductedByOrder: 2 }), false)).toMatchObject({
+      before: 0,
+      after: 0,
+      asked: false,
+    });
+  });
+
+  test('azaltırken önce siparişin olmayan adet, sonra tesliminde düşen, en son payı bırakılır', () => {
+    const line = { originalQuantity: 4, orderQuantity: 3, deductedByOrder: 1 };
+    expect(plan(written(3, line))).toMatchObject({ before: 3, after: 2, silentAfter: 1 });
+    expect(plan(written(2, line))).toMatchObject({ after: 2, silentAfter: 0 });
+    expect(plan(written(1, line))).toMatchObject({ after: 1, silentAfter: 0 });
+  });
+
+  describe('bağlı siparişin henüz makbuza yazılmamış adedi', () => {
+    const share = (remaining, deductedByOrder) => ({
+      lines: [{ productId: 5, remaining, deductedByOrder, warehouseName: 'Emanet' }],
+    });
+    // Makbuzdaki iki adedin ikisi de siparişin payını kapatmıştır.
+    const linked = (quantity) => written(quantity, { orderQuantity: 2 });
+    const planLinked = (line, orderShare, fromPaperSlip = false) =>
+      planCorrection([line], true, () => null, { orderShare, fromPaperSlip })[0];
+
+    test('teslimde düşmüşse eklenen adet yeniden düşmez, aşanı düşer', () => {
+      expect(planLinked(linked(3), share(1, 1))).toMatchObject({ after: 2, silentAfter: 1, added: 0 });
+      expect(planLinked(linked(4), share(1, 1))).toMatchObject({ after: 3, silentAfter: 1, added: 1 });
+      expect(planLinked(linked(2), share(1, 1))).toMatchObject({ after: 2, silentAfter: 0 });
+    });
+
+    test('geri gelip yeniden ayrılmış mal varken fiş önce teslimle, makbuz önce o malla eşleşir', () => {
+      expect(planLinked(linked(3), share(2, 1), true)).toMatchObject({ silentAfter: 1, added: 0 });
+      expect(planLinked(linked(3), share(2, 1), false)).toMatchObject({ silentAfter: 0, added: 1 });
+      expect(planLinked(linked(4), share(2, 1), false)).toMatchObject({ silentAfter: 1, added: 1 });
+    });
+
+    test('bir kalem azalıp öbürü artınca yalnızca toplam artış teslimle eşleşir', () => {
+      const lines = [linked(1), { productId: 5, originalQuantity: 0, quantity: 2 }];
+      const plans = planCorrection(lines, true, () => null, { orderShare: share(3, 3) });
+      expect(plans.map((plan) => plan.silentAfter)).toEqual([0, 1]);
+    });
+  });
+});
+
+test('fiş numarası en az bir harf ya da rakam ister', () => {
+  expect(slipNoProblem('')).not.toBe('');
+  expect(slipNoProblem('-/.')).not.toBe('');
+  expect(slipNoProblem('Ş 7')).toBe('');
 });

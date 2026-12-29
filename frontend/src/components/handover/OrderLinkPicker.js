@@ -21,13 +21,15 @@ export default function OrderLinkPicker({
   selectionDropped = false,
   /** Karar verilmeden kaydedilmeye çalışıldı. */
   invalid = false,
+  /** Elle fişte teslim edilmiş siparişler de listelenir. */
+  includesDelivered = false,
 }) {
   const hasChoices = suggestions.length > 0 || error || required;
 
   return (
     <fieldset className="mt-4" aria-busy={loading}>
       <legend className="text-uppercase text-muted small fw-bold mb-2 float-none">
-        Bu ürünleri ayırmış siparişler
+        {includesDelivered ? 'Bu ürünlerin siparişleri' : 'Bu ürünleri ayırmış siparişler'}
         {required && (
           <span className="text-danger" title="Seçim zorunlu">
             {' '}
@@ -68,7 +70,10 @@ export default function OrderLinkPicker({
       )}
 
       {hasChoices ? (
-        <div className={`list-group ${invalid ? 'border border-danger' : ''}`}>
+        <div
+          className={`list-group ${invalid ? 'border border-danger' : ''}`}
+          style={{ maxHeight: 360, overflowY: 'auto' }}
+        >
           {suggestions.map((suggestion) => {
             const id = `order-link-${suggestion.orderId}`;
             return (
@@ -98,6 +103,14 @@ export default function OrderLinkPicker({
                         telefon eşleşiyor
                       </span>
                     )}
+                    {suggestion.status === 'DELIVERED' && (
+                      <span
+                        className="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle"
+                        style={{ fontSize: 'var(--text-xs)' }}
+                      >
+                        teslim edilmiş
+                      </span>
+                    )}
                   </span>
                   {suggestion.lines.map((line) => (
                     <span key={`${line.productId}-${line.warehouseName}`} className="d-block text-muted">
@@ -124,7 +137,13 @@ export default function OrderLinkPicker({
           </label>
         </div>
       ) : (
-        !loading && <div className="small text-muted">Bu ürünleri ayırmış açık sipariş yok.</div>
+        !loading && (
+          <div className="small text-muted">
+            {includesDelivered
+              ? 'Bu ürünler için açık ya da teslim edilmiş sipariş yok.'
+              : 'Bu ürünleri ayırmış açık sipariş yok.'}
+          </div>
+        )
       )}
 
       {invalid && (
