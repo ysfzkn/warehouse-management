@@ -4,6 +4,9 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { useWorkspace, domainForPath } from './WorkspaceContext';
 
+/** Counters sit on a button's corner; the full number is in its name and tooltip. */
+const shortCount = (count) => (count > 99 ? '99+' : count);
+
 /** Workspaces in the top-bar switcher. `brand` is the title next to the logo. */
 const WORKSPACE_VIEWS = {
   WMS: {
@@ -630,27 +633,79 @@ const Navbar = () => {
         
         .navbar-brand-custom:hover {
           background: rgba(255,255,255,0.1) !important;
-          transform: scale(1.05) !important;
         }
         
+        /* Üst çubuktaki bütün sayaçlar: bağlı olduğu düğmenin sağ üst köşesinde durur.
+           Soldan hizalanır ki sayı uzayınca simgeyi değil, düğmenin boş kenarını örtsün. */
         .notification-badge {
           position: absolute;
-          top: -6px;
-          right: 0;
-          transform: translate(30%, -30%);
-          background: #ef4444;
-          color: white;
-          border-radius: 50%;
-          width: 18px;
+          top: -5px;
+          left: calc(100% - 10px);
+          z-index: 1;
+          min-width: 18px;
           height: 18px;
+          padding: 0 5px;
           display: flex;
           align-items: center;
           justify-content: center;
-          font-size: 0.6rem;
-          font-weight: bold;
-          animation: pulse 2s infinite;
-          box-shadow: 0 2px 8px rgba(239, 68, 68, 0.4);
-          border: 2px solid #1e3c72;
+          background: #dc2626;
+          color: #fff;
+          border-radius: 999px;
+          font-size: 10px;
+          font-weight: 700;
+          line-height: 1;
+          box-shadow: 0 0 0 2px #1e3c72;
+          pointer-events: none;
+        }
+
+        .mobile-user-actions .notification-badge {
+          left: calc(100% - 18px);
+        }
+        .workspace-switcher .notification-badge {
+          left: calc(100% - 13px);
+        }
+        /* Sayı iki düğmenin arasında kalıp hangisine ait olduğu karışmasın diye pay bırakılır. */
+        @media (min-width: 768px) {
+          .workspace-switcher .has-count {
+            padding-right: 24px !important;
+          }
+          .workspace-switcher .has-count .notification-badge {
+            left: calc(100% - 23px);
+          }
+        }
+
+        .brand-long {
+          display: none;
+        }
+        @media (min-width: 1200px) {
+          .navbar:not(.has-switcher) .brand-long {
+            display: inline;
+          }
+          .navbar:not(.has-switcher) .brand-short {
+            display: none;
+          }
+        }
+        /* Alan düğmeleri varken uzun ad dizüstünde menüyü taşırır; açık alanın adı zaten
+           düğmesinde yazar. */
+        @media (min-width: 1600px) {
+          .has-switcher .brand-long {
+            display: inline;
+          }
+          .has-switcher .brand-short {
+            display: none;
+          }
+        }
+
+        .workspace-switcher .btn:not([aria-pressed='true']):hover {
+          background: rgba(255,255,255,0.18) !important;
+          color: #fff !important;
+        }
+        .navbar .btn:focus-visible,
+        .navbar .nav-link-custom:focus-visible,
+        .navbar .navbar-brand-custom:focus-visible {
+          outline: 2px solid #fff;
+          outline-offset: 2px;
+          box-shadow: none;
         }
 
         .user-dropdown-panel {
@@ -872,22 +927,27 @@ const Navbar = () => {
         }
 
         /* Üç alan düğmesi yazılarıyla birlikte dizüstü genişliğinde bildirim ve hesap
-           menüsünü ekran dışına itiyordu: bu aralıkta yalnızca ikon görünür. Depo alanında
+           menüsünü ekran dışına itiyordu: bu aralıkta yalnızca açık alanın adı yazar. Depo alanında
            yazılı hâli, kısa "admin" adıyla bile 1521px ister (ölçüldü); kalanı uzun adlara paydır. */
         @media (min-width: 1200px) and (max-width: 1599.98px) {
-          .workspace-label {
+          .workspace-switcher .btn:not([aria-pressed='true']) .workspace-label {
             display: none;
           }
         }
 
-        /* Telefonda yazılar üst çubuğu üç satıra çıkarıyordu. Düğme parmağa göre 44px kalır,
+        /* Telefonda bütün yazılar üst çubuğu üç satıra çıkarıyordu: logonun yanındaki kısaltma
+           yerine açık alanın adı yazar. Düğme parmağa göre 44px kalır,
            kutunun dolgusu kalkar ki çubuk yükselmesin. */
         @media (max-width: 767.98px) {
-          .workspace-label {
+          .workspace-switcher .btn:not([aria-pressed='true']) .workspace-label,
+          .has-switcher .brand-short {
             display: none;
           }
           .workspace-switcher {
             padding-block: 0 !important;
+          }
+          .workspace-switcher .notification-badge {
+            top: 0;
           }
           .workspace-switcher .btn {
             justify-content: center;
@@ -897,7 +957,10 @@ const Navbar = () => {
         }
       `}</style>
 
-      <nav className="navbar navbar-expand-xl navbar-dark" style={navbarStyle}>
+      <nav
+        className={`navbar navbar-expand-xl navbar-dark ${available.length > 1 ? 'has-switcher' : ''}`}
+        style={navbarStyle}
+      >
         <div className="container-fluid">
           <Link
             className="navbar-brand navbar-brand-custom d-flex align-items-center text-white"
@@ -913,8 +976,8 @@ const Navbar = () => {
               alt="Logo"
               style={{ height: 32, marginRight: '0.75rem' }}
             />
-            <span className="d-none d-xl-inline">{brand.brand}</span>
-            <span className="d-xl-none">{brand.shortBrand}</span>
+            <span className="brand-long">{brand.brand}</span>
+            <span className="brand-short">{brand.shortBrand}</span>
           </Link>
 
           {/* ── Workspace switcher (Depo ⇄ E-Ticaret ⇄ Günlük) — compact segmented pill ── */}
@@ -934,10 +997,10 @@ const Navbar = () => {
                     key={key}
                     type="button"
                     onClick={() => switchWorkspace(key)}
-                    title={title}
+                    title={unread > 0 ? `${title} (${unread} okunmamış bildirim)` : title}
                     aria-label={unread > 0 ? `${label}, ${unread} okunmamış bildirim` : label}
                     aria-pressed={active}
-                    className="btn btn-sm border-0 position-relative d-inline-flex align-items-center"
+                    className={`btn btn-sm border-0 position-relative d-inline-flex align-items-center ${unread > 0 ? 'has-count' : ''}`}
                     style={{
                       borderRadius: 999,
                       padding: '5px 14px',
@@ -951,16 +1014,9 @@ const Navbar = () => {
                       boxShadow: active ? '0 1px 4px rgba(0,0,0,0.18)' : 'none',
                     }}
                   >
-                    <i className={`fas ${icon}`} style={{ fontSize: 12 }} aria-hidden="true" />
+                    <i className={`fas ${icon}`} style={{ fontSize: 14 }} aria-hidden="true" />
                     <span className="workspace-label ms-2">{label}</span>
-                    {unread > 0 && (
-                      <span
-                        className="badge rounded-pill bg-danger"
-                        style={{ fontSize: 9, marginLeft: 6, padding: '2px 5px' }}
-                      >
-                        {unread}
-                      </span>
-                    )}
+                    {unread > 0 && <span className="notification-badge">{shortCount(unread)}</span>}
                   </button>
                 );
               })}
@@ -977,15 +1033,12 @@ const Navbar = () => {
                   onClick={() => setShowNotif(!showNotif)}
                   style={{ textDecoration: 'none' }}
                   aria-label={`Bildirimler${unreadCount > 0 ? `, ${unreadCount} okunmamış` : ''}`}
+                  title={unreadCount > 0 ? `${unreadCount} okunmamış bildirim` : 'Bildirimler'}
                   aria-haspopup="dialog"
                   aria-expanded={showNotif}
                 >
                   <i className="fas fa-bell fa-lg" aria-hidden="true"></i>
-                  {unreadCount > 0 && (
-                    <span className="notification-badge" style={{ right: -4 }}>
-                      {unreadCount}
-                    </span>
-                  )}
+                  {unreadCount > 0 && <span className="notification-badge">{shortCount(unreadCount)}</span>}
                 </button>
               </div>
             )}
@@ -1030,7 +1083,7 @@ const Navbar = () => {
             data-bs-target="#navbarNav"
             aria-controls="navbarNav"
             aria-expanded="false"
-            aria-label="Toggle navigation"
+            aria-label="Menüyü aç veya kapat"
             style={{ background: 'rgba(255,255,255,0.1)' }}
           >
             <span className="navbar-toggler-icon"></span>
@@ -1052,7 +1105,7 @@ const Navbar = () => {
                   <Link
                     className="nav-link nav-link-custom text-white"
                     to="/gunluk"
-                    style={navLinkStyle('/gunluk')}
+                    style={navLinkStyle(location.pathname)}
                   >
                     <i className="fas fa-book me-2"></i>
                     Günlük
@@ -1213,7 +1266,14 @@ const Navbar = () => {
                   >
                     <i className="fas fa-cubes me-2"></i>
                     <span>Stok Yönetimi</span>
-                    {lowStockCount > 0 && <span className="notification-badge">{lowStockCount}</span>}
+                    {lowStockCount > 0 && (
+                      <>
+                        <span className="notification-badge" aria-hidden="true">
+                          {shortCount(lowStockCount)}
+                        </span>
+                        <span className="visually-hidden">, {lowStockCount} ürünün stoğu düşük</span>
+                      </>
+                    )}
                   </Link>
                 </li>
               )}

@@ -107,6 +107,18 @@ test('yönetici Günlük alanında bildirim istemez, diğer alanların sayaçlar
   expect(screen.getByRole('button', { name: /^Bildirimler/ })).toBeInTheDocument();
 });
 
+test('başka alanın kalabalık sayacı kısalır, tam sayı düğmenin adında ve ipucunda durur', async () => {
+  await show('ADMIN', '/');
+  await act(async () =>
+    streams[0].listeners.update({ data: JSON.stringify({ unreadWms: 4, unreadEcom: 202 }) })
+  );
+  const ecom = screen.getByRole('button', { name: 'E-Ticaret, 202 okunmamış bildirim' });
+  expect(ecom).toHaveAttribute('title', 'E-Ticaret Yönetimi (202 okunmamış bildirim)');
+  expect(within(ecom).getByText('99+')).toBeInTheDocument();
+  // Açık alanın sayısı zilde durur, düğmesinde yinelenmez.
+  expect(screen.getByRole('button', { name: 'Depo' })).toHaveTextContent(/^Depo$/);
+});
+
 test('açık bildirim paneli Günlük alanına geçince kapanır', async () => {
   await show('ADMIN', '/');
   fireEvent.click(screen.getByRole('button', { name: /^Bildirimler/ }));
