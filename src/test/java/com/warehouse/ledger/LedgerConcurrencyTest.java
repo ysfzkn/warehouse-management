@@ -1,9 +1,12 @@
 package com.warehouse.ledger;
 
+import com.warehouse.dto.PagedResponse;
 import com.warehouse.dto.ledger.CancelRequest;
 import com.warehouse.dto.ledger.DayClosingDto;
 import com.warehouse.dto.ledger.DayClosingRequest;
+import com.warehouse.dto.ledger.DayViewDto;
 import com.warehouse.dto.ledger.LedgerEntryDto;
+import com.warehouse.dto.ledger.LedgerTotalsDto;
 import com.warehouse.entity.ledger.Bank;
 import com.warehouse.entity.ledger.Branch;
 import com.warehouse.entity.ledger.BranchGrant;
@@ -19,7 +22,9 @@ import com.warehouse.repository.ledger.LedgerEntryRepository;
 import com.warehouse.repository.ledger.LedgerHistoryRepository;
 import com.warehouse.service.ledger.CashBalanceService;
 import com.warehouse.service.ledger.DayClosingService;
+import com.warehouse.service.ledger.LedgerEntryMapper;
 import com.warehouse.service.ledger.LedgerEntryService;
+import com.warehouse.service.ledger.LedgerQueryService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import org.junit.jupiter.api.AfterEach;
@@ -35,7 +40,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 import static com.warehouse.enums.ledger.LedgerEntryType.BANK_SETTLEMENT;
@@ -43,11 +50,13 @@ import static com.warehouse.enums.ledger.LedgerEntryType.CASH_OUT;
 import static com.warehouse.enums.ledger.LedgerEntryType.REGISTER_TRANSFER;
 import static com.warehouse.enums.ledger.LedgerEntryType.SALE;
 import static com.warehouse.enums.ledger.LedgerPaymentMethod.CARD;
+import static com.warehouse.enums.ledger.LedgerPaymentMethod.CASH;
 import static com.warehouse.ledger.LedgerRaces.attempt;
 import static com.warehouse.ledger.LedgerRaces.meet;
 import static com.warehouse.ledger.LedgerRaces.race;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mockingDetails;
 
@@ -67,6 +76,10 @@ class LedgerConcurrencyTest extends LedgerTestBase {
     private LedgerEntryService entryService;
     @Autowired
     private DayClosingService closingService;
+    @Autowired
+    private LedgerQueryService queryService;
+    @SpyBean
+    private LedgerEntryMapper mapper;
     @SpyBean
     private CashBalanceService cashBalanceService;
     @Autowired
@@ -299,6 +312,48 @@ class LedgerConcurrencyTest extends LedgerTestBase {
                 () -> stored(sale).setSettlement(settlement()));
 
         assertThat(outcome).isEqualTo(ErrorCode.LEDGER_ALREADY_SETTLED);
+    }
+
+    /** Satırlar okunduktan sonra kaydedilen satış, aynı cevabın toplamında ve kasasında görünmez. */
+    @Test
+    void dayAnswerIsOneMomentEvenIfASaleIsSavedWhileReading() {
+        AtomicBoolean saved = saleSavedAfterTheRowsAreRead();
+
+        DayViewDto day = queryService.day(TODAY, merkez.getId());
+
+        assertThat(saved).as("satış okuma sırasında kaydedilmeli").isTrue();
+        assertThat(day.income()).isEmpty();
+        assertThat(day.totals().sales()).as("satış toplamı").isEqualByComparingTo("0");
+        assertThat(day.registers()).singleElement().satisfies(register ->
+                assertThat(register.balance()).as("kasadaki nakit").isEqualByComparingTo("1000.00"));
+    }
+
+    @Test
+    void entryListAnswerIsOneMomentEvenIfASaleIsSavedWhileReading() {
+        AtomicBoolean saved = saleSavedAfterTheRowsAreRead();
+
+        PagedResponse<LedgerEntryDto> answer =
+                queryService.entries(LedgerFilters.all().branch(merkez.getId()).build(), 0, 20);
+
+        assertThat(saved).as("satış okuma sırasında kaydedilmeli").isTrue();
+        assertThat(answer.getContent()).isEmpty();
+        assertThat(((LedgerTotalsDto) answer.getMetadata().get("totals")).sales())
+                .as("satış toplamı").isEqualByComparingTo("0");
+    }
+
+    /** Satırlar toplamlardan önce okunup çevrilir; satış o sırada başka bir işlemde kaydedilir. */
+    private AtomicBoolean saleSavedAfterTheRowsAreRead() {
+        AtomicBoolean saved = new AtomicBoolean();
+        LedgerRequests sale = LedgerRequests.of(SALE).method(CASH).register(kasa.getId()).amount("500");
+        doAnswer(invocation -> {
+            if (saved.compareAndSet(false, true)) {
+                Object outcome = CompletableFuture
+                        .supplyAsync(() -> attempt(USER, "ADMIN", () -> entryService.create(sale.build()))).join();
+                assertThat(outcome).isInstanceOf(LedgerEntryDto.class);
+            }
+            return invocation.callRealMethod();
+        }).when(mapper).toDtos(anyList());
+        return saved;
     }
 
     /** Yazan, kasa kilidini istediği anda gelmiş sayılır. */

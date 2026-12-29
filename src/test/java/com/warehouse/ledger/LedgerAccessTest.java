@@ -1,5 +1,6 @@
 package com.warehouse.ledger;
 
+import com.warehouse.entity.UserRole;
 import com.warehouse.entity.ledger.Branch;
 import com.warehouse.entity.ledger.BranchGrant;
 import com.warehouse.service.UserService;
@@ -97,5 +98,31 @@ class LedgerAccessTest extends LedgerTestBase {
 
         assertThat(branchGrantRepository.findByUserId(ayse)).isEmpty();
         assertThat(branchGrantRepository.findByUserId(user("mehmet").getId())).hasSize(1);
+    }
+
+    /** Yöneticinin yetkileri tabloda gizlidir; kalsalardı rolü indirilince kimse vermeden geri gelirdi. */
+    @Test
+    void grantsFromBeforeAPromotionDoNotReturnAfterDemotion() {
+        grant("ayse", merkez, MANAGE);
+        grant("mehmet", sube, VIEW);
+        Long ayse = user("ayse").getId();
+
+        userService.changeRole(ayse, UserRole.ADMIN);
+        userService.changeRole(ayse, UserRole.STOCK_IN);
+        login("ayse", "STOCK_IN");
+
+        assertThat(access.hasAnyAccess()).as("eski yetki geri gelmemeli").isFalse();
+        assertThat(access.visibleBranchIds()).isEmpty();
+        assertThat(branchGrantRepository.findByUserId(user("mehmet").getId())).hasSize(1);
+    }
+
+    @Test
+    void changingToAnotherStaffRoleKeepsGrants() {
+        grant("ayse", merkez, RECORD);
+
+        userService.changeRole(user("ayse").getId(), UserRole.STOCK_OUT);
+        login("ayse", "STOCK_OUT");
+
+        assertThat(access.visibleBranchIds()).containsExactly(merkez.getId());
     }
 }

@@ -21,6 +21,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -42,9 +43,13 @@ import static com.warehouse.service.ledger.LedgerChecks.required;
  * Gün görünümü, hareket listesi ve toplamlar. Her sorgu {@link LedgerAccess#visibleEntries} ile
  * başlar; görünmeyen mağaza ya da kasayla süzmek "bulunamadı" der, yoksa boş liste ile dolu
  * liste arasındaki fark o mağaza hakkında bilgi verirdi.
+ *
+ * <p>Bir cevap birkaç sorgudan oluşur. Hepsi verinin aynı anını okur (REPEATABLE_READ); yoksa araya
+ * giren kayıt toplamda görünür, satırlarda görünmezdi. Açık bir işlemin içinden çağrılırsa o işlemin
+ * yalıtımı geçerli kalır; bu yüzden yalnızca uçlardan çağrılır.
  */
 @Service
-@Transactional(readOnly = true)
+@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 public class LedgerQueryService {
 
     /** {@link PagedResponse#getMetadata} içinde toplamların adı. */

@@ -74,6 +74,11 @@ public class UserServiceImpl implements UserService {
                 });
         user.setRole(role);
         userRepository.save(user);
+        if (role == UserRole.ADMIN) {
+            // Hidden and not editable while the person is an admin; kept, they would silently
+            // come back into force on a later demotion.
+            branchGrantRepository.deleteByUserId(userId);
+        }
         logger.info("User role changed successfully");
     }
 
