@@ -122,10 +122,30 @@ Aşamalar sırayla çıkar, her birinden sonra bir gün gerçek kullanım izleni
 - **1. liste, rezervesi tutmayan satırlar.** Önceki sürümde stok ayarları ekranında herhangi bir şeyi
   kaydetmek, yalnızca not yazmak bile, satırın rezervesini **0'a çekiyordu**. Bozulmuş satırlar kendiliğinden
   düzelmez. `fark` eksiyse rezerve söz verilen maldan azdır, o mal başkasına satılabilir. Artıysa sahibi
-  bulunamamıştır; ekranda "Kaynağı bulunamadı" yazar. Raftaki mal sayılır, sonra yönetici rezerveyi
-  düzeltir.
+  bulunamamıştır; ekranda "Kaynağı bulunamadı" yazar. Düzeltmesi aşağıdadır.
 - **2. liste, `REFUND_PENDING` ödemeler.** Ödenmiş siparişe gelen ikinci başarılı ödeme böyle saklanır.
   Para **ödeme kuruluşunun panelinden elle** iade edilir; uygulama kendisi iade etmez.
+
+**Rezervesi tutmayan satırı düzeltme.** Var olan bir satırın rezervesini değiştiren **ekran yoktur**; stok
+ayarları rezerveyi yalnızca gösterir. `PUT /api/admin/stocks/{id}` de rezerveyi yükseltirken mal yetmiyorsa
+`INSUFFICIENT_STOCK` ile reddeder. Düzeltme veritabanında, satır satır yapılır:
+
+1. Yedek alınır ve liste **yeniden** çalıştırılır; eski çıktıyla düzeltme yapılmaz.
+2. Raftaki mal sayılır, "Rezerveyi kim tutuyor?" dökümündeki siparişlere bakılır. `fark` artıysa rezerveyi
+   birinin bilerek (Excel'den ya da stok girişinde) yazmadığından emin olunur. Adet de yanlışsa önce o,
+   "Stok ekle" ya da "Stok çıkar" ile düzeltilir ve liste bir kez daha alınır.
+3. Listedeki üç sayı yerine yazılır:
+   `UPDATE stocks SET reserved_quantity = <bilinen_sahipler>, version = version + 1 WHERE id = <stok_satiri> AND reserved_quantity = <rezerve>;`
+4. `UPDATE 1` beklenir. `UPDATE 0` ise satır bu arada değişmiştir; 1. adıma dönülür.
+5. Liste yeniden çalıştırılır, satır görünmemelidir. Bu düzeltme denetim kaydına yazılmaz; satır, eski ve
+   yeni sayı ayrıca not edilir.
+
+Rezerve raftaki adedi aşarsa kullanılabilir eksiye iner. Bu doğrudur: mal gerçekten eksiktir, satır
+tedarik listesine düşer ve yeniden satılmaz.
+
+Excel yüklemesi de rezerveyi yazar ama bu iş için önerilmez: satırın adedini, minimum seviyesini ve emanete
+ayrılanını da dosyadakiyle değiştirir (boş hücre 0 olur), arada yapılan satışı ezer. Adedi değiştirirse elle
+stok düzeltmesi sayılır ve sonradan girilen fişte sorulur.
 
 ### Kullanımda bilinmesi gerekenler
 - Panelden teslim edilmiş siparişin yerine **değişim malı** gönderiliyorsa makbuz **siparişe bağlanmaz**.
@@ -160,8 +180,7 @@ düzeltir.
 **4. liste: rezervesi sahipleriyle tutmayan satırlar.** Betik stoğa dokunmaz. Eski sürüm teslim ve iptalde
 kalemin tek satırını çözer; setin üyeleri, ikinci depo ve "İade Edildi" yapılan sipariş rezervede kalabilir.
 Fark geri dönüşten önce de olabilir (örneğin Excel'den yazılmış rezerve). Raftaki adet sayılır, farkın
-nedeni bulunursa yalnız o satır düzeltilir:
-`UPDATE stocks SET reserved_quantity = <bilinen_sahipler> WHERE id = <stok_satiri> AND reserved_quantity = <rezerve>;`
+nedeni bulunursa yalnız o satır, yukarıdaki "Rezervesi tutmayan satırı düzeltme" adımlarıyla düzeltilir.
 
 **Betiğin düzeltmediği iki durum**
 - Eski sürümün tamamladığı bağlı makbuz: pay yazılmaz (V120 de yazmaz). Bu mal sonradan sevkiyat iadesiyle

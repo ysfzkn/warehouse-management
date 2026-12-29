@@ -275,6 +275,34 @@ describe('planCorrection', () => {
     expect(plan(written(2, line))).toMatchObject({ after: 2, silentAfter: 0 });
     expect(plan(written(1, line))).toMatchObject({ after: 1, silentAfter: 0 });
   });
+
+  describe('bağlı siparişin henüz makbuza yazılmamış adedi', () => {
+    const share = (remaining, deductedByOrder) => ({
+      lines: [{ productId: 5, remaining, deductedByOrder, warehouseName: 'Emanet' }],
+    });
+    // Makbuzdaki iki adedin ikisi de siparişin payını kapatmıştır.
+    const linked = (quantity) => written(quantity, { orderQuantity: 2 });
+    const planLinked = (line, orderShare, fromPaperSlip = false) =>
+      planCorrection([line], true, () => null, { orderShare, fromPaperSlip })[0];
+
+    test('teslimde düşmüşse eklenen adet yeniden düşmez, aşanı düşer', () => {
+      expect(planLinked(linked(3), share(1, 1))).toMatchObject({ after: 2, silentAfter: 1, added: 0 });
+      expect(planLinked(linked(4), share(1, 1))).toMatchObject({ after: 3, silentAfter: 1, added: 1 });
+      expect(planLinked(linked(2), share(1, 1))).toMatchObject({ after: 2, silentAfter: 0 });
+    });
+
+    test('geri gelip yeniden ayrılmış mal varken fiş önce teslimle, makbuz önce o malla eşleşir', () => {
+      expect(planLinked(linked(3), share(2, 1), true)).toMatchObject({ silentAfter: 1, added: 0 });
+      expect(planLinked(linked(3), share(2, 1), false)).toMatchObject({ silentAfter: 0, added: 1 });
+      expect(planLinked(linked(4), share(2, 1), false)).toMatchObject({ silentAfter: 1, added: 1 });
+    });
+
+    test('bir kalem azalıp öbürü artınca yalnızca toplam artış teslimle eşleşir', () => {
+      const lines = [linked(1), { productId: 5, originalQuantity: 0, quantity: 2 }];
+      const plans = planCorrection(lines, true, () => null, { orderShare: share(3, 3) });
+      expect(plans.map((plan) => plan.silentAfter)).toEqual([0, 1]);
+    });
+  });
 });
 
 test('fiş numarası en az bir harf ya da rakam ister', () => {

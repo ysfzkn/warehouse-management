@@ -164,13 +164,36 @@ ORDER BY orders.order_number, share.id;
 -- Eski sürüm yalnız kalemin tek satırını çözüyordu. Setin üyelerinin, ikinci deponun ve RETURNED yapılan
 -- siparişin rezervesi satırda sahipsiz kalmış olabilir.
 \echo '--- 4) Rezervesi, bilinen sahiplerinin toplamıyla tutmayan stok satırları'
-WITH claims AS (
+WITH unrecorded AS (
+    -- Payı henüz yazılmamış, malını hâlâ bekleyen kalemler. Uygulamadaki kural: set üyeleri, yoksa elle
+    -- siparişin depo payları okunur; ikisi de yoksa kalemin tek satırı (OrderAllocationService.snapshotLines).
+    SELECT item.id, item.stock_id, item.quantity,
+           CASE WHEN item.product_snapshot -> 'reservedMembers' IS NOT NULL
+                THEN item.product_snapshot -> 'reservedMembers'
+                ELSE item.product_snapshot -> 'allocations' END AS parts
+    FROM order_items item JOIN orders ON orders.id = item.order_id
+    WHERE NOT EXISTS (SELECT 1 FROM order_stock_allocations share WHERE share.order_item_id = item.id)
+      AND (orders.status IN ('PENDING_PAYMENT', 'PAID', 'PREPARING', 'SHIPPED')
+           -- Kargodayken iadesi istenen sipariş de; teslim edildiyse mal stoktan çoktan düşmüştür.
+           OR (orders.status = 'RETURN_REQUESTED'
+               AND NOT EXISTS (SELECT 1 FROM order_status_history history
+                               WHERE history.order_id = orders.id AND history.new_status = 'DELIVERED')))
+), snapshot_parts AS (
+    SELECT id, stock_id, units FROM (
+        SELECT unrecorded.id,
+               CASE WHEN part ->> 'stockId' ~ '^[0-9]{1,18}$' THEN (part ->> 'stockId')::bigint END AS stock_id,
+               CASE WHEN part ->> 'quantity' ~ '^[0-9]{1,9}$' THEN (part ->> 'quantity')::bigint END AS units
+        FROM unrecorded CROSS JOIN LATERAL jsonb_array_elements(
+            CASE WHEN jsonb_typeof(parts) = 'array' THEN parts ELSE '[]'::jsonb END) AS part
+    ) readable
+    WHERE stock_id IS NOT NULL AND units > 0
+), claims AS (
     SELECT stock_id, quantity - shipped_quantity - released_quantity AS units FROM order_stock_allocations
     UNION ALL
-    SELECT item.stock_id, item.quantity
-    FROM order_items item JOIN orders ON orders.id = item.order_id
-    WHERE orders.status IN ('PENDING_PAYMENT', 'PAID', 'PREPARING', 'SHIPPED')
-      AND NOT EXISTS (SELECT 1 FROM order_stock_allocations share WHERE share.order_item_id = item.id)
+    SELECT stock_id, units FROM snapshot_parts
+    UNION ALL
+    SELECT stock_id, quantity FROM unrecorded
+    WHERE NOT EXISTS (SELECT 1 FROM snapshot_parts part WHERE part.id = unrecorded.id)
     UNION ALL
     SELECT line.stock_id, line.quantity - line.order_quantity
     FROM stock_transfer_items line JOIN stock_transfers transfer ON transfer.id = line.stock_transfer_id

@@ -190,14 +190,36 @@ export const planLines = (items, deducted, slipStock) => {
  *
  * Satır başına: `before` ve `after` stoktan düşmüş adet, `silentBefore` ve `silentAfter` stoğa
  * dokunmadan yazılmış adet, `added` stoktan düşecek yeni adet, `asked` elle fişte bu yeni adet için
- * stok seçimi gerektiği.
+ * stok seçimi gerektiği, `matched` eklenen adedin siparişin tesliminde düşmüş kısmı.
  *
  * @param sameWarehouse makbuz deposunda kalıyor; kalemler kendi satırlarındadır
  * @param decisionOf satırın stok seçimi
+ * @param orderShare bağlı siparişin henüz hiçbir sevkiyata yazılmamış adetleri (sipariş önerisi)
+ * @param fromPaperSlip fiş geçmişteki çıkışı anlatır, eklenen adet önce siparişin teslimiyle eşleşir;
+ * fişi olmayan makbuzda önce hâlâ ayrılmış duran malla
  */
-export const planCorrection = (lines, sameWarehouse, decisionOf) => {
+export const planCorrection = (
+  lines,
+  sameWarehouse,
+  decisionOf,
+  { orderShare = null, fromPaperSlip = false } = {}
+) => {
   const closed = {};
   const deducted = {};
+  const reserved = {};
+  (orderShare?.lines || []).forEach((line) => {
+    const units = line.remaining - (line.deductedByOrder || 0);
+    reserved[line.productId] = (reserved[line.productId] || 0) + units;
+  });
+  const raised = {};
+  lines.forEach((line) => {
+    const change = (line.removed ? 0 : Number(line.quantity) || 0) - (line.originalQuantity || 0);
+    raised[line.productId] = (raised[line.productId] || 0) + change;
+  });
+  const delivered = unitsDeductedByOrder(orderShare);
+  Object.keys(delivered).forEach((productId) => {
+    delivered[productId] = Math.max(0, Math.min(delivered[productId], raised[productId] || 0));
+  });
   const take = (pool, productId, wanted) => {
     const taken = Math.min(wanted, pool[productId] || 0);
     pool[productId] = (pool[productId] || 0) - taken;
@@ -217,7 +239,11 @@ export const planCorrection = (lines, sameWarehouse, decisionOf) => {
   return plans.map(({ line, stays, byOrder, left, wanted }) => {
     const { productId, untouchedQuantity: untouched = 0, deductedByOrder = 0, originalQuantity } = line;
     const moved = take(closed, productId, left);
-    const deductedByDelivery = byOrder + take(deducted, productId, left - moved);
+    const movedDeducted = take(deducted, productId, left - moved);
+    const extra = left - moved - movedDeducted;
+    const fromReserved = fromPaperSlip ? 0 : take(reserved, productId, extra);
+    const matched = take(delivered, productId, extra - fromReserved);
+    const deductedByDelivery = byOrder + movedDeducted + matched;
     const before = originalQuantity - deductedByOrder - untouched;
     const rest = wanted - deductedByDelivery;
     const neverLeft = stays && untouched > 0 && before === 0;
@@ -231,6 +257,7 @@ export const planCorrection = (lines, sameWarehouse, decisionOf) => {
       silentAfter: deductedByDelivery + recorded + chosen,
       added,
       asked: added > 0 && !(stays && untouched > 0),
+      matched,
     };
   });
 };

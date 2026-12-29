@@ -88,6 +88,9 @@ Fiş girilene kadar stok başka yoldan düzelmiş olabilir. O zaman mal ikinci k
 | Siparişi panelden teslim edilmiş | Teslim edilmiş siparişler de listelenir. Seçilince "yalnızca makbuza yaz" işaretli ve kilitli gelir | Düşmez, teslimde düşmüştü |
 | Siparişten fazla adet yazılmış | Yalnızca kalan adet sorulur | Fazlası düşer |
 
+Emanet depoda da böyledir: satırda mal kalmamış olsa bile ürün fişe eklenir. Stoktan düşecek adet
+satırda kalanı aşıyorsa kayıt durur; emanet mal eksiye düşmez.
+
 Yalnızca makbuza yazılan kalem silinince stoğa geri eklenmez, adedi düzeltilince stok değişmez. İadesi
 girilirse stoğa eklenir, çünkü mal gerçekten geri gelmiştir.
 

@@ -200,26 +200,22 @@ export default function ServiceHandoverModal({ onClose }) {
     handedOverAt: toRequestDate(form.handedOverAt),
     productIds: items.map((item) => item.productId),
   });
-  const deducted = unitsDeductedByOrder(linkedOrder);
-  const lines = planLines(items, deducted, slipStock);
+  const lines = planLines(items, unitsDeductedByOrder(linkedOrder), slipStock);
 
   /** Verilen kalemlerden sonra satırda kalan; bağlanan siparişin payı da sayılır, eksi olabilir. */
-  const remainingAfter = (stock, others) =>
+  const remainingAfter = (stock, others, order = linkedOrder) =>
     availableAfterClaim(
       stock,
       others.map((line) => ({ ...line, quantity: line.leaving })),
-      reservedClaimsInWarehouse(linkedOrder, stock.warehouse?.name)
+      reservedClaimsInWarehouse(order, stock.warehouse?.name)
     );
 
+  // Elle fişin malı stoktan zaten düşmüş olabilir; bu ancak kalem eklenip düzeltmesi ya da siparişi
+  // görülünce belli olur. Emanet deponun sınırı bu yüzden seçerken değil, kalemde aranır.
+  const canExceed = shortageAllowed || form.fromSlip;
   const availableFor = (stock) => {
     const remaining = remainingAfter(stock, lines);
-    if (shortageAllowed) return remaining;
-    // Emanet depoda sınır, siparişin tesliminde düşmüş malı engellemez: o mal yeniden düşmeyecek.
-    const productId = stock.product?.id;
-    const alreadyOut = lines
-      .filter((line) => line.productId === productId)
-      .reduce((left, line) => left - line.deductedByOrder, deducted[productId] || 0);
-    return Math.max(0, remaining) + alreadyOut;
+    return canExceed ? remaining : Math.max(0, remaining);
   };
 
   /** Kalemin aldığı satır; stoklar okunamadıysa bilinmez. */
@@ -310,7 +306,8 @@ export default function ServiceHandoverModal({ onClose }) {
     const [link, settledStock] = await Promise.all([orderLink.settle(), slipStock.settle()]);
     const order = link?.suggestions.find((s) => s.orderId === link.selection?.orderId);
     const planned = planLines(items, unitsDeductedByOrder(order), settledStock);
-    const problem = orderLinkProblem(link, order) || slipStockProblem(planned);
+    const problem =
+      orderLinkProblem(link, order) || slipStockProblem(planned) || consignmentProblem(planned, order);
     if (problem) {
       setShortages(null);
       setError(problem);
@@ -399,6 +396,20 @@ export default function ServiceHandoverModal({ onClose }) {
     if (!planned.some((line) => line.undecided)) return '';
     requestStockChoice();
     return 'Stoğu elle değişmiş ürünlerde stoktan düşülsün mü, seçin.';
+  };
+
+  /** Emanet depoda satırda kalanı aşan ve stoktan düşecek kalem kaydı durdurur; yoksa boş. */
+  const consignmentProblem = (planned, order) => {
+    const exceeds = (line) => {
+      const row = rowOf(line);
+      const others = planned.filter((other) => other !== line);
+      return row && unitsShort(remainingAfter(row, others, order), line.leaving) > 0;
+    };
+    if (shortageAllowed || !planned.some(exceeds)) return '';
+    // Mal bu arada gelmiş olabilir; sınır eski listeyle aranmaya devam etmesin.
+    loadStocks(form.sourceWarehouseId);
+    itemsRef.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    return 'Emanet depoda satırda kalandan fazla adet düşülemez. İşaretli ürünün adedini kontrol edin.';
   };
 
   /** Kaydı durduran sipariş sorunu; yoksa boş. */
@@ -910,11 +921,8 @@ export default function ServiceHandoverModal({ onClose }) {
                       loading={stockLoading}
                       disabled={!form.sourceWarehouseId}
                       availableFor={availableFor}
-                      // Elle fişte biten ürün de seçilir: malı teslimde düşmüş sipariş ancak o zaman bulunur.
-                      canSelect={(stock) =>
-                        form.fromSlip || availableFor(stock) > 0 || stock.reservedQuantity > 0
-                      }
-                      allowShortage={shortageAllowed}
+                      canSelect={(stock) => availableFor(stock) > 0 || stock.reservedQuantity > 0}
+                      allowShortage={canExceed}
                       onSearchMissing={shortageAllowed && stocksRead ? searchMissing : undefined}
                       warehouseId={form.sourceWarehouseId}
                       locked={loading}

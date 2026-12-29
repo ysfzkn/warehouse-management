@@ -15,6 +15,7 @@ import {
   shortagesOf,
   slipNoProblem,
   toAcknowledgements,
+  unitsDeductedByOrder,
   unitsShort,
   unopenedRow,
 } from '../utils/handover';
@@ -104,6 +105,13 @@ export const isReprintPending = (receipt) =>
 
 const lineKey = () => `n-${Math.random().toString(36).slice(2, 10)}`;
 
+/** Bağlı siparişin henüz hiçbir sevkiyata yazılmamış adetleri; sipariş yoksa `null`. */
+const loadOrderShare = async (orderId) => {
+  if (!orderId) return null;
+  const res = await axios.post('/api/stock-transfers/order-suggestions', { orderId, includeDelivered: true });
+  return (Array.isArray(res.data) && res.data[0]) || null;
+};
+
 const availableOf = (stock) =>
   (stock.quantity || 0) - (stock.reservedQuantity || 0) - (stock.consignedQuantity || 0);
 
@@ -148,6 +156,7 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
   const [stocksFor, setStocksFor] = useState(null);
   const [stocksLoading, setStocksLoading] = useState(true);
   const [stocksError, setStocksError] = useState('');
+  const [orderShare, setOrderShare] = useState(null);
   const [lines, setLines] = useState(() => initialLines(transfer));
   // Orijinal depodaki stok satırı → bu çıkışın o satırdan aldığı adet. Satır kimliği
   // eski kayıtlarda boş olabildiği için stoklar ilk geldiğinde ürün üzerinden çözülüyor.
@@ -181,26 +190,35 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
     })();
   }, []);
 
-  const loadStocks = useCallback(async (id) => {
-    if (!id) {
-      setStocks([]);
-      setStocksLoading(false);
-      return;
-    }
-    setStocksLoading(true);
-    setStocksError('');
-    try {
-      const res = await axios.get(`/api/stocks/warehouse/${id}`);
-      setStocks(Array.isArray(res.data) ? res.data : []);
-      setStocksFor(String(id));
-    } catch (e) {
-      setStocks([]);
-      setStocksFor(null);
-      setStocksError(e?.response?.data?.message || 'Depo stokları yüklenemedi.');
-    } finally {
-      setStocksLoading(false);
-    }
-  }, []);
+  // Kalemleri kilitli makbuzda siparişin adedine bakılmaz.
+  const shareOrderId = linesLocked ? null : transfer?.orderId;
+  const loadStocks = useCallback(
+    async (id) => {
+      if (!id) {
+        setStocks([]);
+        setStocksLoading(false);
+        return;
+      }
+      setStocksLoading(true);
+      setStocksError('');
+      try {
+        const [res, share] = await Promise.all([
+          axios.get(`/api/stocks/warehouse/${id}`),
+          loadOrderShare(shareOrderId),
+        ]);
+        setStocks(Array.isArray(res.data) ? res.data : []);
+        setOrderShare(share);
+        setStocksFor(String(id));
+      } catch (e) {
+        setStocks([]);
+        setStocksFor(null);
+        setStocksError(e?.response?.data?.message || 'Depo stokları yüklenemedi.');
+      } finally {
+        setStocksLoading(false);
+      }
+    },
+    [shareOrderId]
+  );
 
   useEffect(() => {
     loadStocks(warehouseId);
@@ -255,12 +273,49 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
     (inOriginalWarehouse ? transfer.sourceWarehouse : undefined);
   const shortageAllowed = allowsShortage(warehouse);
 
+  const activeLines = lines.filter((line) => !line.removed);
+  const newSlipNo = slipNo.trim();
+  const onSlip = Boolean(newSlipNo || oldSlipNo);
+
+  const planWith = (decisions) =>
+    planCorrection(lines, inOriginalWarehouse, (line) => decisions.decisionOf(line.key, line.productId), {
+      orderShare,
+      fromPaperSlip: onSlip,
+    });
+  // Yeni adetler seçimden bağımsızdır; hangi ürünün düzeltmesine bakılacağını onlar belirler.
+  const askedProductIds = planWith({ decisionOf: () => null }).flatMap((plan, index) =>
+    plan.asked ? [lines[index].productId] : []
+  );
+  // Yoldaki mal henüz stoktan düşmedi; orada seçilecek bir şey yok.
+  const stockChoiceApplies = onSlip && !reservedFlow;
+  const slipStock = useSlipStock({
+    warehouseId: stockChoiceApplies ? Number(warehouseId) : null,
+    // Tarih saniyeye kadar istenir; kayıt salise kesri taşıyabilir.
+    handedOverAt: transfer?.transferDate?.slice(0, 19),
+    productIds: askedProductIds,
+  });
+  const plans = planWith(slipStock);
+  const planOf = (line) => plans[lines.indexOf(line)];
+  const isUndecided = (line, plan, decisions) =>
+    plan.asked &&
+    decisions.correctionsOf(line.productId).length > 0 &&
+    !decisions.decisionOf(line.key, line.productId);
+
+  /** Kalemde bu düzeltmeyle stoğa dokunmadan yazılan adet; azaltılınca eksi olabilir. */
+  const silentChange = (line) => {
+    const { silentBefore, silentAfter } = planOf(line);
+    return inOriginalWarehouse ? silentAfter - silentBefore : silentAfter;
+  };
+
+  /** Kalemin stoktan karşılanacak adedi; yalnızca makbuza yazılacak kısım stok sınırına takılmaz. */
+  const quantityToCover = (line) => (Number(line.quantity) || 0) - silentChange(line);
+
   /** Çıkışın bu satırdan zaten aldığı adet, eksi olarak satırdaki öbür kalemler. */
   const ownUnitsLeft = (row, excludeKey) => {
     const own = stocksFor === originalWarehouseId && credit ? credit.get(String(row.id)) || 0 : 0;
     return lines
       .filter((line) => line.key !== excludeKey && !line.removed && isFromRow(line, row))
-      .reduce((left, line) => left - (Number(line.quantity) || 0), own);
+      .reduce((left, line) => left - quantityToCover(line), own);
   };
 
   /** Satırda gerçekte kalan; eksi olabilir. */
@@ -276,35 +331,20 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
   const rowOf = (line) =>
     stockById.get(String(line.stockId)) || unopenedRow({ id: line.productId }, warehouse);
 
-  const activeLines = lines.filter((line) => !line.removed);
+  const orderDeducted = unitsDeductedByOrder(orderShare);
+  /** Siparişin tesliminde düşmüş, daha hiçbir kaleme yazılmamış adet. Yeniden düşmeyeceği için sınıra eklenir. */
+  const unmatchedUnits = (productId) =>
+    lines.reduce(
+      (left, line, index) => (line.productId === productId ? left - plans[index].matched : left),
+      orderDeducted[productId] || 0
+    );
 
-  const planWith = (decisions) =>
-    planCorrection(lines, inOriginalWarehouse, (line) => decisions.decisionOf(line.key, line.productId));
-  // Yeni adetler seçimden bağımsızdır; hangi ürünün düzeltmesine bakılacağını onlar belirler.
-  const askedProductIds = planWith({ decisionOf: () => null }).flatMap((plan, index) =>
-    plan.asked ? [lines[index].productId] : []
-  );
-  const newSlipNo = slipNo.trim();
-  const slipStock = useSlipStock({
-    // Yoldaki mal henüz stoktan düşmedi; orada seçilecek bir şey yok.
-    warehouseId: (newSlipNo || oldSlipNo) && !reservedFlow ? Number(warehouseId) : null,
-    // Tarih saniyeye kadar istenir; kayıt salise kesri taşıyabilir.
-    handedOverAt: transfer?.transferDate?.slice(0, 19),
-    productIds: askedProductIds,
-  });
-  const plans = planWith(slipStock);
-  const planOf = (line) => plans[lines.indexOf(line)];
-  const isUndecided = (line, plan, decisions) =>
-    plan.asked &&
-    decisions.correctionsOf(line.productId).length > 0 &&
-    !decisions.decisionOf(line.key, line.productId);
+  /** Emanet depoda kaleme yazılabilecek en çok adet. */
+  const limitOf = (line) =>
+    maxFor(rowOf(line), line.key) + Math.max(0, silentChange(line)) + unmatchedUnits(line.productId);
 
-  /** Kalemin stoktan düşecek adedi; yalnızca makbuza yazılacak kısım stok sınırına takılmaz. */
-  const quantityToCover = (line) => {
-    const { silentBefore, silentAfter } = planOf(line);
-    const silent = inOriginalWarehouse ? silentAfter - silentBefore : silentAfter;
-    return (Number(line.quantity) || 0) - Math.max(0, silent);
-  };
+  // Fişin malı elle düşülmüş olabilir; kalem önce eklenir, stoktan düşecekse sınırı kendisinde yazar.
+  const canExceed = shortageAllowed || stockChoiceApplies;
 
   const lineError = (line) => {
     // Depo stokları yüklenirken eski deponun listesine göre sınır göstermek yanıltır.
@@ -312,9 +352,8 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
     if (line.missing && !shortageAllowed) return 'Bu ürün seçili depoda yok.';
     const qty = Number(line.quantity);
     if (!Number.isInteger(qty) || qty < 1) return 'Adet en az 1 olmalı.';
-    const max = maxFor(rowOf(line), line.key);
-    if (quantityToCover(line) > max && !shortageAllowed) return `En fazla ${max} adet çıkılabilir.`;
-    return '';
+    const exceeds = quantityToCover(line) > maxFor(rowOf(line), line.key);
+    return exceeds && !shortageAllowed ? `En fazla ${limitOf(line)} adet çıkılabilir.` : '';
   };
 
   /** Kalemin stoğa yetmeyen adedi; kaydederken sorulur. */
@@ -505,10 +544,11 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
       if (!dirty) setError('Henüz bir değişiklik yapmadınız.');
       else if (activeLines.length === 0) setError('Makbuzda en az bir ürün kalmalı.');
       else setError('İşaretli alanları düzeltin.');
+      setStockChoiceMissed(true);
       return;
     }
     setError('');
-    if (contentsChanged && (newSlipNo || oldSlipNo) && !reservedFlow && askedProductIds.length > 0) {
+    if (contentsChanged && stockChoiceApplies && askedProductIds.length > 0) {
       setBusy(true);
       try {
         if (await missesStockChoice()) return;
@@ -771,7 +811,9 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                               line.original &&
                               !line.removed &&
                               Number(line.quantity) !== line.originalQuantity;
-                            const max = line.removed ? 0 : maxFor(rowOf(line), line.key);
+                            const limit = shortageAllowed ? maxFor(rowOf(line), line.key) : limitOf(line);
+                            // Yalnızca makbuza yazılan adet depodaki mala bağlı değildir.
+                            const unlimited = !shortageAllowed && silentChange(line) > plan.matched;
                             return (
                               <tr key={line.key} className={line.removed ? 'table-light' : undefined}>
                                 <td>
@@ -810,6 +852,12 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                                       Stok yetmiyor: {short} eksik.
                                     </div>
                                   )}
+                                  {plan.matched > 0 && (
+                                    <div className="small text-muted mt-1">
+                                      Eklenen {plan.matched} adet bu sipariş teslim edilirken stoktan
+                                      düşmüştü.
+                                    </div>
+                                  )}
                                   {plan.asked && (
                                     <SlipStockChoice
                                       line={{
@@ -844,11 +892,7 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                                         <input
                                           type="number"
                                           min={1}
-                                          max={
-                                            shortageAllowed || plan.silentAfter > 0
-                                              ? undefined
-                                              : max || undefined
-                                          }
+                                          max={canExceed ? undefined : limit || undefined}
                                           className={`form-control text-center ${problem ? 'is-invalid' : ''}`}
                                           style={{
                                             maxWidth: 70,
@@ -864,19 +908,20 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                                           type="button"
                                           className="btn btn-outline-secondary"
                                           aria-label={`${line.name} adedini artır`}
-                                          disabled={
-                                            locked || (!shortageAllowed && quantityToCover(line) >= max)
-                                          }
+                                          disabled={locked || (!canExceed && Number(line.quantity) >= limit)}
                                           onClick={() => step1(line.key, 1)}
                                         >
                                           <i className="fas fa-plus"></i>
                                         </button>
                                       </div>
-                                      {(shortageAllowed || !line.missing) && stocksReady && !linesLocked && (
-                                        <div className="text-muted" style={{ fontSize: '0.72rem' }}>
-                                          {shortageAllowed ? 'kullanılabilir' : 'en fazla'} {max}
-                                        </div>
-                                      )}
+                                      {(shortageAllowed || !line.missing) &&
+                                        !unlimited &&
+                                        stocksReady &&
+                                        !linesLocked && (
+                                          <div className="text-muted" style={{ fontSize: '0.72rem' }}>
+                                            {shortageAllowed ? 'kullanılabilir' : 'en fazla'} {limit}
+                                          </div>
+                                        )}
                                     </>
                                   )}
                                 </td>
@@ -936,8 +981,12 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                         stocks={stocks}
                         loading={stocksLoading}
                         disabled={!warehouseId}
-                        availableFor={shortageAllowed ? remainingOn : (stock) => maxFor(stock, null)}
-                        allowShortage={shortageAllowed}
+                        availableFor={
+                          canExceed
+                            ? remainingOn
+                            : (stock) => maxFor(stock, null) + unmatchedUnits(stock.product?.id)
+                        }
+                        allowShortage={canExceed}
                         onSearchMissing={
                           shortageAllowed && stocksReady
                             ? (query) => findProductsWithoutRow(query, stocks)
@@ -977,8 +1026,8 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                     ) : (
                       <>
                         Kaydettiğinizde aşağıdaki stok hareketleri <strong>hemen</strong> uygulanacak.
-                        {/* Siparişin teslimiyle eşleşen yeni adedi yalnızca sunucu bilir. */}
-                        {transfer?.orderId && plans.some((plan) => plan.added > 0) && (
+                        {/* İadesi istenmiş gibi önerilmeyen siparişin adedini yalnızca sunucu bilir. */}
+                        {transfer?.orderId && !orderShare && plans.some((plan) => plan.added > 0) && (
                           <> Siparişin kendi tesliminde stoktan düşmüş adet yeniden düşmez.</>
                         )}
                       </>

@@ -22,6 +22,7 @@ let transfer;
 let onSaved;
 let onClose;
 let corrections;
+let orderShare;
 
 const row = (id, warehouse, quantity) => ({
   id,
@@ -48,7 +49,9 @@ beforeEach(() => {
     items: [{ id: 1, stockId: 10, product: fridge, quantity: 2 }],
   };
   corrections = [];
+  orderShare = [];
   axios.post.mockImplementation(async (url) => {
+    if (url === '/api/stock-transfers/order-suggestions') return { data: orderShare };
     if (url === '/api/stock-transfers/slip-corrections') return { data: corrections };
     throw new Error(`beklenmeyen istek: ${url}`);
   });
@@ -337,5 +340,116 @@ describe('HandoverContentsEditModal elle fiş', () => {
     review();
     expect(await effect()).toHaveTextContent('1 adet bu makbuzla stoktan düşmemişti, stok değişmez');
     expect(screen.queryByText(/stoğa geri döner/)).not.toBeInTheDocument();
+  });
+
+  describe('emanet depoda', () => {
+    const washer = { id: 8, name: 'Çamaşır Makinesi X', sku: 'CM' };
+    const addWasher = (quantity) => {
+      fireEvent.click(screen.getByRole('radio', { name: 'Çamaşır Makinesi X' }));
+      fireEvent.change(screen.getByLabelText('Adet'), { target: { value: String(quantity) } });
+      fireEvent.click(screen.getByRole('button', { name: 'Ekle' }));
+    };
+
+    beforeEach(() => {
+      transfer.sourceWarehouse = EMANET;
+      transfer.items[0].stockId = 30;
+      stocks[3].push({ ...row(31, EMANET, 0), product: washer });
+    });
+
+    test('malı elle düşülmüş ürün eklenir ve yalnızca makbuza yazılır', async () => {
+      corrections = [{ ...correction, productId: 8, oldQuantity: 2, newQuantity: 0 }];
+      await openForm();
+      addWasher(2);
+      expect(screen.getByText('En fazla 0 adet çıkılabilir.')).toBeInTheDocument();
+      fireEvent.click(await recordOnly());
+      expect(screen.queryByText(/En fazla/)).not.toBeInTheDocument();
+      review();
+      fireEvent.click(await screen.findByRole('button', { name: /Onayla ve Stoğu Düzelt/ }));
+
+      await waitFor(() => expect(onSaved).toHaveBeenCalled());
+      expect(sent()[0].items).toEqual([
+        { stockId: 30, productId: 5, quantity: 2 },
+        { stockId: 31, productId: 8, quantity: 2, stockDecision: 'RECORD_ONLY' },
+      ]);
+    });
+
+    test('eklenen kalem stoktan düşecekse sınır sürer', async () => {
+      corrections = [{ ...correction, productId: 8, oldQuantity: 2, newQuantity: 0 }];
+      await openForm();
+      addWasher(2);
+      fireEvent.click(await screen.findByRole('radio', { name: 'Stoktan düş' }));
+      review();
+
+      expect(screen.getByText('En fazla 0 adet çıkılabilir.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Onayla/ })).not.toBeInTheDocument();
+    });
+
+    test('elle düşülmüş ürünün makbuzdaki adedi artı düğmesiyle artırılır', async () => {
+      corrections = [correction];
+      await openForm();
+      fireEvent.click(screen.getByRole('button', { name: 'Buzdolabı Y adedini artır' }));
+      expect(screen.getByLabelText('Buzdolabı Y adedi')).toHaveValue(3);
+      fireEvent.click(await recordOnly());
+      review();
+      expect(await effect()).toHaveTextContent('1 adet yalnızca makbuza yazılır, stok değişmez');
+    });
+
+    describe('siparişin teslimde düşmüş adedi', () => {
+      const delivered = (units, productId = 5) => [
+        {
+          orderId: 4,
+          status: 'DELIVERED',
+          lines: [{ productId, remaining: units, warehouseName: 'Emanet', deductedByOrder: units }],
+        },
+      ];
+
+      beforeEach(() => {
+        transfer.orderId = 4;
+        Object.assign(transfer.items[0], { orderQuantity: 2, deductedByOrder: 2 });
+        orderShare = delivered(1);
+      });
+
+      test('makbuz o adede kadar artırılır ve stok oynamaz', async () => {
+        await openForm();
+        expect(axios.post.mock.calls[0]).toEqual([
+          '/api/stock-transfers/order-suggestions',
+          { orderId: 4, includeDelivered: true },
+        ]);
+        setQuantity(3);
+        expect(screen.queryByText(/En fazla/)).not.toBeInTheDocument();
+        expect(
+          screen.getByText('Eklenen 1 adet bu sipariş teslim edilirken stoktan düşmüştü.')
+        ).toBeInTheDocument();
+        review();
+
+        expect(await effect()).toHaveTextContent('1 adet yalnızca makbuza yazılır, stok değişmez');
+        expect(screen.queryByText(/stoktan düşer/)).not.toBeInTheDocument();
+      });
+
+      test('fişi olmayan makbuzda da sayılır; aşan adet kaydedilmez', async () => {
+        transfer.paperSlipNo = null;
+        await openForm();
+        const increase = screen.getByRole('button', { name: 'Buzdolabı Y adedini artır' });
+        fireEvent.click(increase);
+        expect(screen.getByLabelText('Buzdolabı Y adedi')).toHaveValue(3);
+        expect(increase).toBeDisabled();
+        setQuantity(4);
+        expect(screen.getByText('En fazla 3 adet çıkılabilir.')).toBeInTheDocument();
+      });
+
+      test('fişi olmayan makbuza siparişin başka ürünü o adede kadar eklenir', async () => {
+        transfer.paperSlipNo = null;
+        orderShare = delivered(2, 8);
+        await openForm();
+        addWasher(3);
+        expect(screen.getByText(/en fazla adet: 2/)).toBeInTheDocument();
+        addWasher(2);
+        review();
+
+        expect(await screen.findByRole('row', { name: /Çamaşır Makinesi X/ })).toHaveTextContent(
+          '2 adet yalnızca makbuza yazılır, stok değişmez'
+        );
+      });
+    });
   });
 });

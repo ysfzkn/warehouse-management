@@ -289,6 +289,66 @@ describe('Fiş tarihinden sonra elle düzeltilmiş stok', () => {
   });
 });
 
+describe('Emanet depoda elle fiş', () => {
+  const consigned = (quantity) => ({ ...washer, quantity, warehouse: EMANET });
+  const removedByHand = () => [correction({ oldQuantity: 2, newQuantity: 0 })];
+  const limit = () => screen.queryByText(/Emanet depodan en fazla 0 adet çıkabilir/);
+
+  beforeEach(() => {
+    warehouses = [EMANET];
+    stocks = [consigned(0)];
+  });
+
+  test('malı elle düşülmüş ürün fişe eklenir ve yalnızca makbuza yazılır', async () => {
+    corrections = removedByHand;
+    await openSlip();
+    fireEvent.click(await recordOnly());
+    expect(limit()).not.toBeInTheDocument();
+    save();
+
+    expect(await screen.findByText('DCM-1')).toBeInTheDocument();
+    expect(lastSaved().items).toEqual([
+      { stockId: 12, productId: 7, quantity: 2, stockDecision: 'RECORD_ONLY' },
+    ]);
+  });
+
+  test('stoktan düşecek kalem satırda kalanı aşıyorsa kaydedilmez', async () => {
+    corrections = removedByHand;
+    await openSlip();
+    fireEvent.click(await deduct());
+    save();
+
+    expect(await screen.findByText(/satırda kalandan fazla adet düşülemez/)).toBeInTheDocument();
+    await idle();
+    expect(limit()).toBeInTheDocument();
+    expect(calls(HANDOVER)).toHaveLength(0);
+  });
+
+  test('sınır kaydederken güncel stokla aranır; mal gelmişse kayıt durmaz', async () => {
+    await openSlip();
+    stocks = [consigned(2)];
+    save();
+    await screen.findByText(/satırda kalandan fazla adet düşülemez/);
+    await waitFor(() => expect(limit()).not.toBeInTheDocument());
+    await idle();
+    save();
+
+    expect(await screen.findByText('DCM-1')).toBeInTheDocument();
+  });
+
+  test('fiş kutusu kaldırılınca sınırı aşan kalem kaydedilmez', async () => {
+    corrections = removedByHand;
+    await openSlip();
+    fireEvent.click(await recordOnly());
+    fireEvent.click(slipBox());
+    save();
+
+    expect(await screen.findByText(/satırda kalandan fazla adet düşülemez/)).toBeInTheDocument();
+    await idle();
+    expect(calls(HANDOVER)).toHaveLength(0);
+  });
+});
+
 describe('Fişin siparişi zaten teslim edildiyse', () => {
   test('teslim edilmiş siparişler yalnızca elle fişte istenir', async () => {
     suggest = (body) => (body.includeDelivered ? [deliveredOrder()] : []);
