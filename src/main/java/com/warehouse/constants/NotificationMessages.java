@@ -14,6 +14,7 @@ public final class NotificationMessages {
     public static final String STOCK_RESERVED_TITLE = "Stok rezerve edildi";
     public static final String RESERVATION_RELEASED_TITLE = "Rezervasyon bırakıldı";
     public static final String STOCK_DELETED_TITLE = "Stok silindi";
+    public static final String STOCK_BELOW_ZERO_TITLE = "Stok Eksiye Düştü";
 
     public static final String TRANSFER_CREATED_TITLE = "Transfer oluşturuldu";
     public static final String TRANSFER_STARTED_TITLE = "Transfer yola çıkarıldı";

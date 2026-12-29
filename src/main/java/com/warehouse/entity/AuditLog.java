@@ -16,7 +16,8 @@ import java.time.LocalDateTime;
         @Index(name = "idx_audit_warehouse_id", columnList = "warehouse_id"),
         @Index(name = "idx_audit_source_warehouse_id", columnList = "source_warehouse_id"),
         @Index(name = "idx_audit_destination_warehouse_id", columnList = "destination_warehouse_id"),
-        @Index(name = "idx_audit_product_sku", columnList = "product_sku")
+        @Index(name = "idx_audit_product_sku", columnList = "product_sku"),
+        @Index(name = "idx_audit_product_warehouse_created", columnList = "product_id, warehouse_id, created_at")
 })
 @Data
 @NoArgsConstructor
@@ -71,6 +72,21 @@ public class AuditLog {
 
     @Column(name = "quantity")
     private Integer quantity;
+
+    /** Hareketten önceki stok; yalnızca {@link #correction} kayıtlarında ve V122'den sonra dolu. */
+    @Column(name = "old_quantity")
+    private Integer oldQuantity;
+
+    @Column(name = "new_quantity")
+    private Integer newQuantity;
+
+    /**
+     * Stok miktarı bir belgeye dayanmadan elle değiştirildi: "Stok çıkar" ya da Excel. Mal girişi,
+     * sevkiyat, iade ve sipariş hareketi düzeltme değildir. Sonradan girilen elle fiş bununla
+     * uyarır; uyarmazsa aynı mal stoktan iki kez düşer.
+     */
+    @Column(name = "correction", nullable = false)
+    private boolean correction;
 
     @Size(max = 255, message = "Customer name cannot exceed 255 characters")
     @Column(name = "customer_name", length = 255)

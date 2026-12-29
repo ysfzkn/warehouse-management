@@ -9,6 +9,8 @@ import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 
 public interface AuditLogRepository extends JpaRepository<AuditLog, Long>, JpaSpecificationExecutor<AuditLog> {
@@ -33,4 +35,16 @@ public interface AuditLogRepository extends JpaRepository<AuditLog, Long>, JpaSp
     List<AuditLog> findRecentByAction(@Param("action") AuditAction action,
                                       @Param("since") java.time.LocalDateTime since,
                                       Pageable pageable);
+
+    /**
+     * Bu depoda ürünlerin stoğunun verilen andan sonra elle değiştirilmesi, eskiden yeniye. V122'den
+     * önceki "Stok çıkar" kaydı işaretsizdir; sevkiyattan, transfer numarasının boş olmasıyla ayrılır.
+     */
+    @Query("select a from AuditLog a where a.warehouseId = :warehouseId and a.productId in :productIds " +
+           "and a.createdAt > :after and (a.correction = true " +
+           "or (a.action = com.warehouse.enums.AuditAction.STOCK_REMOVE and a.transferId is null)) " +
+           "order by a.createdAt, a.id")
+    List<AuditLog> findStockCorrections(@Param("warehouseId") Long warehouseId,
+                                        @Param("productIds") Collection<Long> productIds,
+                                        @Param("after") LocalDateTime after);
 }

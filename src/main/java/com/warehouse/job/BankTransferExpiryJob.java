@@ -1,7 +1,6 @@
 package com.warehouse.job;
 
 import com.warehouse.entity.Order;
-import com.warehouse.entity.OrderItem;
 import com.warehouse.entity.PaymentTransaction;
 import com.warehouse.enums.OrderStatus;
 import com.warehouse.enums.PaymentStatus;
@@ -12,8 +11,8 @@ import org.slf4j.LoggerFactory;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -24,24 +23,24 @@ public class BankTransferExpiryJob {
     private static final Logger logger = LoggerFactory.getLogger(BankTransferExpiryJob.class);
 
     private final OrderRepository orderRepo;
-    private final OrderItemRepository orderItemRepo;
     private final PaymentTransactionRepository paymentRepo;
     private final OrderStatusHistoryRepository statusHistoryRepo;
-    private final StockRepository stockRepo;
+    private final com.warehouse.service.OrderAllocationService orderAllocations;
     private final com.warehouse.service.CouponService couponService;
+    private final TransactionTemplate perOrder;
 
     public BankTransferExpiryJob(OrderRepository orderRepo,
-                                  OrderItemRepository orderItemRepo,
                                   PaymentTransactionRepository paymentRepo,
                                   OrderStatusHistoryRepository statusHistoryRepo,
-                                  StockRepository stockRepo,
-                                  com.warehouse.service.CouponService couponService) {
+                                  com.warehouse.service.OrderAllocationService orderAllocations,
+                                  com.warehouse.service.CouponService couponService,
+                                  PlatformTransactionManager transactionManager) {
         this.orderRepo = orderRepo;
-        this.orderItemRepo = orderItemRepo;
         this.paymentRepo = paymentRepo;
         this.statusHistoryRepo = statusHistoryRepo;
-        this.stockRepo = stockRepo;
+        this.orderAllocations = orderAllocations;
         this.couponService = couponService;
+        this.perOrder = new TransactionTemplate(transactionManager);
     }
 
     @Scheduled(fixedRate = 300000) // Every 5 minutes
@@ -54,11 +53,10 @@ public class BankTransferExpiryJob {
         for (Order order : expired) {
             try {
                 // Each order in its own transaction — if one fails the others are not affected
-                expireOne(order.getId());
+                perOrder.executeWithoutResult(status -> expireOne(order.getId()));
                 processed++;
             } catch (Exception e) {
-                logger.error("Error processing bank transfer expiry for orderId={}: {}",
-                        order.getId(), e.getMessage());
+                logger.error("Error processing bank transfer expiry for orderId={}", order.getId(), e);
             }
         }
         if (processed > 0) {
@@ -67,12 +65,12 @@ public class BankTransferExpiryJob {
     }
 
     /**
-     * Performs the expiry for a single order in a separate transaction.
+     * Performs the expiry for a single order, in the transaction the loop opened for it. An
+     * annotation here would do nothing: the call comes from this same class, so no proxy sees it.
      * PESSIMISTIC_WRITE lock — prevents a race when the admin clicks "Approve".
      * If the order became PAID/CANCELLED in the meantime, skip idempotently.
      */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void expireOne(Long orderId) {
+    private void expireOne(Long orderId) {
         Order order = orderRepo.findByIdForUpdate(orderId).orElse(null);
         if (order == null) {
             logger.debug("Expire skip: order {} no longer exists", orderId);
@@ -92,17 +90,9 @@ public class BankTransferExpiryJob {
             return;
         }
 
-        // Release the stock and give the coupon use back
+        // Release the stock and give the coupon use back while the order is still open
+        orderAllocations.releaseRemaining(order, "havale süresi doldu");
         couponService.release(order.getId());
-        List<OrderItem> items = orderItemRepo.findByOrderId(order.getId());
-        for (OrderItem item : items) {
-            if (item.getStockId() != null) {
-                stockRepo.findById(item.getStockId()).ifPresent(stock -> {
-                    stock.setReservedQuantity(Math.max(0, stock.getReservedQuantity() - item.getQuantity()));
-                    stockRepo.save(stock);
-                });
-            }
-        }
 
         // Tx → TIMEOUT
         paymentRepo.findByOrderIdAndStatus(order.getId(), PaymentStatus.INITIATED)

@@ -52,6 +52,14 @@ Alternatif uçlar:
 - **İptal** — sıradan sevkiyat iptali. `IN_TRANSIT` dalı rezervasyonu zaten geri bırakıyor,
   planlı çıkış için ek bir kod yok.
 
+Kurallar:
+
+- **Elle fiş yazılmamış olmalı.** "Bu çıkış için elle fiş yazılmıştı" işaretlenince ileri tarihli teslimat
+  seçilemez, planlı makbuza fiş no da eklenemez: fişi olan mal zaten çıkmıştır.
+  Bkz. [Elle fiş](DELIVERY_RECEIPT.md#1d-elle-fiş).
+- **Stok yetmiyorsa** plan yine kurulur; rezerve stoğu aşar ve eksik "Tedarik Edilecek" listesinde görünür.
+  Mal gelmeden teslimat kapatılırsa stok, onayla eksiye düşer.
+
 ---
 
 ## 3. Ekranlar

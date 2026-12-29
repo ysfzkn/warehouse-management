@@ -36,7 +36,7 @@ public interface DeliveryReceiptService {
     DeliveryReceiptDto issue(Long transferId, String username, DeliveryReceiptKind kindWhenNew);
 
     /**
-     * Depo çıkışının deposu ya da kalemleri düzeltildiğinde makbuz kaydını yeni içerikle
+     * Depo çıkışının deposu, kalemleri ya da elle fiş numarası düzeltildiğinde makbuz kaydını yeni içerikle
      * eşitler ve basım numarasını artırır.
      *
      * <p>Basım numarası bilerek artıyor: elde kalan eski kâğıt artık sistemle uyuşmuyor, ve

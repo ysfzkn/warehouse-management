@@ -68,6 +68,40 @@ Ayrıntılar: [Planlı (İleri Tarihli) Teslimat](SCHEDULED_DELIVERY.md)
 
 ---
 
+## 1d. Elle fiş
+
+Sistem kapalıyken ya da sahada elle yazılan fiş sonradan makbuza çevrilir. Depo Çıkış Makbuzu formundaki
+**"Bu çıkış için elle fiş yazılmıştı"** kutusu işaretlenince:
+
+- **Fiş No** zorunlu olur. Aynı depoda aynı numara ikinci kez girilemez; boşluk, noktalama ve büyük/küçük
+  harf farkı sayılmaz. Farklı koçanlarda aynı numara varsa seri de yazılır. Hata, ilk makbuzun numarasını,
+  tarihini ve müşterisini gösterir. İptal edilen ya da silinen makbuzun numarası yeniden kullanılabilir.
+- **Çıkış Tarihi** boşalır ve fişten girilir. Saat yoksa günün başı yazılır, yoksa aynı gün yapılan stok
+  düzeltmesi sorulmaz.
+- **İleri tarihli teslimat** kapanır; mal zaten çıkmıştır.
+
+Fiş girilene kadar stok başka yoldan düzelmiş olabilir. O zaman mal ikinci kez düşmesin diye:
+
+| Durum | Formda | Stok |
+|---|---|---|
+| Fiş tarihinden sonra "Stok çıkar" ya da Excel ile değişmiş | Kalemin altında tarih, eski → yeni miktar ve kullanıcı yazar. **Stoktan düş** ya da **yalnızca makbuza yaz** seçilir; hazır seçim yoktur | Seçime göre |
+| Siparişi panelden teslim edilmiş | Teslim edilmiş siparişler de listelenir. Seçilince "yalnızca makbuza yaz" işaretli ve kilitli gelir | Düşmez, teslimde düşmüştü |
+| Siparişten fazla adet yazılmış | Yalnızca kalan adet sorulur | Fazlası düşer |
+
+Emanet depoda da böyledir: satırda mal kalmamış olsa bile ürün fişe eklenir. Stoktan düşecek adet
+satırda kalanı aşıyorsa kayıt durur; emanet mal eksiye düşmez.
+
+Yalnızca makbuza yazılan kalem silinince stoğa geri eklenmez, adedi düzeltilince stok değişmez. İadesi
+girilirse stoğa eklenir, çünkü mal gerçekten geri gelmiştir.
+
+**Düzeltme (yönetici):** Yanlış yazılan numara "İçeriği Düzenle" ile düzeltilir. İadesi olan makbuzda
+kalemler kilitlidir ama numara yine düzeltilir. Numara silinemez. Düzeltmede eklenen adet için de stok
+seçimi sorulur; eski adet ilk seçimini korur. Eski ve yeni numara düzeltme geçmişinde yazar.
+
+Numara basılan makbuzda, makbuz ayrıntısında ve arşivde görünür; arşiv aramasında bulunur.
+
+---
+
 ## 2. Neden alanlar kopyalanıyor
 
 `delivery_receipts` tablosundaki müşteri, şoför, plaka ve kalem bilgileri
@@ -165,10 +199,18 @@ Kâğıdın hayat döngüsünün tamamı `audit_logs`'a yazılır:
 
 ---
 
+İçerik ve fiş no düzeltmesi `TRANSFER_UPDATE` olarak yazılır; ayrıntısı makbuzun düzeltme geçmişindedir.
+
+---
+
 ## 6. Uçlar
 
 | Metot | Yol | Rol |
 |---|---|---|
+| POST | `/api/admin/stock-transfers/service-handover` (`paperSlipNo`, kalemde `stockDecision`) | ADMIN + STOCK_OUT |
+| POST | `/api/admin/stock-transfers/slip-corrections` | ADMIN + STOCK_OUT |
+| POST | `/api/admin/stock-transfers/order-suggestions` (`includeDelivered`) | ADMIN + STOCK_OUT |
+| PUT | `/api/admin/stock-transfers/{id}/handover-contents` (`paperSlipNo`) | ADMIN |
 | POST | `/api/admin/stock-transfers/{id}/receipt` | depo + admin |
 | GET | `/api/admin/stock-transfers/{id}/receipt` | depo + admin |
 | GET | `/api/admin/stock-transfers/{id}/receipt/print` | depo + admin |

@@ -24,6 +24,8 @@ public final class ImportMessages {
     public static final String NO_ROWS_PROCESSED = "İşlenen satır bulunamadı";
     public static final String SKIPPED_ROWS_TEMPLATE = "%d satır atlandı (eksik zorunlu alanlar veya hatalar)";
     public static final String ERROR_PREFIX = "Hata: ";
+    public static final String NEGATIVE_QUANTITY = "Miktar eksi olamaz";
+    public static final String UNREADABLE_QUANTITY_PREFIX = "Miktar okunamadı: ";
 }
 
 

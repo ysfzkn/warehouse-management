@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -13,6 +14,7 @@ public interface PaymentTransactionRepository extends JpaRepository<PaymentTrans
     Optional<PaymentTransaction> findByIdempotencyKey(String idempotencyKey);
     Optional<PaymentTransaction> findByConversationId(String conversationId);
     List<PaymentTransaction> findByOrderId(Long orderId);
+    boolean existsByOrderIdAndStatusIn(Long orderId, Collection<com.warehouse.enums.PaymentStatus> statuses);
 
     Optional<PaymentTransaction> findByToken(String token);
 

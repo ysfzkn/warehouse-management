@@ -338,6 +338,16 @@ public class StockServiceImpl implements StockService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public Map<Long, Long> getSellableQuantitiesByProductIds(List<Long> productIds) {
+        if (productIds == null || productIds.isEmpty()) {
+            return Map.of();
+        }
+        return stockRepository.sumAvailableByProductIds(productIds).stream()
+                .collect(Collectors.toMap(row -> (Long) row[0], row -> ((Number) row[1]).longValue()));
+    }
+
+    @Override
     public Stock createStock(Stock stock) {
         logger.info("Creating or merging stock for product id: {} and warehouse id: {}",
                 stock.getProduct().getId(), stock.getWarehouse().getId());
@@ -377,6 +387,7 @@ public class StockServiceImpl implements StockService {
                     stock.getIrsaliyeNo(), stock.getIrsaliyeDate());
         }
 
+        ValidationUtil.requireNonNegative(stock.getQuantity(), "Quantity");
         stock.setProduct(product);
         stock.setWarehouse(warehouse);
         stock.setAdditionNote(normalizeAdditionNote(stock.getAdditionNote()));
@@ -440,6 +451,8 @@ public class StockServiceImpl implements StockService {
         // Quantity can ONLY be changed via add/remove endpoints (/add, /remove)
         // This prevents accidental zeroing or incorrect quantity updates
         // If quantity is provided in the request, it will be ignored for security
+
+        int availableBefore = stock.getAvailableQuantity();
 
         // Store old values for audit log
         String oldProductName = stock.getProduct() != null ? stock.getProduct().getName() : null;
@@ -601,7 +614,10 @@ public class StockServiceImpl implements StockService {
             stock.setCustomerPhone(null);
         }
 
-        StockQuantityValidator.validateAvailableQuantity(stock);
+        // The target product and warehouse had no row, hence no shortage: moving a short row there
+        // would hand them one they never had.
+        StockQuantityValidator.validateNotWorse(
+                warehouseChanged || productChanged ? 0 : availableBefore, stock);
 
         Stock saved = stockRepository.save(stock);
         String username = CurrentUser.usernameOrSystem();
@@ -703,7 +719,8 @@ public class StockServiceImpl implements StockService {
             logger.warn("Insufficient stock. Available: {}, Requested: {}", available, quantity);
             throw new WarehouseManagementException(ErrorCode.INSUFFICIENT_STOCK);
         }
-        stock.setQuantity(stock.getQuantity() - quantity);
+        int oldQuantity = stock.getQuantity();
+        stock.setQuantity(oldQuantity - quantity);
         Stock saved = stockRepository.save(stock);
         String username = CurrentUser.usernameOrSystem();
         String normalizedNote = normalizeAdditionNote(note);
@@ -713,6 +730,11 @@ public class StockServiceImpl implements StockService {
         String customerPhone = isEmanetDepo ? saved.getCustomerPhone() : null;
         
         AuditMetadata metadata = buildStockMetadata(saved, -quantity, customerName, customerPhone, null);
+        // Çıkışın belgesi yoktur; elle yazılmış bir fiş sonradan girilirse aynı malı anlatıyor olabilir.
+        // Onaylanan çıkarma talebi de buradan geçer.
+        metadata.setOldQuantity(oldQuantity);
+        metadata.setNewQuantity(saved.getQuantity());
+        metadata.setCorrection(true);
         metadata.setNote(normalizedNote);
         String detailsMessage = String.format("Stok azaltıldı: -%s adet → Yeni=%s | Depo=%s, Ürün=%s",
                 String.valueOf(quantity), String.valueOf(saved.getQuantity()),

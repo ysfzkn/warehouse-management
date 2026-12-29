@@ -29,6 +29,12 @@ public interface StockTransferRepository extends JpaRepository<StockTransfer, Lo
     @Query("SELECT st FROM StockTransfer st WHERE st.id = :id")
     java.util.Optional<StockTransfer> lockById(@Param("id") Long id);
 
+    /** Depoda bu fiş anahtarını taşıyan, iptal edilmemiş sevkiyatlar. */
+    @Query("SELECT st FROM StockTransfer st WHERE st.sourceWarehouse.id = :warehouseId "
+            + "AND st.paperSlipKey = :key AND st.status <> com.warehouse.enums.TransferStatus.CANCELLED "
+            + "ORDER BY st.id")
+    List<StockTransfer> findLiveByPaperSlip(@Param("warehouseId") Long warehouseId, @Param("key") String key);
+
     @Override
     @EntityGraph(value = StockTransfer.GRAPH_WITH_RELATIONS, type = EntityGraph.EntityGraphType.LOAD)
     Page<StockTransfer> findAll(Pageable pageable);
@@ -556,18 +562,15 @@ public interface StockTransferRepository extends JpaRepository<StockTransfer, Lo
      * kaybederdi. Küme küçük kalıyor: tamamlanan ve iptal edilen kayıtlar dışarıda ve
      * kısmi indeks tam da bunu karşılıyor.</p>
      *
-     * <p>Kalemler ve depo eagerly yükleniyor: hatırlatma metni ürün dökümünü yazıyor ve
-     * job bir işlem dışında çalıştığı için lazy koleksiyon orada açılamaz.</p>
+     * <p>Yalnızca numaralar dönüyor: tarama her planı kendi işleminde kilitleyip okur. Baştan
+     * yüklenen kayıt, sırası gelene kadar kapanmış olabilirdi.</p>
      */
-    @Query("SELECT DISTINCT st FROM StockTransfer st "
-            + "LEFT JOIN FETCH st.sourceWarehouse "
-            + "LEFT JOIN FETCH st.items i "
-            + "LEFT JOIN FETCH i.product "
+    @Query("SELECT st.id FROM StockTransfer st "
             + "WHERE st.scheduledDeliveryAt IS NOT NULL "
             + "AND st.status IN (com.warehouse.enums.TransferStatus.PENDING, "
             + "                  com.warehouse.enums.TransferStatus.IN_TRANSIT) "
             + "ORDER BY st.scheduledDeliveryAt ASC")
-    List<StockTransfer> findOpenScheduledDeliveries();
+    List<Long> findOpenScheduledDeliveryIds();
 
     /**
      * Durum sayacı, planlı teslimatlar ayrı bir kova olacak şekilde.

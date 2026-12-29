@@ -44,8 +44,8 @@ const StockModal = ({ warehouse, onClose }) => {
                   ...stock,
                   product: {
                     ...stock.product,
-                    category: productDetail.category
-                  }
+                    category: productDetail.category,
+                  },
                 };
               }
             }
@@ -74,8 +74,9 @@ const StockModal = ({ warehouse, onClose }) => {
   }, [warehouse, fetchStocks]);
 
   const getStockStatus = (stock) => {
-    if (stock.quantity === 0) return { status: 'out', label: 'Stok Dışı', class: 'danger' };
-    if (stock.quantity <= stock.minStockLevel) return { status: 'low', label: 'Düşük Stok', class: 'warning' };
+    if (stock.quantity <= 0) return { status: 'out', label: 'Stok Dışı', class: 'danger' };
+    if (stock.quantity <= stock.minStockLevel)
+      return { status: 'low', label: 'Düşük Stok', class: 'warning' };
     return { status: 'normal', label: 'Normal', class: 'success' };
   };
 
@@ -99,7 +100,7 @@ const StockModal = ({ warehouse, onClose }) => {
         stock.product?.category?.parentName,
         stock.product?.brand?.name,
         stock.customerName,
-        stock.customerPhone
+        stock.customerPhone,
       ]
         .filter(Boolean)
         .map((field) => field.toLocaleLowerCase('tr-TR'));
@@ -243,7 +244,9 @@ const StockModal = ({ warehouse, onClose }) => {
                               <span className="fw-bold">{stock.quantity}</span>
                             </td>
                             <td>
-                              <span className={available < stock.minStockLevel ? 'text-danger' : 'text-success'}>
+                              <span
+                                className={available < stock.minStockLevel ? 'text-danger' : 'text-success'}
+                              >
                                 {available}
                               </span>
                             </td>
@@ -251,19 +254,33 @@ const StockModal = ({ warehouse, onClose }) => {
                             <td>
                               {stock.customerName ? (
                                 <div style={{ maxWidth: '150px' }}>
-                                  <span 
+                                  <span
                                     className="badge bg-info bg-opacity-10 text-info border border-info mb-1 d-block"
-                                    title={stock.customerName + (stock.customerPhone ? `\nTel: ${formatPhoneForDisplay(stock.customerPhone)}` : '')}
-                                    style={{ fontSize: '0.75rem', whiteSpace: 'normal', wordWrap: 'break-word', lineHeight: '1.3' }}
+                                    title={
+                                      stock.customerName +
+                                      (stock.customerPhone
+                                        ? `\nTel: ${formatPhoneForDisplay(stock.customerPhone)}`
+                                        : '')
+                                    }
+                                    style={{
+                                      fontSize: '0.75rem',
+                                      whiteSpace: 'normal',
+                                      wordWrap: 'break-word',
+                                      lineHeight: '1.3',
+                                    }}
                                   >
                                     <i className="fas fa-user me-1"></i>
                                     {stock.customerName}
                                   </span>
                                   {stock.customerPhone && (
-                                    <small 
+                                    <small
                                       className="text-muted d-block"
                                       title={formatPhoneForDisplay(stock.customerPhone)}
-                                      style={{ fontSize: '0.7rem', whiteSpace: 'normal', wordWrap: 'break-word' }}
+                                      style={{
+                                        fontSize: '0.7rem',
+                                        whiteSpace: 'normal',
+                                        wordWrap: 'break-word',
+                                      }}
                                     >
                                       <i className="fas fa-phone me-1"></i>
                                       {formatPhoneForDisplay(stock.customerPhone)}
@@ -276,9 +293,7 @@ const StockModal = ({ warehouse, onClose }) => {
                             </td>
                             <td>{stock.minStockLevel}</td>
                             <td>
-                              <span className={`badge bg-${stockStatus.class}`}>
-                                {stockStatus.label}
-                              </span>
+                              <span className={`badge bg-${stockStatus.class}`}>{stockStatus.label}</span>
                             </td>
                             <td>
                               {stock.additionNote ? (
@@ -290,9 +305,7 @@ const StockModal = ({ warehouse, onClose }) => {
                                 <span className="text-muted">-</span>
                               )}
                             </td>
-                            <td>
-                              {new Date(stock.lastUpdated).toLocaleDateString('tr-TR')}
-                            </td>
+                            <td>{new Date(stock.lastUpdated).toLocaleDateString('tr-TR')}</td>
                           </tr>
                         );
                       })}
@@ -309,9 +322,7 @@ const StockModal = ({ warehouse, onClose }) => {
 
                 <div className="d-xl-none d-flex flex-column gap-3">
                   {paginatedStocks.length === 0 ? (
-                    <div className="text-center text-muted py-4">
-                      Arama kriterine uygun stok bulunamadı.
-                    </div>
+                    <div className="text-center text-muted py-4">Arama kriterine uygun stok bulunamadı.</div>
                   ) : (
                     paginatedStocks.map((stock) => {
                       const stockStatus = getStockStatus(stock);
@@ -336,9 +347,7 @@ const StockModal = ({ warehouse, onClose }) => {
                                   </small>
                                 )}
                               </div>
-                              <span className={`badge bg-${stockStatus.class}`}>
-                                {stockStatus.label}
-                              </span>
+                              <span className={`badge bg-${stockStatus.class}`}>{stockStatus.label}</span>
                             </div>
                             <div className="row g-2 mb-2">
                               <div className="col-6 d-flex">
@@ -348,7 +357,9 @@ const StockModal = ({ warehouse, onClose }) => {
                                 </div>
                               </div>
                               <div className="col-6 d-flex">
-                                <div className={`stat-tile w-100 text-center ${available > 0 ? 'text-success bg-success bg-opacity-10' : 'text-danger bg-danger bg-opacity-10'}`}>
+                                <div
+                                  className={`stat-tile w-100 text-center ${available > 0 ? 'text-success bg-success bg-opacity-10' : 'text-danger bg-danger bg-opacity-10'}`}
+                                >
                                   <div className="small text-muted text-uppercase mb-1">Kullanılabilir</div>
                                   <div className="fw-bold fs-5">{available}</div>
                                 </div>
@@ -372,22 +383,34 @@ const StockModal = ({ warehouse, onClose }) => {
                               <div className="row g-2 mb-2">
                                 <div className="col-12 d-flex">
                                   <div className="stat-tile w-100 text-center bg-info bg-opacity-10 border border-info">
-                                    <div className="small text-muted text-uppercase mb-1" style={{ fontSize: '0.7rem' }}>
+                                    <div
+                                      className="small text-muted text-uppercase mb-1"
+                                      style={{ fontSize: '0.7rem' }}
+                                    >
                                       <i className="fas fa-user me-1"></i>
                                       Müşteri
                                     </div>
-                                    <div 
-                                      className="fw-semibold text-info" 
+                                    <div
+                                      className="fw-semibold text-info"
                                       title={stock.customerName}
-                                      style={{ fontSize: '0.85rem', whiteSpace: 'normal', wordWrap: 'break-word', lineHeight: '1.3' }}
+                                      style={{
+                                        fontSize: '0.85rem',
+                                        whiteSpace: 'normal',
+                                        wordWrap: 'break-word',
+                                        lineHeight: '1.3',
+                                      }}
                                     >
                                       {stock.customerName}
                                     </div>
                                     {stock.customerPhone && (
-                                      <div 
+                                      <div
                                         className="small text-muted mt-1"
                                         title={formatPhoneForDisplay(stock.customerPhone)}
-                                        style={{ fontSize: '0.7rem', whiteSpace: 'normal', wordWrap: 'break-word' }}
+                                        style={{
+                                          fontSize: '0.7rem',
+                                          whiteSpace: 'normal',
+                                          wordWrap: 'break-word',
+                                        }}
                                       >
                                         <i className="fas fa-phone me-1"></i>
                                         {formatPhoneForDisplay(stock.customerPhone)}
@@ -432,13 +455,10 @@ const StockModal = ({ warehouse, onClose }) => {
             {stocks.length > 0 && filteredStocks.length > 0 ? (
               <>
                 <small className="text-muted">
-                  Gösterilen: {Math.min(filteredStocks.length, (page + 1) * PAGE_SIZE)} / {filteredStocks.length}
+                  Gösterilen: {Math.min(filteredStocks.length, (page + 1) * PAGE_SIZE)} /{' '}
+                  {filteredStocks.length}
                 </small>
-                <PaginationControls
-                  page={page}
-                  totalPages={totalPages}
-                  onPageChange={setPage}
-                />
+                <PaginationControls page={page} totalPages={totalPages} onPageChange={setPage} />
               </>
             ) : (
               <div />

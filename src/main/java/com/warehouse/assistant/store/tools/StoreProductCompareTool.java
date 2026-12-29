@@ -44,7 +44,7 @@ public class StoreProductCompareTool {
         if (maybe.isEmpty()) return;
         Product p = maybe.get();
         if (!p.isActive()) return;
-        long stock = stockService.getTotalQuantityByProduct(p.getId());
+        long stock = stockService.getSellableQuantitiesByProductIds(List.of(p.getId())).getOrDefault(p.getId(), 0L);
         out.add(StoreProductSearchTool.toCard(p, stock));
     }
 }

@@ -11,6 +11,8 @@ import StockRemoveSearchModal from '../components/StockRemoveSearchModal';
 import StockSettingsModal from '../components/StockSettingsModal';
 import StockTransferModal from '../components/StockTransferModal';
 import ServiceHandoverModal from '../components/ServiceHandoverModal';
+import StockReservationBreakdown from '../components/StockReservationBreakdown';
+import StockShortagePanel from '../components/StockShortagePanel';
 import DeliveryReceiptPanel from '../components/DeliveryReceiptPanel';
 import TransferReturnPanel from '../components/TransferReturnPanel';
 import CustomerLinkPicker from '../components/CustomerLinkPicker';
@@ -23,6 +25,7 @@ import NotesModal from '../components/NotesModal';
 import AuditTimelineModal from '../components/AuditTimelineModal';
 import MyStockRequestsModal from '../components/MyStockRequestsModal';
 import PaginationControls from '../components/PaginationControls';
+import useStockShortages from '../hooks/useStockShortages';
 
 // Helper function to format dates in Turkey timezone
 const formatDateInTurkeyTimezone = (isoDateString, options = {}) => {
@@ -991,6 +994,28 @@ const describeDeliveryPlan = (scheduledAt) => {
 const getTransferTypeLabel = (type) =>
   (type || 'WAREHOUSE') === 'CUSTOMER_DELIVERY' ? 'Müşteri Sevkiyatı' : 'Depo Transferi';
 
+/** Rezerve sayısı; sıfır değilse kimin tuttuğunu açar. */
+const ReservedCount = ({ stock, onShow, icon = true }) => {
+  const reserved = stock.reservedQuantity || 0;
+  const content = (
+    <>
+      {icon && <i className="fas fa-lock me-1" style={{ fontSize: '0.75rem' }} aria-hidden="true"></i>}
+      {reserved}
+    </>
+  );
+  if (reserved === 0) return <span className="text-muted">{content}</span>;
+  return (
+    <button
+      type="button"
+      className="btn btn-link p-0 fw-bold text-warning-emphasis"
+      aria-label={`${stock.product?.name || 'Ürün'}: ${reserved} adet rezerve, kimin tuttuğunu göster`}
+      onClick={() => onShow(stock)}
+    >
+      {content}
+    </button>
+  );
+};
+
 const Stock = () => {
   const wrapTextStyle = { whiteSpace: 'normal', wordBreak: 'break-word' };
   const location = useLocation();
@@ -1015,6 +1040,7 @@ const Stock = () => {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [showHandoverModal, setShowHandoverModal] = useState(false);
+  const [reservationStock, setReservationStock] = useState(null);
   const [showTransferHistory, setShowTransferHistory] = useState(false);
   const [transferDetailModal, setTransferDetailModal] = useState({ show: false, transfer: null });
   const [transferDetailPhotos, setTransferDetailPhotos] = useState({});
@@ -1035,6 +1061,9 @@ const Stock = () => {
   const [transferStatusCounts, setTransferStatusCounts] = useState({});
   const [transferTypeCounts, setTransferTypeCounts] = useState({});
   const [filter, setFilter] = useState('all'); // all, low-stock, out-of-stock
+  const [shortageView, setShortageView] = useState(null); // null: stok tablosu, 'supply' | 'negative'
+  const shortages = useStockShortages();
+  const reloadShortages = shortages.reload;
   const [brandId, setBrandId] = useState(null);
   const [colorId, setColorId] = useState(null);
   const [brandOpt, setBrandOpt] = useState(null);
@@ -1412,6 +1441,8 @@ const Stock = () => {
   );
 
   const fetchAllData = useCallback(async () => {
+    // Kendi hatasını kendi gösterir; stok sayfasının açılmasını bekletmez.
+    reloadShortages();
     try {
       setLoading(true);
 
@@ -1493,7 +1524,7 @@ const Stock = () => {
     } finally {
       setLoading(false);
     }
-  }, [role]);
+  }, [role, reloadShortages]);
   const handleStockPageSizeChange = async (e) => {
     const newSize = Number(e.target.value);
     setStockPageSize(newSize);
@@ -1620,6 +1651,15 @@ const Stock = () => {
     loadTransferDetailPhotos(transfer);
   };
 
+  const openTransferById = async (transferId) => {
+    try {
+      const { data } = await axios.get(`/api/stock-transfers/${transferId}`);
+      openTransferDetailModal(data, { focusReceipt: true });
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Sevkiyat açılamadı. Lütfen tekrar deneyin.', 'error');
+    }
+  };
+
   const openTransferLightbox = (transfer, items, photos, activeItemId) => {
     const images = (items || [])
       .map((item) => {
@@ -1652,6 +1692,8 @@ const Stock = () => {
 
   const closeTransferDetailModal = () => {
     setTransferDetailModal({ show: false, transfer: null });
+    // Pencerede makbuz düzeltilmiş, teslimat kapatılmış ya da iade alınmış olabilir.
+    reloadShortages();
   };
 
   /**
@@ -1847,6 +1889,8 @@ const Stock = () => {
     const auditStockIdParam = params.get('auditStockId');
     const auditTransferIdParam = params.get('auditTransferId');
     if (f === 'low-stock' || f === 'out-of-stock' || f === 'all') setFilter(f);
+    // Bağlantı stok tablosunun bir satırına ya da süzgecine gidiyor; eksik listesi önünde durmasın.
+    if (f || stockIdParam || params.get('highlight')) setShortageView(null);
     if (b) setBrandId(Number(b));
     if (c) setColorId(Number(c));
     if (ws) {
@@ -2074,7 +2118,7 @@ const Stock = () => {
     () => stocks.filter((s) => s.quantity <= getEffectiveMin(s) && s.quantity > 0).length,
     [stocks, getEffectiveMin]
   );
-  const localOutOfStockCount = useMemo(() => stocks.filter((s) => s.quantity === 0).length, [stocks]);
+  const localOutOfStockCount = useMemo(() => stocks.filter((s) => s.quantity <= 0).length, [stocks]);
   const safeAllCount = Number.isFinite(stockStatusCounts.all)
     ? stockStatusCounts.all
     : totalStockCount || stocks.length;
@@ -2842,9 +2886,21 @@ const Stock = () => {
     }
   };
 
-  const handleQuickAdjustSuccess = async () => {
-    setQuickAdjustModal({ show: false, stock: null, type: null });
-    await Promise.all([fetchAllData(), fetchStocks(stockPage)]);
+  /**
+   * Yerinde yeniler, fetchAllData çağırmaz: o sayfayı yükleniyor ekranına çevirip açık pencereyi
+   * söküyor. Haber kayıttan az sonra geldiği için kullanıcı bu arada başka satırın penceresini
+   * açmış olabilir; yalnızca kaydı biten satırınki kapanır.
+   */
+  const handleQuickAdjustSuccess = async (adjusted) => {
+    setQuickAdjustModal((prev) =>
+      prev.stock === adjusted ? { show: false, stock: null, type: null } : prev
+    );
+    await Promise.all([
+      fetchStocks(stockPage),
+      fetchStockStatusCounts(),
+      fetchTotalQuantity(),
+      reloadShortages(),
+    ]);
   };
 
   const handleSettingsSuccess = async () => {
@@ -2869,7 +2925,18 @@ const Stock = () => {
     }
   };
 
+  const selectStockFilter = (e) => {
+    setShortageView(null);
+    setFilter(e.target.value);
+  };
+
+  const selectShortageView = (e) => {
+    setShortageView(e.target.value);
+    reloadShortages();
+  };
+
   const handleShowTransferHistory = () => {
+    if (showTransferHistory) reloadShortages();
     setShowTransferHistory(!showTransferHistory);
   };
 
@@ -3112,6 +3179,14 @@ const Stock = () => {
   const warehouseTransferCount = getTransferTypeCount('WAREHOUSE');
   const customerTransferCount = getTransferTypeCount('CUSTOMER_DELIVERY');
 
+  const showStockTable = !showTransferHistory && !shortageView;
+  const shortageTabs = [
+    { view: 'supply', label: 'Tedarik Edilecek', color: 'warning', list: shortages.supply },
+    { view: 'negative', label: 'Eksi Stok', color: 'danger', list: shortages.negative },
+  ];
+  const shortageCount = ({ total, error: failed }) =>
+    failed ? '?' : total === null ? '…' : total.toLocaleString('tr-TR');
+
   if (loading) {
     return (
       <div className="text-center">
@@ -3306,7 +3381,7 @@ const Stock = () => {
                 <i className="fas fa-minus me-2"></i>
                 Stok Çıkar (Ara)
               </button>
-              {!showTransferHistory && (
+              {showStockTable && (
                 <button className="btn btn-info text-white" onClick={handleExportToExcel}>
                   <i className="fas fa-file-excel me-2"></i>
                   Excel'e Aktar
@@ -3328,19 +3403,21 @@ const Stock = () => {
                     'Stok çıkarma talepleri oluşturabilir, müşteri sevkiyat transferlerinizi görüntüleyebilirsiniz.'}
                 </span>
               </div>
-              <div className="d-flex justify-content-between align-items-center px-3 py-2 flex-wrap gap-2">
-                <small className="text-muted">
-                  Gösterilen kayıt: {stocks.length}/
-                  {typeof totalStockCount === 'number' && totalStockCount > 0
-                    ? totalStockCount
-                    : stocks.length}
-                </small>
-                <PaginationControls
-                  page={stockPage}
-                  totalPages={stockTotalPages}
-                  onPageChange={handleStockPageChange}
-                />
-              </div>
+              {!shortageView && (
+                <div className="d-flex justify-content-between align-items-center px-3 py-2 flex-wrap gap-2">
+                  <small className="text-muted">
+                    Gösterilen kayıt: {stocks.length}/
+                    {typeof totalStockCount === 'number' && totalStockCount > 0
+                      ? totalStockCount
+                      : stocks.length}
+                  </small>
+                  <PaginationControls
+                    page={stockPage}
+                    totalPages={stockTotalPages}
+                    onPageChange={handleStockPageChange}
+                  />
+                </div>
+              )}
               <div className="d-flex flex-wrap gap-2 justify-content-lg-end">
                 {role === 'STOCK_IN' && (
                   <button className="btn btn-outline-primary" onClick={handleCreateStockRequest}>
@@ -3358,7 +3435,7 @@ const Stock = () => {
                     Transfer Başlat
                   </button>
                 )}
-                {!showTransferHistory && (
+                {showStockTable && (
                   <button className="btn btn-info text-white" onClick={handleExportToExcel}>
                     <i className="fas fa-file-excel me-2"></i>
                     Excel'e Aktar
@@ -3379,7 +3456,7 @@ const Stock = () => {
       </div>
 
       {/* Filters Bar - Only show when not in transfer history mode */}
-      {!showTransferHistory && (
+      {showStockTable && (
         <StockFiltersBar
           searchTerm={searchTerm}
           setSearchTerm={setSearchTerm}
@@ -3454,8 +3531,8 @@ const Stock = () => {
               name="filter"
               id="all"
               value="all"
-              checked={filter === 'all'}
-              onChange={(e) => setFilter(e.target.value)}
+              checked={showStockTable && filter === 'all'}
+              onChange={selectStockFilter}
             />
             <label className="btn btn-outline-primary" htmlFor="all">
               Tüm Stok ({safeAllCount})
@@ -3467,8 +3544,8 @@ const Stock = () => {
               name="filter"
               id="low-stock"
               value="low-stock"
-              checked={filter === 'low-stock'}
-              onChange={(e) => setFilter(e.target.value)}
+              checked={showStockTable && filter === 'low-stock'}
+              onChange={selectStockFilter}
             />
             <label className="btn btn-outline-warning" htmlFor="low-stock">
               Düşük Stok ({safeLowCount})
@@ -3480,20 +3557,56 @@ const Stock = () => {
               name="filter"
               id="out-of-stock"
               value="out-of-stock"
-              checked={filter === 'out-of-stock'}
-              onChange={(e) => setFilter(e.target.value)}
+              checked={showStockTable && filter === 'out-of-stock'}
+              onChange={selectStockFilter}
             />
             <label className="btn btn-outline-danger" htmlFor="out-of-stock">
               Stok Dışı ({safeOutCount})
             </label>
           </div>
-          <div className="d-flex align-items-center gap-2">
-            <span className="text-muted small">Toplam Stok Miktarı</span>
-            <span className="badge bg-primary rounded-pill px-3 py-2 fs-6">
-              {totalQuantity.toLocaleString('tr-TR')}
-            </span>
+          <div className="btn-group" role="group" aria-label="Eksik listeleri">
+            {shortageTabs.map(({ view, label, color, list }) => (
+              <React.Fragment key={view}>
+                <input
+                  type="radio"
+                  className="btn-check"
+                  name="filter"
+                  id={`shortage-${view}`}
+                  value={view}
+                  checked={shortageView === view}
+                  onChange={selectShortageView}
+                />
+                <label className={`btn btn-outline-${color}`} htmlFor={`shortage-${view}`}>
+                  {`${label} (${shortageCount(list)})`}
+                </label>
+              </React.Fragment>
+            ))}
           </div>
+          {showStockTable && (
+            <div className="d-flex align-items-center gap-2">
+              <span className="text-muted small">Toplam Stok Miktarı</span>
+              <span className="badge bg-primary rounded-pill px-3 py-2 fs-6">
+                {totalQuantity.toLocaleString('tr-TR')}
+              </span>
+            </div>
+          )}
         </div>
+      )}
+
+      {!showTransferHistory && shortageView && (
+        <StockShortagePanel
+          view={shortageView}
+          list={shortages[shortageView]}
+          onPageChange={shortages[shortageView].load}
+          onRetry={() => shortages[shortageView].load()}
+          onOpenShipment={openTransferById}
+          onAddStock={isAdmin || role === 'STOCK_IN' ? handleQuickAdd : undefined}
+          onShowMovements={
+            isAdmin
+              ? (stockId) => setAuditModal({ show: true, entityType: 'Stock', entityId: stockId })
+              : undefined
+          }
+        />
       )}
 
       {showExcelModal && (
@@ -3674,7 +3787,7 @@ const Stock = () => {
           </div>
         </div>
       )}
-      {!showTransferHistory && stocks.length > 0 && (
+      {showStockTable && stocks.length > 0 && (
         <div className="mobile-selection-toolbar d-lg-none mb-3">
           <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
             <div className="fw-semibold">Seçili stok: {selectedStockCount}</div>
@@ -3710,7 +3823,7 @@ const Stock = () => {
       )}
 
       {/* Stock Table */}
-      {!showTransferHistory && (
+      {showStockTable && (
         <div className="card">
           <div className="card-body">
             <div className="d-flex justify-content-end align-items-center mb-2 gap-2 flex-wrap">
@@ -3920,6 +4033,13 @@ const Stock = () => {
                               {stock.availableQuantity}
                             </span>
                           </small>
+                          {/* Rezerve sütunu xxl altında gizli; dökümü oradan da açılabilsin. */}
+                          {stock.reservedQuantity > 0 && (
+                            <small className="text-muted text-nowrap d-block d-xxl-none">
+                              Rezerve:{' '}
+                              <ReservedCount stock={stock} onShow={setReservationStock} icon={false} />
+                            </small>
+                          )}
                         </td>
                         <td className="d-none d-lg-table-cell">
                           <span
@@ -3933,12 +4053,7 @@ const Stock = () => {
                           </span>
                         </td>
                         <td className="d-none d-xxl-table-cell">
-                          <span
-                            className={stock.reservedQuantity > 0 ? 'text-warning fw-bold' : 'text-muted'}
-                          >
-                            <i className="fas fa-lock me-1" style={{ fontSize: '0.75rem' }}></i>
-                            {stock.reservedQuantity || 0}
-                          </span>
+                          <ReservedCount stock={stock} onShow={setReservationStock} />
                         </td>
                         <td className="d-none d-xxl-table-cell">{stock.consignedQuantity || 0}</td>
                         <td className="d-none d-md-table-cell">
@@ -4206,10 +4321,8 @@ const Stock = () => {
                                 <i className="fas fa-lock me-1"></i>
                                 Rezerve
                               </div>
-                              <div
-                                className={`value ${stock.reservedQuantity > 0 ? 'text-warning' : 'text-muted'}`}
-                              >
-                                {stock.reservedQuantity || 0}
+                              <div className="value">
+                                <ReservedCount stock={stock} onShow={setReservationStock} icon={false} />
                               </div>
                             </div>
                           </div>
@@ -4378,7 +4491,8 @@ const Stock = () => {
         <QuickStockAdjustModal
           stock={quickAdjustModal.stock}
           type={quickAdjustModal.type}
-          onSuccess={handleQuickAdjustSuccess}
+          key={`${quickAdjustModal.type}-${quickAdjustModal.stock.id}`}
+          onSuccess={() => handleQuickAdjustSuccess(quickAdjustModal.stock)}
           onClose={() => setQuickAdjustModal({ show: false, stock: null, type: null })}
         />
       )}
@@ -4408,6 +4522,15 @@ const Stock = () => {
             setLockCustomerTransfer(false);
           }}
           lockToCustomerDelivery={lockCustomerTransfer}
+        />
+      )}
+
+      {reservationStock && (
+        <StockReservationBreakdown
+          stockId={reservationStock.id}
+          productName={reservationStock.product?.name}
+          warehouseName={reservationStock.warehouse?.name}
+          onClose={() => setReservationStock(null)}
         />
       )}
 
@@ -4583,6 +4706,7 @@ const Stock = () => {
                       <DeliveryReceiptPanel
                         transfer={t}
                         isAdmin={isAdmin}
+                        canConfirmDelivery={isAdmin || role === 'STOCK_OUT'}
                         autoFocus={transferDetailModal.focusReceipt}
                         onChanged={() => setTransferReceiptsVersion((v) => v + 1)}
                         onTransferChanged={applyTransferUpdate}

@@ -55,7 +55,7 @@ public class CargoEventLedger {
 
         if (eventRepository.existsByOrderIdAndStatusCodeAndOccurredAtIsNull(order.getId(), code)) return;
 
-        CargoShipmentEvent event = baseEvent(order, source);
+        CargoShipmentEvent event = baseEvent(order, status, source);
         event.setStatusCode(code);
         event.setStatusLabel(KargonomiCargoProvider.statusLabel(code));
         event.setMappedStatus(status.getStatus() != null ? status.getStatus().name() : null);
@@ -77,7 +77,7 @@ public class CargoEventLedger {
                 continue;
             }
 
-            CargoShipmentEvent event = baseEvent(order, source);
+            CargoShipmentEvent event = baseEvent(order, status, source);
             event.setStatusCode(code);
             event.setMappedStatus(code);
             event.setDescription(truncate(movement.getDescription(), 500));
@@ -87,11 +87,13 @@ public class CargoEventLedger {
         }
     }
 
-    private CargoShipmentEvent baseEvent(Order order, String source) {
+    private CargoShipmentEvent baseEvent(Order order, CargoTrackingStatus status, String source) {
         CargoShipmentEvent event = new CargoShipmentEvent();
         event.setOrderId(order.getId());
         event.setOrderNumber(order.getOrderNumber());
-        event.setTrackingNo(order.getCargoTrackingNo());
+        // The first tracking number arrives with the notice, before it is saved on the order.
+        boolean known = order.getCargoTrackingNo() != null && !order.getCargoTrackingNo().isBlank();
+        event.setTrackingNo(known ? order.getCargoTrackingNo() : status.getTrackingNumber());
         event.setSource(source);
         return event;
     }

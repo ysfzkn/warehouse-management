@@ -14,7 +14,7 @@ public class StockEventSpecifications {
 
     public static Specification<StockEvent> withFilters(
             StockEventSource source, StockEventType eventType,
-            Long productId, LocalDateTime startDate, LocalDateTime endDate, String search) {
+            Long productId, Long stockId, LocalDateTime startDate, LocalDateTime endDate, String search) {
 
         return (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
@@ -27,6 +27,9 @@ public class StockEventSpecifications {
             }
             if (productId != null) {
                 predicates.add(cb.equal(root.get("productId"), productId));
+            }
+            if (stockId != null) {
+                predicates.add(cb.equal(root.get("stockId"), stockId));
             }
             if (startDate != null) {
                 predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), startDate));

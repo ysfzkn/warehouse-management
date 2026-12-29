@@ -6,6 +6,7 @@ import com.warehouse.enums.*;
 import com.warehouse.exception.ErrorCode;
 import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.repository.*;
+import com.warehouse.service.OrderAllocationService.AllocationLine;
 import com.warehouse.util.TurkishText;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -31,6 +32,7 @@ public class ManualOrderService {
     private final com.warehouse.service.notification.NotificationDispatchService notificationDispatch;
     private final CmsPageRepository cmsPages;
     private final CargoProviderRepository cargoProviders;
+    private final OrderAllocationService orderAllocations;
     private static final List<String> LEGAL_SLUGS = List.of(
         "mesafeli-satis-sozlesmesi", "on-bilgilendirme-formu", "kvkk-aydinlatma-metni");
 
@@ -38,7 +40,8 @@ public class ManualOrderService {
                               StockRepository stocks, PaymentTransactionRepository payments,
                               OrderStatusHistoryRepository history, PasswordEncoder passwordEncoder,
                               com.warehouse.service.notification.NotificationDispatchService notificationDispatch,
-                              CmsPageRepository cmsPages, CargoProviderRepository cargoProviders) {
+                              CmsPageRepository cmsPages, CargoProviderRepository cargoProviders,
+                              OrderAllocationService orderAllocations) {
         this.customers = customers;
         this.products = products;
         this.orders = orders;
@@ -49,6 +52,7 @@ public class ManualOrderService {
         this.notificationDispatch = notificationDispatch;
         this.cmsPages = cmsPages;
         this.cargoProviders = cargoProviders;
+        this.orderAllocations = orderAllocations;
     }
 
     @Transactional
@@ -84,6 +88,7 @@ public class ManualOrderService {
         BigDecimal subtotal = BigDecimal.ZERO;
         BigDecimal vatTotal = BigDecimal.ZERO;
         List<OrderItem> lines = new ArrayList<>();
+        List<List<AllocationLine>> allocationsByLine = new ArrayList<>();
         for (ManualOrderRequest.Item input : request.getItems()) {
             Product product = products.findById(input.getProductId()).orElseThrow(() ->
                 new WarehouseManagementException(ErrorCode.VALIDATION_ERROR, "Ürün bulunamadı: " + input.getProductId()));
@@ -101,6 +106,7 @@ public class ManualOrderService {
             List<Stock> available = stocks.findAvailableByProductForUpdate(product.getId());
             int remaining = input.getQuantity();
             List<Map<String, Object>> allocations = new ArrayList<>();
+            List<AllocationLine> allocationLines = new ArrayList<>();
             Stock primary = null;
             for (Stock candidate : available) {
                 if (remaining <= 0) break;
@@ -112,6 +118,8 @@ public class ManualOrderService {
                 stocks.save(candidate);
                 allocations.add(Map.of("stockId", candidate.getId(),
                     "warehouseId", candidate.getWarehouse().getId(), "quantity", toReserve));
+                allocationLines.add(new AllocationLine(product.getId(), candidate.getId(),
+                    candidate.getWarehouse().getId(), toReserve));
                 // The line records its largest allocation, which is what the picking screens read.
                 if (primary == null) primary = candidate;
                 remaining -= toReserve;
@@ -135,10 +143,11 @@ public class ManualOrderService {
             snapshot.put("name", product.getName());
             snapshot.put("sku", product.getSku());
             snapshot.put("price", price.toPlainString());
-            snapshot.put("allocations", allocations);
+            snapshot.put(OrderAllocationService.SNAPSHOT_ALLOCATIONS, allocations);
             snapshot.put("manualPrice", input.getUnitPrice() != null);
             line.setProductSnapshot(snapshot);
             lines.add(line);
+            allocationsByLine.add(allocationLines);
         }
 
         BigDecimal shipping = request.getShippingCost() == null ? BigDecimal.ZERO : request.getShippingCost();
@@ -154,6 +163,10 @@ public class ManualOrderService {
         for (OrderItem line : lines) line.setOrder(order);
         order.setItems(lines);
         order = orders.save(order);
+        // The saved order's own lines, not the local ones: save() may merge copies, and only those carry ids.
+        for (int i = 0; i < allocationsByLine.size(); i++) {
+            orderAllocations.record(order.getItems().get(i), allocationsByLine.get(i));
+        }
 
         PaymentTransaction payment = new PaymentTransaction();
         payment.setOrder(order);

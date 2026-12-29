@@ -47,6 +47,8 @@ public class StockTransferDto {
     private String customerAddress;
     private Long orderId;
     private String orderNumber;
+    /** Elle yazılmış fişin numarası; elle fiş yoksa boş. */
+    private String paperSlipNo;
     private Long customerId;
     private LinkedCustomerDto linkedCustomer;
     private String completionNote;
@@ -105,6 +107,12 @@ public class StockTransferDto {
         private Integer quantity;
         /** Already returned against this line — the return form caps its input on it. */
         private Integer returnedQuantity;
+        /** Adedin bağlı siparişin payından karşılanan kısmı. */
+        private int orderQuantity;
+        /** {@link #orderQuantity} adedinin, siparişin kendi tesliminde stoktan düşmüş kısmı. */
+        private int deductedByOrder;
+        /** Adedin, kullanıcının seçimiyle stoktan düşülmeden yalnızca makbuza yazılan kısmı. */
+        private int untouchedQuantity;
         private String customerName;
         private String customerPhone;
     }

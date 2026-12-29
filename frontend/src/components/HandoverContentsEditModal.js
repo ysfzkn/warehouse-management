@@ -2,6 +2,26 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import axios from 'axios';
 import WarehouseStockPicker from './WarehouseStockPicker';
 import ConfirmModal from './ConfirmModal';
+import { SlipNoField } from './handover/PaperSlipFields';
+import ShortageConfirmDialog from './handover/ShortageConfirmDialog';
+import SlipStockChoice, { CorrectionsLoadError } from './handover/SlipStockChoice';
+import useSlipStock from '../hooks/useSlipStock';
+import {
+  allowsShortage,
+  availableAfterClaim,
+  duplicateSlipMessage,
+  isFromRow,
+  isSlipDecisionRequired,
+  planCorrection,
+  reservedClaimsInWarehouse,
+  shortagesOf,
+  slipNoProblem,
+  toAcknowledgements,
+  unitsDeductedByOrder,
+  unitsShort,
+  unopenedRow,
+} from '../utils/handover';
+import { findProductsWithoutRow } from '../utils/productSearch';
 
 /**
  * Depo çıkış makbuzunun deposunu ve kalemlerini düzeltme.
@@ -13,15 +33,16 @@ import ConfirmModal from './ConfirmModal';
  *
  * Kullanılabilir adet hesabında bu çıkışın kendi adedi geri sayılıyor: mal stoktan zaten
  * düşmüş (ya da rezervede), 5'ten 6'ya çıkarırken raftaki sıfır değil, düşülen beş de
- * hesaba katılmalı. Bu kredi yalnızca orijinal depoda geçerli.
+ * hesaba katılmalı. Bu kredi yalnızca orijinal depoda geçerli. Bağlı siparişin payı da
+ * kullanılabilir sayılır; sunucu düzeltmeyi böyle hesaplar.
  */
 
 /**
  * Düzenlemenin neden yapılamadığı, yapılabiliyorsa boş metin.
  *
- * Sunucudaki StockTransferServiceImpl.requireEditableHandover ile aynı kurallar. Burada
- * tek yerde duruyor ki makbuz paneli ile makbuz arşivi aynı cevabı versin; sunucu yine de
- * son sözü söylüyor.
+ * Sunucudaki StockTransferServiceImpl.requireEditableHandover ve requireEditableLines ile
+ * aynı kurallar. Burada tek yerde duruyor ki makbuz paneli ile makbuz arşivi aynı cevabı
+ * versin; sunucu yine de son sözü söylüyor.
  */
 export const contentsEditBlockReason = (transfer) => {
   if (!transfer) return '';
@@ -29,6 +50,12 @@ export const contentsEditBlockReason = (transfer) => {
   if (transfer.status !== 'COMPLETED' && transfer.status !== 'IN_TRANSIT') {
     return 'Bu çıkış henüz stoktan düşülmemiş; sevkiyat formundan düzenleyin.';
   }
+  // İleri tarihli çıkışın elle fişi olamaz; kalemler de kilitliyse düzeltilecek bir şey kalmaz.
+  return transfer.scheduledDeliveryAt ? linesLockReason(transfer) : '';
+};
+
+/** Deponun ve kalemlerin neden değiştirilemediği, yoksa boş; elle fiş no o durumda da düzeltilir. */
+const linesLockReason = (transfer) => {
   if ((transfer.returnedQuantity || 0) > 0) {
     return 'Bu çıkış için iade kaydı var; kalemleri artık değiştirilemez. Eksik/fazla ürünü iade ya da yeni bir çıkışla düzeltin.';
   }
@@ -81,8 +108,12 @@ export const isReprintPending = (receipt) =>
 
 const lineKey = () => `n-${Math.random().toString(36).slice(2, 10)}`;
 
-const availableOf = (stock) =>
-  Math.max(0, (stock?.quantity || 0) - (stock?.reservedQuantity || 0) - (stock?.consignedQuantity || 0));
+/** Bağlı siparişin henüz hiçbir sevkiyata yazılmamış adetleri; sipariş yoksa `null`. */
+const loadOrderShare = async (orderId) => {
+  if (!orderId) return null;
+  const res = await axios.post('/api/stock-transfers/order-suggestions', { orderId, includeDelivered: true });
+  return (Array.isArray(res.data) && res.data[0]) || null;
+};
 
 /** Sevkiyatın kalemlerini formun satırlarına çevirir; eski tek ürünlü kayıtları da kapsar. */
 const initialLines = (transfer) => {
@@ -102,6 +133,9 @@ const initialLines = (transfer) => {
     sku: item.product?.sku || '',
     originalQuantity: item.quantity || 0,
     quantity: item.quantity || 0,
+    orderQuantity: item.orderQuantity || 0,
+    deductedByOrder: item.deductedByOrder || 0,
+    untouchedQuantity: item.untouchedQuantity || 0,
     removed: false,
     missing: false,
   }));
@@ -111,6 +145,8 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
   const originalWarehouseId = String(transfer?.sourceWarehouse?.id || '');
   const originalWarehouseName = transfer?.sourceWarehouse?.name || '-';
   const reservedFlow = transfer?.status === 'IN_TRANSIT';
+  const linesLocked = linesLockReason(transfer);
+  const oldSlipNo = transfer?.paperSlipNo || '';
 
   const [warehouses, setWarehouses] = useState([]);
   const [warehouseId, setWarehouseId] = useState(originalWarehouseId);
@@ -120,10 +156,15 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
   const [stocksFor, setStocksFor] = useState(null);
   const [stocksLoading, setStocksLoading] = useState(true);
   const [stocksError, setStocksError] = useState('');
+  const [orderShare, setOrderShare] = useState(null);
   const [lines, setLines] = useState(() => initialLines(transfer));
   // Orijinal depodaki stok satırı → bu çıkışın o satırdan aldığı adet. Satır kimliği
   // eski kayıtlarda boş olabildiği için stoklar ilk geldiğinde ürün üzerinden çözülüyor.
   const [credit, setCredit] = useState(null);
+  const [slipNo, setSlipNo] = useState(oldSlipNo);
+  // Sunucunun fiş no'ya itirazı; numara ya da depo değişince geçerliliğini yitirir.
+  const [slipRefusal, setSlipRefusal] = useState('');
+  const [stockChoiceMissed, setStockChoiceMissed] = useState(false);
   const [reason, setReason] = useState('');
   const [reasonTouched, setReasonTouched] = useState(false);
   const [step, setStep] = useState('edit');
@@ -131,7 +172,10 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const [remapNotice, setRemapNotice] = useState('');
+  const [missingCount, setMissingCount] = useState(0);
+  // Sunucunun onay beklediği eksikler; doluyken soru penceresi açıktır.
+  const [shortages, setShortages] = useState(null);
+  const saveButtonRef = useRef(null);
   const dialogRef = useRef(null);
   const errorRef = useRef(null);
 
@@ -146,26 +190,35 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
     })();
   }, []);
 
-  const loadStocks = useCallback(async (id) => {
-    if (!id) {
-      setStocks([]);
-      setStocksLoading(false);
-      return;
-    }
-    setStocksLoading(true);
-    setStocksError('');
-    try {
-      const res = await axios.get(`/api/stocks/warehouse/${id}`);
-      setStocks(Array.isArray(res.data) ? res.data : []);
-      setStocksFor(String(id));
-    } catch (e) {
-      setStocks([]);
-      setStocksFor(null);
-      setStocksError(e?.response?.data?.message || 'Depo stokları yüklenemedi.');
-    } finally {
-      setStocksLoading(false);
-    }
-  }, []);
+  // Kalemleri kilitli makbuzda siparişin adedine bakılmaz.
+  const shareOrderId = linesLocked ? null : transfer?.orderId;
+  const loadStocks = useCallback(
+    async (id) => {
+      if (!id) {
+        setStocks([]);
+        setStocksLoading(false);
+        return;
+      }
+      setStocksLoading(true);
+      setStocksError('');
+      try {
+        const [res, share] = await Promise.all([
+          axios.get(`/api/stocks/warehouse/${id}`),
+          loadOrderShare(shareOrderId),
+        ]);
+        setStocks(Array.isArray(res.data) ? res.data : []);
+        setOrderShare(share);
+        setStocksFor(String(id));
+      } catch (e) {
+        setStocks([]);
+        setStocksFor(null);
+        setStocksError(e?.response?.data?.message || 'Depo stokları yüklenemedi.');
+      } finally {
+        setStocksLoading(false);
+      }
+    },
+    [shareOrderId]
+  );
 
   useEffect(() => {
     loadStocks(warehouseId);
@@ -206,12 +259,7 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
         const row = resolve(line, preferred);
         return { ...line, stockId: row ? row.id : null, missing: !row };
       });
-      const missingCount = next.filter((line) => line.missing && !line.removed).length;
-      setRemapNotice(
-        !inOriginal && missingCount > 0
-          ? `${missingCount} ürün bu depoda bulunmuyor. Kaldırın ya da orijinal depoya dönün.`
-          : ''
-      );
+      setMissingCount(inOriginal ? 0 : next.filter((line) => line.missing && !line.removed).length);
       return next;
     });
   }, [stocks, stocksFor, originalWarehouseId]);
@@ -220,36 +268,104 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
   const inOriginalWarehouse = String(warehouseId) === originalWarehouseId;
   const stocksReady = !stocksLoading && stocksFor === String(warehouseId);
 
-  /** Bu satırdan en fazla kaç adet çıkılabilir — kendi eski adedi dahil, diğer satırlar hariç. */
-  const maxFor = useCallback(
-    (stockId, excludeKey) => {
-      const row = stockById.get(String(stockId));
-      if (!row) return 0;
-      const own = stocksFor === originalWarehouseId && credit ? credit.get(String(stockId)) || 0 : 0;
-      const others = lines.reduce(
-        (sum, line) =>
-          line.key !== excludeKey && !line.removed && String(line.stockId) === String(stockId)
-            ? sum + (Number(line.quantity) || 0)
-            : sum,
-        0
-      );
-      return Math.max(0, availableOf(row) + own - others);
-    },
-    [stockById, stocksFor, originalWarehouseId, credit, lines]
-  );
+  const warehouse =
+    warehouses.find((w) => String(w.id) === String(warehouseId)) ||
+    (inOriginalWarehouse ? transfer.sourceWarehouse : undefined);
+  const shortageAllowed = allowsShortage(warehouse);
+
+  // Siparişe hâlâ ayrılmış mal bu çıkış için serbesttir. Siparişin tesliminde düşmüş adet rafta yoktur;
+  // onu düzeltme planı sayar.
+  const orderClaims = reservedClaimsInWarehouse(orderShare, warehouse?.name);
+  const availableOf = (row) => availableAfterClaim(row, [], orderClaims);
 
   const activeLines = lines.filter((line) => !line.removed);
+  const newSlipNo = slipNo.trim();
+  const onSlip = Boolean(newSlipNo || oldSlipNo);
+
+  const planWith = (decisions) =>
+    planCorrection(lines, inOriginalWarehouse, (line) => decisions.decisionOf(line.key, line.productId), {
+      orderShare,
+      fromPaperSlip: onSlip,
+    });
+  // Yeni adetler seçimden bağımsızdır; hangi ürünün düzeltmesine bakılacağını onlar belirler.
+  const askedProductIds = planWith({ decisionOf: () => null }).flatMap((plan, index) =>
+    plan.asked ? [lines[index].productId] : []
+  );
+  // Yoldaki mal henüz stoktan düşmedi; orada seçilecek bir şey yok.
+  const stockChoiceApplies = onSlip && !reservedFlow;
+  const slipStock = useSlipStock({
+    warehouseId: stockChoiceApplies ? Number(warehouseId) : null,
+    // Tarih saniyeye kadar istenir; kayıt salise kesri taşıyabilir.
+    handedOverAt: transfer?.transferDate?.slice(0, 19),
+    productIds: askedProductIds,
+  });
+  const plans = planWith(slipStock);
+  const planOf = (line) => plans[lines.indexOf(line)];
+  const isUndecided = (line, plan, decisions) =>
+    plan.asked &&
+    decisions.correctionsOf(line.productId).length > 0 &&
+    !decisions.decisionOf(line.key, line.productId);
+
+  /** Kalemde bu düzeltmeyle stoğa dokunmadan yazılan adet; azaltılınca eksi olabilir. */
+  const silentChange = (line) => {
+    const { silentBefore, silentAfter } = planOf(line);
+    return inOriginalWarehouse ? silentAfter - silentBefore : silentAfter;
+  };
+
+  /** Kalemin stoktan karşılanacak adedi; yalnızca makbuza yazılacak kısım stok sınırına takılmaz. */
+  const quantityToCover = (line) => (Number(line.quantity) || 0) - silentChange(line);
+
+  /** Çıkışın bu satırdan zaten aldığı adet, eksi olarak satırdaki öbür kalemler. */
+  const ownUnitsLeft = (row, excludeKey) => {
+    const own = stocksFor === originalWarehouseId && credit ? credit.get(String(row.id)) || 0 : 0;
+    return lines
+      .filter((line) => line.key !== excludeKey && !line.removed && isFromRow(line, row))
+      .reduce((left, line) => left - quantityToCover(line), own);
+  };
+
+  /** Satırda gerçekte kalan; eksi olabilir. */
+  const remainingOn = (row) => availableOf(row) + ownUnitsLeft(row, null);
+
+  /**
+   * Bu satırdan eksiğe düşmeden kaç adet çıkılabilir — kendi eski adedi dahil, diğer satırlar
+   * hariç. Satırda duran eksi sayılmaz: makbuzda zaten yazılı olan adet yeniden sorulmuyor.
+   */
+  const maxFor = (row, excludeKey) =>
+    Math.max(0, Math.max(0, availableOf(row)) + ownUnitsLeft(row, excludeKey));
+
+  const rowOf = (line) =>
+    stockById.get(String(line.stockId)) || unopenedRow({ id: line.productId }, warehouse);
+
+  const orderDeducted = unitsDeductedByOrder(orderShare);
+  /** Siparişin tesliminde düşmüş, daha hiçbir kaleme yazılmamış adet. Yeniden düşmeyeceği için sınıra eklenir. */
+  const unmatchedUnits = (productId) =>
+    lines.reduce(
+      (left, line, index) => (line.productId === productId ? left - plans[index].matched : left),
+      orderDeducted[productId] || 0
+    );
+
+  /** Emanet depoda kaleme yazılabilecek en çok adet. */
+  const limitOf = (line) =>
+    maxFor(rowOf(line), line.key) + Math.max(0, silentChange(line)) + unmatchedUnits(line.productId);
+
+  // Fişin malı elle düşülmüş olabilir; kalem önce eklenir, stoktan düşecekse sınırı kendisinde yazar.
+  const canExceed = shortageAllowed || stockChoiceApplies;
 
   const lineError = (line) => {
     // Depo stokları yüklenirken eski deponun listesine göre sınır göstermek yanıltır.
-    if (line.removed || !stocksReady) return '';
-    if (line.missing) return 'Bu ürün seçili depoda yok.';
+    if (line.removed || !stocksReady || linesLocked) return '';
+    if (line.missing && !shortageAllowed) return 'Bu ürün seçili depoda yok.';
     const qty = Number(line.quantity);
     if (!Number.isInteger(qty) || qty < 1) return 'Adet en az 1 olmalı.';
-    const max = maxFor(line.stockId, line.key);
-    if (qty > max) return `En fazla ${max} adet çıkılabilir.`;
-    return '';
+    const exceeds = quantityToCover(line) > maxFor(rowOf(line), line.key);
+    return exceeds && !shortageAllowed ? `En fazla ${limitOf(line)} adet çıkılabilir.` : '';
   };
+
+  /** Kalemin stoğa yetmeyen adedi; kaydederken sorulur. */
+  const lineShortage = (line) =>
+    line.removed || !stocksReady || !shortageAllowed || linesLocked
+      ? 0
+      : unitsShort(maxFor(rowOf(line), line.key), quantityToCover(line));
 
   const lineErrors = activeLines.map(lineError).filter(Boolean);
   const reasonError = reason.trim().length < 5 ? 'Sebebi en az birkaç kelimeyle yazın.' : '';
@@ -260,9 +376,14 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
       (line.original && (line.removed || Number(line.quantity) !== line.originalQuantity)) ||
       (!line.original && !line.removed)
   );
-  const dirty = warehouseChanged || linesChanged;
+  const contentsChanged = warehouseChanged || linesChanged;
+  const slipChanged = newSlipNo !== oldSlipNo;
+  const slipOnly = slipChanged && !contentsChanged;
+  const slipError = (slipChanged && slipNoProblem(slipNo)) || slipRefusal;
+  const dirty = contentsChanged || slipChanged;
   const formDirty = dirty || reason.trim().length > 0;
-  const canReview = dirty && activeLines.length > 0 && lineErrors.length === 0 && !reasonError && stocksReady;
+  const linesReady = slipOnly || (activeLines.length > 0 && lineErrors.length === 0 && stocksReady);
+  const canReview = dirty && linesReady && !slipError && !reasonError;
 
   const setQuantity = (key, value) => {
     const parsed = value === '' ? '' : Math.max(0, parseInt(value, 10) || 0);
@@ -288,7 +409,7 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
   const addLine = (stock, quantity) => {
     setError('');
     setLines((prev) => {
-      const existing = prev.find((line) => String(line.stockId) === String(stock.id));
+      const existing = prev.find((line) => isFromRow(line, stock));
       if (existing) {
         return prev.map((line) =>
           line.key === existing.key
@@ -311,9 +432,11 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
           name: stock.product?.name || '-',
           sku: stock.product?.sku || '',
           originalQuantity: 0,
+          deductedByOrder: 0,
+          untouchedQuantity: 0,
           quantity,
           removed: false,
-          missing: false,
+          missing: stock.id == null,
         },
       ];
     });
@@ -330,7 +453,7 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
 
   useEffect(() => {
     const onKey = (event) => {
-      if (event.key !== 'Escape' || confirmDiscard) return;
+      if (event.key !== 'Escape' || confirmDiscard || shortages) return;
       if (step === 'review' && !busy) {
         setStep('edit');
         return;
@@ -339,7 +462,7 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [requestClose, step, busy, confirmDiscard]);
+  }, [requestClose, step, busy, confirmDiscard, shortages]);
 
   useEffect(() => {
     dialogRef.current?.focus();
@@ -358,17 +481,30 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
    * fark, depo değişince eski depoya dönüş ve yeni depodan çıkış ayrı ayrı yazılıyor —
    * kaydetmenin gerçekten yapacağı hareketler bunlar.
    */
-  const changes = useMemo(() => {
+  const changes = (() => {
     const byProduct = new Map();
-    lines.forEach((line) => {
+    lines.forEach((line, index) => {
       const pid = String(line.productId);
-      const entry = byProduct.get(pid) || { name: line.name, sku: line.sku, before: 0, after: 0 };
+      const entry = byProduct.get(pid) || {
+        name: line.name,
+        sku: line.sku,
+        before: 0,
+        after: 0,
+        returned: 0,
+        leaving: 0,
+        silent: 0,
+      };
       if (line.original) entry.before += line.originalQuantity;
       if (!line.removed) entry.after += Number(line.quantity) || 0;
+      const plan = plans[index];
+      const kept = inOriginalWarehouse ? Math.min(plan.before, plan.after) : 0;
+      entry.returned += plan.before - kept;
+      entry.leaving += plan.after - kept;
+      entry.silent += plan.silentAfter - plan.silentBefore;
       byProduct.set(pid, entry);
     });
     return Array.from(byProduct.entries()).map(([pid, entry]) => ({ pid, ...entry }));
-  }, [lines]);
+  })();
 
   const totalBefore = changes.reduce((sum, c) => sum + c.before, 0);
   const totalAfter = changes.reduce((sum, c) => sum + c.after, 0);
@@ -378,35 +514,59 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
   const effectText = (change) => {
     const back = reservedFlow ? 'rezervden çıkar' : 'stoğa geri döner';
     const out = reservedFlow ? 'rezerve edilir' : 'stoktan düşer';
-    if (warehouseChanged) {
-      const parts = [];
-      if (change.before > 0)
-        parts.push({ tone: 'success', text: `+${change.before} ${originalWarehouseName} — ${back}` });
-      if (change.after > 0)
-        parts.push({ tone: 'danger', text: `−${change.after} ${newWarehouseName} — ${out}` });
-      return parts;
-    }
-    const diff = change.before - change.after;
-    if (diff > 0) return [{ tone: 'success', text: `+${diff} ${back}` }];
-    if (diff < 0) return [{ tone: 'danger', text: `−${Math.abs(diff)} ${out}` }];
-    return [{ tone: 'secondary', text: 'Değişmez' }];
+    const from = warehouseChanged ? `${originalWarehouseName} — ` : '';
+    const to = warehouseChanged ? `${newWarehouseName} — ` : '';
+    const parts = [];
+    if (change.returned > 0) parts.push({ tone: 'success', text: `+${change.returned} ${from}${back}` });
+    if (change.leaving > 0) parts.push({ tone: 'danger', text: `−${change.leaving} ${to}${out}` });
+    if (change.silent > 0)
+      parts.push({
+        tone: 'secondary',
+        text: `${change.silent} adet yalnızca makbuza yazılır, stok değişmez`,
+      });
+    if (change.silent < 0)
+      parts.push({
+        tone: 'secondary',
+        text: `${-change.silent} adet bu makbuzla stoktan düşmemişti, stok değişmez`,
+      });
+    return parts.length > 0 ? parts : [{ tone: 'secondary', text: 'Değişmez' }];
   };
 
-  const goReview = (event) => {
+  /** Seçim bekleyen kalem varsa forma işaretler; seçimler düzeltmelerin son hâline göre aranır. */
+  const missesStockChoice = async () => {
+    const settled = await slipStock.settle();
+    if (!planWith(settled).some((plan, index) => isUndecided(lines[index], plan, settled))) return false;
+    setStockChoiceMissed(true);
+    setError('Stoğu elle değişmiş ürünlerde stoktan düşülsün mü, seçin.');
+    return true;
+  };
+
+  const goReview = async (event) => {
     event.preventDefault();
+    if (busy) return;
     setReasonTouched(true);
     if (!canReview) {
       if (!dirty) setError('Henüz bir değişiklik yapmadınız.');
       else if (activeLines.length === 0) setError('Makbuzda en az bir ürün kalmalı.');
       else setError('İşaretli alanları düzeltin.');
+      setStockChoiceMissed(true);
       return;
     }
     setError('');
+    if (contentsChanged && stockChoiceApplies && askedProductIds.length > 0) {
+      setBusy(true);
+      try {
+        if (await missesStockChoice()) return;
+      } finally {
+        setBusy(false);
+      }
+    }
     setAcknowledged(false);
     setStep('review');
   };
 
-  const save = async () => {
+  /** @param acknowledgedShortages kullanıcının pencerede görüp onayladığı eksikler */
+  const save = async (acknowledgedShortages) => {
     if (busy) return;
     if (signedCopyOnFile && !acknowledged) {
       setError('Devam etmek için imzalı nüshayla ilgili onayı işaretleyin.');
@@ -417,16 +577,37 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
     try {
       const res = await axios.put(`/api/admin/stock-transfers/${transfer.id}/handover-contents`, {
         sourceWarehouseId: Number(warehouseId),
-        items: activeLines.map((line) => ({
-          stockId: line.stockId,
-          productId: line.productId,
-          quantity: Number(line.quantity),
-        })),
+        items: activeLines.map((line) => {
+          const stockDecision = slipOnly ? null : slipStock.decisionOf(line.key, line.productId);
+          return {
+            // Kalem değişmiyorsa makbuzda yazılı satır gider; başkası kalem değişikliği sayılırdı.
+            stockId: slipOnly ? line.originalStockId : line.stockId,
+            productId: line.productId,
+            quantity: Number(line.quantity),
+            ...(stockDecision && planOf(line).added > 0 && { stockDecision }),
+          };
+        }),
+        paperSlipNo: slipChanged ? newSlipNo : null,
         reason: reason.trim(),
         expectedUpdatedAt: transfer.updatedAt || null,
+        acknowledgedShortages,
       });
       onSaved(res.data);
     } catch (e) {
+      const missing = shortagesOf(e);
+      setShortages(missing);
+      if (missing) {
+        // "Geri dön" diyen kullanıcı formda eksiğe yol açan güncel stoğu görmeli.
+        loadStocks(warehouseId);
+        return;
+      }
+      const duplicate = duplicateSlipMessage(e);
+      if (duplicate) setSlipRefusal(duplicate);
+      if (isSlipDecisionRequired(e)) {
+        setStockChoiceMissed(true);
+        loadStocks(warehouseId);
+        slipStock.reload();
+      }
       // Stok yetersizliği ya da araya giren bir değişiklik: kullanıcı forma dönüp düzeltebilmeli.
       setError(e?.response?.data?.message || 'Değişiklikler kaydedilemedi.');
       setStep('edit');
@@ -512,6 +693,29 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                     </div>
                   )}
 
+                  {linesLocked && (
+                    <div className="alert alert-secondary py-2 px-3 small">
+                      <i className="fas fa-lock me-1"></i>
+                      {linesLocked} Elle fiş numarasını düzeltebilirsiniz.
+                    </div>
+                  )}
+
+                  {/* İleri tarihli çıkışın elle fişi olamaz. */}
+                  {!transfer?.scheduledDeliveryAt && (
+                    <>
+                      <h6 className="text-uppercase text-muted small fw-bold mt-3 mb-2">Elle Fiş</h6>
+                      <SlipNoField
+                        value={slipNo}
+                        onChange={(value) => {
+                          setSlipNo(value);
+                          setSlipRefusal('');
+                        }}
+                        error={slipError}
+                        disabled={busy}
+                      />
+                    </>
+                  )}
+
                   {/* ── Çıkış deposu ── */}
                   <h6 className="text-uppercase text-muted small fw-bold mt-3 mb-2">Çıkış Deposu</h6>
                   <div className="row g-2 align-items-end">
@@ -523,8 +727,11 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                         id="handover-edit-warehouse"
                         className="form-select"
                         value={warehouseId}
-                        onChange={(e) => setWarehouseId(e.target.value)}
-                        disabled={busy}
+                        onChange={(e) => {
+                          setWarehouseId(e.target.value);
+                          setSlipRefusal('');
+                        }}
+                        disabled={busy || Boolean(linesLocked)}
                       >
                         {warehouses.length === 0 && (
                           <option value={originalWarehouseId}>{originalWarehouseName}</option>
@@ -542,7 +749,10 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                         <button
                           type="button"
                           className="btn btn-sm btn-link px-0"
-                          onClick={() => setWarehouseId(originalWarehouseId)}
+                          onClick={() => {
+                            setWarehouseId(originalWarehouseId);
+                            setSlipRefusal('');
+                          }}
                         >
                           <i className="fas fa-rotate-left me-1"></i>
                           {originalWarehouseName} deposuna geri dön
@@ -557,10 +767,12 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                       çıkar.
                     </div>
                   )}
-                  {remapNotice && (
+                  {missingCount > 0 && (
                     <div className="alert alert-warning py-2 px-3 small mt-2 mb-0">
                       <i className="fas fa-circle-exclamation me-1"></i>
-                      {remapNotice}
+                      {shortageAllowed
+                        ? `${missingCount} ürünün bu depoda stok kaydı yok; kaydederken 0 adetten açılır.`
+                        : `${missingCount} ürün bu depoda bulunmuyor. Kaldırın ya da orijinal depoya dönün.`}
                     </div>
                   )}
 
@@ -597,11 +809,16 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                         <tbody>
                           {lines.map((line) => {
                             const problem = lineError(line);
+                            const short = lineShortage(line);
+                            const plan = planOf(line);
+                            const locked = busy || Boolean(linesLocked) || (line.missing && !shortageAllowed);
                             const changed =
                               line.original &&
                               !line.removed &&
                               Number(line.quantity) !== line.originalQuantity;
-                            const max = line.removed || line.missing ? 0 : maxFor(line.stockId, line.key);
+                            const limit = shortageAllowed ? maxFor(rowOf(line), line.key) : limitOf(line);
+                            // Yalnızca makbuza yazılan adet depodaki mala bağlı değildir.
+                            const unlimited = !shortageAllowed && silentChange(line) > plan.matched;
                             return (
                               <tr key={line.key} className={line.removed ? 'table-light' : undefined}>
                                 <td>
@@ -634,6 +851,33 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                                       {problem}
                                     </div>
                                   )}
+                                  {!problem && short > 0 && (
+                                    <div className="small text-warning-emphasis mt-1" role="status">
+                                      <i className="fas fa-triangle-exclamation me-1" aria-hidden="true"></i>
+                                      Stok yetmiyor: {short} eksik.
+                                    </div>
+                                  )}
+                                  {plan.matched > 0 && (
+                                    <div className="small text-muted mt-1">
+                                      Eklenen {plan.matched} adet bu sipariş teslim edilirken stoktan
+                                      düşmüştü.
+                                    </div>
+                                  )}
+                                  {plan.asked && (
+                                    <SlipStockChoice
+                                      line={{
+                                        name: line.name,
+                                        quantity: plan.added,
+                                        stockDecision: slipStock.decisionOf(line.key, line.productId),
+                                      }}
+                                      lineId={line.key}
+                                      corrections={slipStock.correctionsOf(line.productId)}
+                                      addedUnits={line.original ? plan.added : 0}
+                                      onChoose={(value) => slipStock.choose(line.key, line.productId, value)}
+                                      invalid={stockChoiceMissed && isUndecided(line, plan, slipStock)}
+                                      disabled={busy}
+                                    />
+                                  )}
                                 </td>
                                 <td className="text-center">
                                   {line.removed ? (
@@ -645,7 +889,7 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                                           type="button"
                                           className="btn btn-outline-secondary"
                                           aria-label={`${line.name} adedini azalt`}
-                                          disabled={busy || line.missing || Number(line.quantity) <= 1}
+                                          disabled={locked || Number(line.quantity) <= 1}
                                           onClick={() => step1(line.key, -1)}
                                         >
                                           <i className="fas fa-minus"></i>
@@ -653,7 +897,7 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                                         <input
                                           type="number"
                                           min={1}
-                                          max={max || undefined}
+                                          max={canExceed ? undefined : limit || undefined}
                                           className={`form-control text-center ${problem ? 'is-invalid' : ''}`}
                                           style={{
                                             maxWidth: 70,
@@ -662,24 +906,27 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                                           }}
                                           aria-label={`${line.name} adedi`}
                                           value={line.quantity}
-                                          disabled={busy || line.missing}
+                                          disabled={locked}
                                           onChange={(e) => setQuantity(line.key, e.target.value)}
                                         />
                                         <button
                                           type="button"
                                           className="btn btn-outline-secondary"
                                           aria-label={`${line.name} adedini artır`}
-                                          disabled={busy || line.missing || Number(line.quantity) >= max}
+                                          disabled={locked || (!canExceed && Number(line.quantity) >= limit)}
                                           onClick={() => step1(line.key, 1)}
                                         >
                                           <i className="fas fa-plus"></i>
                                         </button>
                                       </div>
-                                      {!line.missing && stocksReady && (
-                                        <div className="text-muted" style={{ fontSize: '0.72rem' }}>
-                                          en fazla {max}
-                                        </div>
-                                      )}
+                                      {(shortageAllowed || !line.missing) &&
+                                        !unlimited &&
+                                        stocksReady &&
+                                        !linesLocked && (
+                                          <div className="text-muted" style={{ fontSize: '0.72rem' }}>
+                                            {shortageAllowed ? 'kullanılabilir' : 'en fazla'} {limit}
+                                          </div>
+                                        )}
                                     </>
                                   )}
                                 </td>
@@ -701,7 +948,7 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                                       aria-label={`${line.name} kalemini kaldır`}
                                       title="Kalemi kaldır"
                                       onClick={() => toggleRemoved(line.key)}
-                                      disabled={busy}
+                                      disabled={busy || Boolean(linesLocked)}
                                     >
                                       <i className="fas fa-trash"></i>
                                     </button>
@@ -727,19 +974,34 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                     </div>
                   )}
 
-                  <div className="mt-3">
-                    <div className="small text-muted mb-1">
-                      <i className="fas fa-plus me-1"></i>
-                      Ürün ekle — {newWarehouseName}
+                  {slipStock.error && <CorrectionsLoadError onRetry={slipStock.reload} />}
+
+                  {!linesLocked && (
+                    <div className="mt-3">
+                      <div className="small text-muted mb-1">
+                        <i className="fas fa-plus me-1"></i>
+                        Ürün ekle — {newWarehouseName}
+                      </div>
+                      <WarehouseStockPicker
+                        stocks={stocks}
+                        loading={stocksLoading}
+                        disabled={!warehouseId}
+                        availableFor={
+                          canExceed
+                            ? remainingOn
+                            : (stock) => maxFor(stock, null) + unmatchedUnits(stock.product?.id)
+                        }
+                        allowShortage={canExceed}
+                        onSearchMissing={
+                          shortageAllowed && stocksReady
+                            ? (query) => findProductsWithoutRow(query, stocks)
+                            : undefined
+                        }
+                        warehouseId={warehouseId}
+                        onAdd={addLine}
+                      />
                     </div>
-                    <WarehouseStockPicker
-                      stocks={stocks}
-                      loading={stocksLoading}
-                      disabled={!warehouseId}
-                      availableFor={(stock) => maxFor(stock.id, null)}
-                      onAdd={addLine}
-                    />
-                  </div>
+                  )}
 
                   {/* ── Sebep ── */}
                   <div className="mt-4">
@@ -764,8 +1026,27 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
               ) : (
                 <>
                   <p className="mb-3">
-                    Kaydettiğinizde aşağıdaki stok hareketleri <strong>hemen</strong> uygulanacak.
+                    {slipOnly ? (
+                      'Yalnızca elle fiş numarası düzeltilecek, stok değişmez.'
+                    ) : (
+                      <>
+                        Kaydettiğinizde aşağıdaki stok hareketleri <strong>hemen</strong> uygulanacak.
+                        {/* İadesi istenmiş gibi önerilmeyen siparişin adedini yalnızca sunucu bilir. */}
+                        {transfer?.orderId && !orderShare && plans.some((plan) => plan.added > 0) && (
+                          <> Siparişin kendi tesliminde stoktan düşmüş adet yeniden düşmez.</>
+                        )}
+                      </>
+                    )}
                   </p>
+
+                  {slipChanged && (
+                    <div className="border rounded-3 p-2 mb-3 small">
+                      <i className="fas fa-pen me-2 text-muted"></i>
+                      Elle fiş no: <strong>{oldSlipNo || '—'}</strong>
+                      <i className="fas fa-arrow-right mx-2 text-muted"></i>
+                      <strong>{newSlipNo}</strong>
+                    </div>
+                  )}
 
                   {warehouseChanged && (
                     <div className="border rounded-3 p-2 mb-3 small">
@@ -858,7 +1139,11 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                   <button type="button" className="btn btn-light" onClick={requestClose} disabled={busy}>
                     Vazgeç
                   </button>
-                  <button type="submit" className="btn btn-warning" disabled={busy || !stocksReady}>
+                  <button
+                    type="submit"
+                    className="btn btn-warning"
+                    disabled={busy || (!stocksReady && !slipOnly)}
+                  >
                     <i className="fas fa-list-check me-2"></i>
                     Değişiklikleri Gözden Geçir
                   </button>
@@ -877,11 +1162,16 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
                   <button
                     type="button"
                     className="btn btn-danger"
-                    onClick={save}
+                    ref={saveButtonRef}
+                    onClick={() => save([])}
                     disabled={busy || (signedCopyOnFile && !acknowledged)}
                   >
                     <i className={`fas ${busy ? 'fa-spinner fa-spin' : 'fa-check'} me-2`}></i>
-                    {reservedFlow ? 'Onayla ve Rezervasyonu Düzelt' : 'Onayla ve Stoğu Düzelt'}
+                    {slipOnly
+                      ? 'Onayla ve Kaydet'
+                      : reservedFlow
+                        ? 'Onayla ve Rezervasyonu Düzelt'
+                        : 'Onayla ve Stoğu Düzelt'}
                   </button>
                 </>
               )}
@@ -889,6 +1179,16 @@ function ContentsEditForm({ transfer, receipt, onClose, onSaved }) {
           </form>
         </div>
       </div>
+
+      {shortages && (
+        <ShortageConfirmDialog
+          shortages={shortages}
+          busy={busy}
+          onConfirm={() => save(toAcknowledgements(shortages))}
+          onClose={() => setShortages(null)}
+          returnFocusRef={saveButtonRef}
+        />
+      )}
 
       <ConfirmModal
         show={confirmDiscard}

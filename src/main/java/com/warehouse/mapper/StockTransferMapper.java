@@ -62,6 +62,7 @@ public class StockTransferMapper {
         dto.setCustomerAddress(entity.getCustomerAddress());
         dto.setOrderId(entity.getOrderId());
         dto.setOrderNumber(entity.getOrderNumber());
+        dto.setPaperSlipNo(entity.getPaperSlipNo());
         dto.setCustomerId(entity.getCustomerId());
         dto.setCompletionNote(entity.getCompletionNote());
         dto.setCreatedBy(entity.getCreatedBy());
@@ -155,6 +156,9 @@ public class StockTransferMapper {
                         dtoItem.setStockId(item.getStockId());
                         dtoItem.setQuantity(item.getQuantity());
                         dtoItem.setReturnedQuantity(item.getReturnedQuantity());
+                        dtoItem.setOrderQuantity(item.getOrderQuantity());
+                        dtoItem.setDeductedByOrder(item.getDeductedByOrder());
+                        dtoItem.setUntouchedQuantity(item.getUntouchedQuantity());
                     if (item.getStockId() != null) {
                         stockService.getStockById(item.getStockId()).ifPresent(stock -> {
                             dtoItem.setCustomerName(stock.getCustomerName());

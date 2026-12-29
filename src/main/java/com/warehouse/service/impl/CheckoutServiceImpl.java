@@ -11,6 +11,8 @@ import com.warehouse.repository.*;
 import com.warehouse.service.CartService;
 import com.warehouse.service.CheckoutService;
 import com.warehouse.service.EmailService;
+import com.warehouse.service.OrderAllocationService;
+import com.warehouse.service.OrderAllocationService.AllocationLine;
 import com.warehouse.service.SiteSettingService;
 import com.warehouse.entity.Stock;
 import com.warehouse.entity.StockEvent;
@@ -57,6 +59,7 @@ public class CheckoutServiceImpl implements CheckoutService {
     private final com.warehouse.service.cargo.CargoPriceQuoteService priceQuoteService;
     private final com.warehouse.service.cargo.CargoApiService cargoApiService;
     private final com.warehouse.service.ShippingPriceService shippingPriceService;
+    private final OrderAllocationService orderAllocationService;
 
     public CheckoutServiceImpl(com.warehouse.service.CouponService couponService,
                                CartRepository cartRepository, CartItemRepository cartItemRepository,
@@ -70,7 +73,8 @@ public class CheckoutServiceImpl implements CheckoutService {
                                 SiteSettingService siteSettingService,
                                 com.warehouse.service.cargo.CargoPriceQuoteService priceQuoteService,
                                 com.warehouse.service.cargo.CargoApiService cargoApiService,
-                                com.warehouse.service.ShippingPriceService shippingPriceService) {
+                                com.warehouse.service.ShippingPriceService shippingPriceService,
+                                OrderAllocationService orderAllocationService) {
         this.couponService = couponService;
         this.cartRepository = cartRepository;
         this.cartItemRepository = cartItemRepository;
@@ -88,6 +92,7 @@ public class CheckoutServiceImpl implements CheckoutService {
         this.priceQuoteService = priceQuoteService;
         this.cargoApiService = cargoApiService;
         this.shippingPriceService = shippingPriceService;
+        this.orderAllocationService = orderAllocationService;
     }
 
     /**
@@ -123,7 +128,7 @@ public class CheckoutServiceImpl implements CheckoutService {
                 continue;
             }
             List<Stock> stocks = stockService.getStocksByProduct(product.getId());
-            int available = stocks.stream().mapToInt(Stock::getAvailableQuantity).sum();
+            int available = stocks.stream().mapToInt(Stock::sellableQuantity).sum();
             if (available < item.getQuantity()) {
                 errors.add(product.getName() + " icin yeterli stok yok. Mevcut: " + available);
             }
@@ -335,6 +340,8 @@ public class CheckoutServiceImpl implements CheckoutService {
         BigDecimal subtotal = BigDecimal.ZERO;
         BigDecimal vatTotal = BigDecimal.ZERO;
         List<OrderItem> orderItems = new ArrayList<>();
+        // Stock is reserved before the lines have ids; kept in line order until they are saved.
+        List<List<AllocationLine>> allocationsByLine = new ArrayList<>();
 
         for (CartItem ci : items) {
             Product p = ci.getProduct();
@@ -364,7 +371,7 @@ public class CheckoutServiceImpl implements CheckoutService {
                 if (members == null || members.isEmpty()) {
                     throw new WarehouseManagementException(ErrorCode.STOCK_RESERVATION_FAILED, p.getName() + " seti boş.");
                 }
-                List<Map<String, Object>> reservedMembers = new ArrayList<>();
+                List<AllocationLine> reservedMembers = new ArrayList<>();
                 for (BundleItem bi : members) {
                     Product m = bi.getProduct();
                     int memberNeed = (bi.getQuantity() != null && bi.getQuantity() > 0 ? bi.getQuantity() : 1) * ci.getQuantity();
@@ -375,15 +382,19 @@ public class CheckoutServiceImpl implements CheckoutService {
                 snap.put("sku", p.getSku());
                 snap.put("price", price.toString());
                 snap.put("isBundle", true);
-                snap.put("reservedMembers", reservedMembers); // for release/re-reserve on cancel
+                // for release/re-reserve on cancel
+                snap.put(OrderAllocationService.SNAPSHOT_RESERVED_MEMBERS,
+                        reservedMembers.stream().map(CheckoutServiceImpl::allocationToMap).toList());
+                allocationsByLine.add(reservedMembers);
                 oi.setProductSnapshot(snap);
                 oi.setWarehouseId(null);
                 oi.setStockId(null);
             } else {
-                List<Map<String, Object>> allocs = reserveStockFor(p.getId(), p.getName(), ci.getQuantity(), orderNumber);
-                Map<String, Object> last = allocs.get(allocs.size() - 1);
-                oi.setWarehouseId(((Number) last.get("warehouseId")).longValue());
-                oi.setStockId(((Number) last.get("stockId")).longValue());
+                List<AllocationLine> allocs = reserveStockFor(p.getId(), p.getName(), ci.getQuantity(), orderNumber);
+                AllocationLine last = allocs.get(allocs.size() - 1);
+                oi.setWarehouseId(last.warehouseId());
+                oi.setStockId(last.stockId());
+                allocationsByLine.add(allocs);
                 oi.setProductSnapshot(Map.of("name", p.getName(), "sku", p.getSku(), "price", price.toString()));
             }
             orderItems.add(oi);
@@ -496,6 +507,11 @@ public class CheckoutServiceImpl implements CheckoutService {
 
         order = orderRepository.save(order);
 
+        // The saved order's own lines, not the local ones: save() may merge copies, and only those carry ids.
+        for (int i = 0; i < allocationsByLine.size(); i++) {
+            orderAllocationService.record(order.getItems().get(i), allocationsByLine.get(i));
+        }
+
         if (coupon != null) {
             // Committed together with the stock reservation; released again by the cancel /
             // timeout paths, so a failed payment does not burn one of a limited coupon's uses.
@@ -530,13 +546,12 @@ public class CheckoutServiceImpl implements CheckoutService {
     /**
      * Pessimistically reserves {@code needed} units of a product across its warehouse stocks
      * (SELECT FOR UPDATE), logging a RESERVED stock event per allocation. Returns the list of
-     * allocations ({@code {productId, stockId, warehouseId, quantity}}) so a bundle can record
-     * exactly what it reserved (for release/re-reserve on cancel). Throws if stock is insufficient.
+     * allocations so the order can record exactly what it reserved and where. Throws if stock is insufficient.
      */
-    private List<Map<String, Object>> reserveStockFor(Long productId, String productName, int needed, String orderNumber) {
+    private List<AllocationLine> reserveStockFor(Long productId, String productName, int needed, String orderNumber) {
         List<Stock> availableStocks = stockRepository.findAvailableByProductForUpdate(productId);
         int remaining = needed;
-        List<Map<String, Object>> allocations = new ArrayList<>();
+        List<AllocationLine> allocations = new ArrayList<>();
         for (Stock stock : availableStocks) {
             int avail = stock.getAvailableQuantity();
             if (avail <= 0) continue;
@@ -556,12 +571,7 @@ public class CheckoutServiceImpl implements CheckoutService {
             event.setOrderNumber(orderNumber);
             stockEventRepository.save(event);
 
-            Map<String, Object> alloc = new LinkedHashMap<>();
-            alloc.put("productId", productId);
-            alloc.put("stockId", stock.getId());
-            alloc.put("warehouseId", stock.getWarehouse().getId());
-            alloc.put("quantity", toReserve);
-            allocations.add(alloc);
+            allocations.add(new AllocationLine(productId, stock.getId(), stock.getWarehouse().getId(), toReserve));
 
             remaining -= toReserve;
             if (remaining <= 0) break;
@@ -571,6 +581,16 @@ public class CheckoutServiceImpl implements CheckoutService {
                 productName + " için yeterli stok bulunamadı.");
         }
         return allocations;
+    }
+
+    /** The shape a bundle's member allocations have always had in the line snapshot. */
+    private static Map<String, Object> allocationToMap(AllocationLine line) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("productId", line.productId());
+        map.put("stockId", line.stockId());
+        map.put("warehouseId", line.warehouseId());
+        map.put("quantity", line.quantity());
+        return map;
     }
 
     /**

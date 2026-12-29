@@ -2,7 +2,10 @@ package com.warehouse.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.warehouse.config.ImportProperties;
+import com.warehouse.dto.AuditMetadata;
 import com.warehouse.entity.*;
+import com.warehouse.exception.ErrorCode;
+import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.repository.*;
 import com.warehouse.service.AuditService;
 import com.warehouse.service.NotificationService;
@@ -19,6 +22,7 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import com.warehouse.constants.ImportMessages;
+import com.warehouse.constants.NotificationMessages;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -36,6 +40,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * Implementation of StockImportService for managing stock imports from Excel files.
@@ -46,6 +51,8 @@ public class StockImportServiceImpl implements StockImportService {
 
     private static final Logger logger = LoggerFactory.getLogger(StockImportServiceImpl.class);
     private static final String TEMPLATE_SHEET_NAME = ImportMessages.TEMPLATE_SHEET_NAME;
+    /** 1250, 1.250 ya da 1250,00 */
+    private static final Pattern WHOLE_QUANTITY = Pattern.compile("[+-]?(\\d+|\\d{1,3}(\\.\\d{3})+)(,0+)?");
 
     private final ProductRepository productRepository;
     private final CategoryRepository categoryRepository;
@@ -293,12 +300,23 @@ public class StockImportServiceImpl implements StockImportService {
             getStringValue(row, 1),  // SKU
             getStringValue(row, 2),  // Category name
             getStringValue(row, 4),  // Brand (optional)
-            getStringValue(row, 3),  // Quantity
-            getStringValue(row, 5),  // Consigned
-            getStringValue(row, 6),  // Price
-            getStringValue(row, 7),  // Minimum stock
-            getStringValue(row, 8)   // Reserved
+            getNumberText(row, 3),   // Quantity
+            getNumberText(row, 5),   // Consigned
+            getNumberText(row, 6),   // Price
+            getNumberText(row, 7),   // Minimum stock
+            getNumberText(row, 8)    // Reserved
         );
+    }
+
+    /**
+     * Sayı hücresinin ondalığı virgülle yazılır. Metin hücresinde nokta binlik ayırıcıdır; ikisi
+     * aynı biçimde gelseydi 1,125 yazan sayı hücresi 1125 okunurdu.
+     */
+    private String getNumberText(Row row, int index) {
+        String text = getStringValue(row, index);
+        boolean numeric = text != null
+                && row.getCell(index).getCellType() == org.apache.poi.ss.usermodel.CellType.NUMERIC;
+        return numeric ? text.replace('.', ',') : text;
     }
 
     private String getStringValue(Row row, int index) {
@@ -343,7 +361,9 @@ public class StockImportServiceImpl implements StockImportService {
 
     private void processRow(RowData rowData, Warehouse warehouse, ImportResult result) {
         BigDecimal price = parsePrice(rowData.getPrice());
-        int quantity = parseIntSafe(rowData.getQuantity(), 0);
+        int quantity = parseQuantity(rowData.getQuantity());
+        // Ürün ve kategori açılmadan önce: hatalı satır arkasında kayıt bırakmasın.
+        rejectNewNegative(rowData.getSku(), warehouse, quantity);
         int minStock = parseIntSafe(rowData.getMinStock(), 0);
         int reserved = parseIntSafe(rowData.getReserved(), 0);
         int consigned = parseIntSafe(rowData.getConsigned(), 0);
@@ -357,6 +377,37 @@ public class StockImportServiceImpl implements StockImportService {
         findOrUpdateStock(product, warehouse, quantity, minStock, reserved, consigned, result);
 
         result.incrementProcessedRows();
+    }
+
+    /**
+     * Miktar stoğun yerine geçer; okunamayan değeri 0 ya da başka bir sayı saymak stoğu sessizce
+     * bozardı. Nokta yalnızca binlik ayırıcıdır.
+     */
+    private static int parseQuantity(String raw) {
+        String value = raw.trim();
+        try {
+            if (WHOLE_QUANTITY.matcher(value).matches()) {
+                return Integer.parseInt(value.replaceFirst(",0+$", "").replace(".", ""));
+            }
+        } catch (NumberFormatException ex) {
+            logger.debug("Quantity out of range: {}", value);
+        }
+        throw new WarehouseManagementException(ErrorCode.INVALID_VALUE,
+                ImportMessages.UNREADABLE_QUANTITY_PREFIX + value);
+    }
+
+    /** Excel eksik oluşturamaz; dışa aktarılan eksi miktar değişmeden geri yüklenebilir. */
+    private void rejectNewNegative(String sku, Warehouse warehouse, int quantity) {
+        if (quantity >= 0) {
+            return;
+        }
+        boolean unchanged = productRepository.findBySku(sku.trim())
+                .flatMap(product -> stockRepository.findByProductAndWarehouse(product, warehouse))
+                .filter(stock -> stock.getQuantity() == quantity)
+                .isPresent();
+        if (!unchanged) {
+            throw new WarehouseManagementException(ErrorCode.INVALID_VALUE, ImportMessages.NEGATIVE_QUANTITY);
+        }
     }
 
     private BigDecimal parsePrice(String priceStr) {
@@ -460,7 +511,8 @@ public class StockImportServiceImpl implements StockImportService {
                         stock.getId(),
                         username,
                         String.format("Stok artırıldı: Depo=%s, Ürün=%s, Artış=%d, Yeni Miktar=%d",
-                                warehouse.getName(), product.getName(), delta, quantity)
+                                warehouse.getName(), product.getName(), delta, quantity),
+                        countedMetadata(stock, oldQty)
                 );
                 // Notification
                 notificationService.create(
@@ -470,6 +522,8 @@ public class StockImportServiceImpl implements StockImportService {
                         DomainEntityType.Stock.name(),
                         stock.getId()
                 );
+            } else if (delta < 0) {
+                logDecrease(stock, oldQty);
             }
         } else {
             Stock stock = new Stock();
@@ -480,7 +534,8 @@ public class StockImportServiceImpl implements StockImportService {
             stock.setReservedQuantity(reserved);
             stock.setConsignedQuantity(consigned);
             stock.setLastUpdated(LocalDateTime.now());
-            stockRepository.save(stock);
+            // Sürüm alanı dolu geldiği için kayıt birleştirilir; numara yalnızca dönen satırdadır.
+            stock = stockRepository.save(stock);
             result.incrementCreatedStocks();
 
             String username = getCurrentUsername();
@@ -491,7 +546,8 @@ public class StockImportServiceImpl implements StockImportService {
                     stock.getId(),
                     username,
                     String.format("Stok oluşturuldu: Depo=%s, Ürün=%s, Miktar=%d",
-                            warehouse.getName(), product.getName(), quantity)
+                            warehouse.getName(), product.getName(), quantity),
+                    countedMetadata(stock, 0)
             );
             // Notification
             notificationService.create(
@@ -502,6 +558,43 @@ public class StockImportServiceImpl implements StockImportService {
                     stock.getId()
             );
         }
+    }
+
+    private void logDecrease(Stock stock, int oldQuantity) {
+        int removed = oldQuantity - stock.getQuantity();
+        Product product = stock.getProduct();
+        Warehouse warehouse = stock.getWarehouse();
+        String username = getCurrentUsername();
+        auditService.log(AuditAction.STOCK_REMOVE, DomainEntityType.Stock.name(), stock.getId(), username,
+                String.format("Stok azaltıldı: Depo=%s, Ürün=%s, Azalış=%d, Yeni Miktar=%d",
+                        warehouse.getName(), product.getName(), removed, stock.getQuantity()),
+                countedMetadata(stock, oldQuantity));
+        notificationService.create(NotificationMessages.STOCK_DECREASED_TITLE,
+                String.format("Kullanıcı %s, %s/%s için %d adet stok azalttı.",
+                        username, warehouse.getName(), product.getName(), removed),
+                DomainEntityType.Stock.name(), stock.getId());
+    }
+
+    /**
+     * Excel miktarı sayım sonucudur; değiştirdiği miktar, açtığı satır dahil, elle düzeltmedir.
+     *
+     * @param oldQuantity yüklemeden önceki adet; satır yoktuysa 0
+     */
+    private static AuditMetadata countedMetadata(Stock stock, int oldQuantity) {
+        Product product = stock.getProduct();
+        Warehouse warehouse = stock.getWarehouse();
+        int newQuantity = stock.getQuantity();
+        return AuditMetadata.builder()
+                .warehouseId(warehouse.getId())
+                .warehouseName(warehouse.getName())
+                .productId(product.getId())
+                .productName(product.getName())
+                .productSku(product.getSku())
+                .quantity(newQuantity - oldQuantity)
+                .oldQuantity(oldQuantity)
+                .newQuantity(newQuantity)
+                .correction(newQuantity != oldQuantity)
+                .build();
     }
 
     private void updateHistoryWithResult(com.warehouse.entity.StockImportHistory history, ImportResult result) {

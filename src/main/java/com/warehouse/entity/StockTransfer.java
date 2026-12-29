@@ -190,6 +190,19 @@ public class StockTransfer {
     @Column(name = "order_number", length = 50)
     private String orderNumber;
 
+    /** Sonradan sisteme girilen, elle yazılmış depo fişinin numarası; kâğıtta yazdığı gibi. */
+    @Size(max = 50)
+    @Column(name = "paper_slip_no", length = 50)
+    private String paperSlipNo;
+
+    /**
+     * {@link #paperSlipNo}'nun karşılaştırma anahtarı. İptal edilmemiş sevkiyatlarda depo başına
+     * tektir; kısmi indeks yalnızca V122'dedir, test şemasında yoktur.
+     */
+    @Size(max = 50)
+    @Column(name = "paper_slip_key", length = 50)
+    private String paperSlipKey;
+
     /**
      * Customer name + phone with Turkish letters folded onto ASCII, so a search for "Ballı"
      * finds a record typed "Balli". Maintained by the service on every write.

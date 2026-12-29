@@ -212,6 +212,7 @@ const QuickStockAdjustModal = ({ stock, type, onSuccess, onClose }) => {
   };
 
   const suggestedAmounts = [1, 5, 10, 20, 50, 100];
+  const addedUnits = isAdd ? parseInt(quantity) || 0 : 0;
 
   return (
     <>
@@ -298,6 +299,19 @@ const QuickStockAdjustModal = ({ stock, type, onSuccess, onClose }) => {
                     }}
                     onWheel={(e) => e.currentTarget.blur()}
                   />
+
+                  {isAdd && (
+                    <div className="mt-2 small" aria-live="polite">
+                      {addedUnits > 0 && (
+                        <>
+                          {role === 'ADMIN' ? 'Eklendikten' : 'Onaylandıktan'} sonra stok:{' '}
+                          <span className="text-nowrap">
+                            {stock.quantity} + {addedUnits} = <strong>{stock.quantity + addedUnits}</strong>
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  )}
 
                   {/* Quick amount buttons */}
                   <div className="mt-2">

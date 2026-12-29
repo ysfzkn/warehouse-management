@@ -36,6 +36,7 @@ public enum ErrorCode {
     INSUFFICIENT_STOCK("STOCK_003", "Yetersiz stok: çıkarılmak istenen miktar kullanılabilir miktardan fazladır", HttpStatus.BAD_REQUEST),
     INSUFFICIENT_RESERVED_STOCK("STOCK_004", "Ayrılan miktardan fazla iade edilemez", HttpStatus.BAD_REQUEST),
     PRODUCT_NOT_IN_WAREHOUSE("STOCK_005", "Ürün bu depoda bulunamadı", HttpStatus.BAD_REQUEST),
+    STOCK_SHORTAGE_CONFIRMATION_REQUIRED("STOCK_006", "Stok yetmiyor. Yine de çıkış yapılsın mı?", HttpStatus.CONFLICT),
     
     // Transfer Errors (400)
     SAME_SOURCE_DESTINATION("TRANSFER_002", "Kaynak ve hedef depolar farklı olmalıdır", HttpStatus.BAD_REQUEST),
@@ -49,6 +50,9 @@ public enum ErrorCode {
     CANNOT_DELETE_COMPLETED("TRANSFER_008", "Tamamlanan transfer silinemez", HttpStatus.BAD_REQUEST),
     ONLY_PENDING_CAN_BE_UPDATED("TRANSFER_009", "Sadece beklemedeki transferler güncellenebilir", HttpStatus.BAD_REQUEST),
     ONLY_PENDING_CAN_BE_STARTED("TRANSFER_010", "Sadece beklemedeki transferler başlatılabilir", HttpStatus.BAD_REQUEST),
+    ORDER_LINK_DECISION_REQUIRED("TRANSFER_011", "Bu müşterinin açık siparişi var. Siparişi seçin ya da bağlamadan devam edin.", HttpStatus.CONFLICT),
+    PAPER_SLIP_ALREADY_ENTERED("TRANSFER_012", "Bu fiş bu depo için zaten girilmiş", HttpStatus.CONFLICT),
+    SLIP_STOCK_DECISION_REQUIRED("TRANSFER_013", "Fiş tarihinden sonra stok elle değiştirilmiş. Stoktan düşülsün mü, yalnızca makbuza mı yazılsın, seçin.", HttpStatus.CONFLICT),
     
     // Stock Request Errors
     ONLY_PENDING_REQUESTS_CAN_BE_DELETED("REQUEST_001", "Sadece beklemedeki talepler silinebilir", HttpStatus.BAD_REQUEST),

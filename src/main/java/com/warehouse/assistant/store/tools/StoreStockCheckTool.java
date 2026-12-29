@@ -7,6 +7,7 @@ import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -41,7 +42,7 @@ public class StoreStockCheckTool {
         if (maybe.isEmpty()) return null;
 
         Product p = maybe.get();
-        long total = stockService.getTotalQuantityByProduct(p.getId());
+        long total = stockService.getSellableQuantitiesByProductIds(List.of(p.getId())).getOrDefault(p.getId(), 0L);
 
         StockInfo info = new StockInfo();
         info.productId = p.getId();

@@ -513,7 +513,7 @@ export default function AdminDeliveryReceipts() {
               <input
                 type="text"
                 className="form-control form-control-sm"
-                placeholder="Makbuz no, müşteri, şoför, plaka, sipariş no"
+                placeholder="Makbuz no, fiş no, müşteri, şoför, plaka, sipariş no"
                 value={filters.search}
                 onChange={(e) => setFilters((p) => ({ ...p, search: e.target.value }))}
               />
@@ -837,6 +837,7 @@ export default function AdminDeliveryReceipts() {
                         </div>
                         <div className="text-muted mt-1" style={{ fontSize: '0.72rem' }}>
                           {formatDate(r.issuedAt)} · {r.issuedBy || '—'}
+                          {r.paperSlipNo ? ` · Fiş ${r.paperSlipNo}` : ''}
                         </div>
                       </td>
                       <td>

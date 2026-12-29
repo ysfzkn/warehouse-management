@@ -1,6 +1,7 @@
 package com.warehouse.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.warehouse.enums.SlipStockDecision;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -64,10 +65,24 @@ public class ServiceHandoverRequest {
     /** Optional link to the order this shipment fulfils. */
     private Long orderId;
 
+    /**
+     * "Siparişe bağlama" seçildi mi? Telefonu eşleşen açık sipariş varken ne bu ne de
+     * {@link #orderId} geldiyse makbuz kesilmez; sessizce kesilseydi aynı mal hem burada hem
+     * sipariş teslim edilince stoktan düşerdi. {@link #orderId} doluysa bakılmaz.
+     */
+    private Boolean orderLinkDeclined;
+
     /** Optional link to the recipient's e-commerce customer record. */
     private Long customerId;
 
     // ── Belge ─────────────────────────────────────────────────────────────────
+
+    /**
+     * Bu çıkış için önceden elle yazılmış fişin numarası; elle fiş yoksa {@code null}. Doluysa
+     * {@link #handedOverAt} zorunludur, {@link #scheduledDeliveryAt} verilemez: mal çoktan çıkmıştır.
+     */
+    @Size(max = 50, message = "Fiş numarası 50 karakteri aşamaz")
+    private String paperSlipNo;
 
     /** When the goods physically changed hands. Defaults to now when omitted. */
     @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss")
@@ -95,6 +110,10 @@ public class ServiceHandoverRequest {
     @NotEmpty(message = "En az bir ürün seçmelisiniz")
     private List<Item> items;
 
+    /** Uyarıda onaylanan eksikler; sunucunun hesapladığı eksik daha büyükse yeniden sorulur. */
+    @Valid
+    private List<@NotNull(message = "Eksik onayı boş olamaz") AcknowledgedShortage> acknowledgedShortages;
+
     @Data
     public static class Item {
         private Long stockId;
@@ -105,5 +124,12 @@ public class ServiceHandoverRequest {
         @NotNull(message = "Adet zorunludur")
         @Min(value = 1, message = "Adet en az 1 olmalıdır")
         private Integer quantity;
+
+        /**
+         * Elle fişin tarihinden sonra stok elle düzeltildiyse ne yapılacağı; düzeltme yoksa {@code null}
+         * kalabilir. Düzeltme varken {@code null} gelirse kayıt durur ve seçim istenir. Fişin
+         * makbuzu düzeltilirken yalnızca yeni eklenen adede işler: girilmiş adet ilk seçimini korur.
+         */
+        private SlipStockDecision stockDecision;
     }
 }

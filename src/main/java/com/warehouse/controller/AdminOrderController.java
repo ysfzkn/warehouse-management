@@ -19,10 +19,6 @@ import com.warehouse.service.EmailService;
 import com.warehouse.repository.OrderRepository;
 import com.warehouse.repository.OrderItemRepository;
 import com.warehouse.repository.OrderStatusHistoryRepository;
-import com.warehouse.entity.StockEvent;
-import com.warehouse.enums.StockEventType;
-import com.warehouse.enums.StockEventSource;
-import com.warehouse.repository.StockEventRepository;
 import com.warehouse.service.AdminSecurityService;
 import com.warehouse.service.PaymentService;
 import com.warehouse.util.CurrentUser;
@@ -71,7 +67,6 @@ public class AdminOrderController {
     private final AdminSecurityService adminSecurityService;
     private final com.warehouse.repository.PaymentTransactionRepository paymentRepo;
     private final com.warehouse.repository.StockRepository stockRepository;
-    private final StockEventRepository stockEventRepository;
     private final EmailService emailService;
     private final com.warehouse.service.notification.NotificationDispatchService notificationDispatchService;
     private final com.warehouse.service.cargo.CargoApiService cargoApiService;
@@ -82,6 +77,8 @@ public class AdminOrderController {
     private final com.warehouse.mapper.StockTransferMapper stockTransferMapper;
     private final com.warehouse.service.CouponService couponService;
     private final com.warehouse.service.OrderDeliveryService orderDeliveryService;
+    private final com.warehouse.service.OrderAllocationService orderAllocationService;
+    private final com.warehouse.service.ReturnedGoodsService returnedGoodsService;
 
     public AdminOrderController(OrderRepository orderRepository,
                                  OrderItemRepository orderItemRepository,
@@ -90,7 +87,6 @@ public class AdminOrderController {
                                  AdminSecurityService adminSecurityService,
                                  com.warehouse.repository.PaymentTransactionRepository paymentRepo,
                                  com.warehouse.repository.StockRepository stockRepository,
-                                 StockEventRepository stockEventRepository,
                                  EmailService emailService,
                                  com.warehouse.service.notification.NotificationDispatchService notificationDispatchService,
                                  com.warehouse.service.cargo.CargoApiService cargoApiService,
@@ -100,7 +96,9 @@ public class AdminOrderController {
                                  com.warehouse.repository.StockTransferRepository stockTransferRepository,
                                  com.warehouse.mapper.StockTransferMapper stockTransferMapper,
                                  com.warehouse.service.CouponService couponService,
-                                 com.warehouse.service.OrderDeliveryService orderDeliveryService) {
+                                 com.warehouse.service.OrderDeliveryService orderDeliveryService,
+                                 com.warehouse.service.OrderAllocationService orderAllocationService,
+                                 com.warehouse.service.ReturnedGoodsService returnedGoodsService) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
         this.statusHistoryRepository = statusHistoryRepository;
@@ -108,7 +106,6 @@ public class AdminOrderController {
         this.adminSecurityService = adminSecurityService;
         this.paymentRepo = paymentRepo;
         this.stockRepository = stockRepository;
-        this.stockEventRepository = stockEventRepository;
         this.emailService = emailService;
         this.notificationDispatchService = notificationDispatchService;
         this.cargoApiService = cargoApiService;
@@ -119,6 +116,8 @@ public class AdminOrderController {
         this.stockTransferMapper = stockTransferMapper;
         this.couponService = couponService;
         this.orderDeliveryService = orderDeliveryService;
+        this.orderAllocationService = orderAllocationService;
+        this.returnedGoodsService = returnedGoodsService;
     }
 
     @GetMapping
@@ -188,8 +187,8 @@ public class AdminOrderController {
     }
 
     /**
-     * Shipments dispatched with our own vehicle for this order. Empty for cargo orders —
-     * those are tracked through the cargo provider instead.
+     * Warehouse shipments linked to this order, whatever its delivery method. Shipments handled
+     * by the cargo provider are tracked there and are not listed here.
      */
     @GetMapping("/{id}/transfers")
     @org.springframework.transaction.annotation.Transactional(readOnly = true)
@@ -348,17 +347,41 @@ public class AdminOrderController {
     @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<Map<String, String>> updateStatus(@PathVariable Long id,
                                                              @Valid @RequestBody OrderStatusUpdateRequest body) {
+        OrderStatus newStatus = body.getStatus();
+        boolean closedAsReturned = newStatus == OrderStatus.RETURNED || newStatus == OrderStatus.REFUNDED;
+        // The transitions that move stock or reservations read the order under a lock, so a parallel
+        // cancel, delivery or return cannot slip in between. Not SHIPPED: the cargo outbox writes a
+        // row referencing the order from its own transaction and would wait forever on this lock.
+        if (newStatus == OrderStatus.DELIVERED || newStatus == OrderStatus.CANCELLED || closedAsReturned) {
+            orderRepository.findByIdForUpdate(id);
+        }
         Order order = orderRepository.findByIdWithCustomer(id)
             .orElseThrow(() -> new WarehouseManagementException(ErrorCode.VALIDATION_ERROR, "Sipariş bulunamadı."));
 
         OrderStatus oldStatus = order.getStatus();
-        OrderStatus newStatus = body.getStatus();
 
         // Validate transition
         if (!com.warehouse.util.OrderStatusMachine.isValidTransition(oldStatus, newStatus)) {
             throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
                     com.warehouse.util.OrderStatusMachine.getLabel(oldStatus) + " durumundan "
                     + com.warehouse.util.OrderStatusMachine.getLabel(newStatus) + " durumuna geçiş yapılamaz.");
+        }
+
+        // Stock moves before the status: an order older than the recorded shares gets them only
+        // while it is still open.
+        // DELIVERED → turn the reservation into a sale and settle door payments. Shared with the
+        // cargo webhook / tracking job, which reach DELIVERED without passing through here.
+        if (newStatus == OrderStatus.DELIVERED) {
+            orderDeliveryService.applyDeliveredEffects(order, CurrentUser.usernameOrSystem(), "ADMIN");
+        }
+        if (newStatus == OrderStatus.CANCELLED) {
+            withdrawCargo(order);
+            orderAllocationService.releaseRemaining(order, "iptal");
+            couponService.release(order.getId());
+        }
+        if (closedAsReturned) {
+            // Units that never left, or came back to be sent again, are not waited for any more.
+            returnedGoodsService.closeOrder(order);
         }
 
         order.setStatus(newStatus);
@@ -370,7 +393,7 @@ public class AdminOrderController {
 
         // On transition to RETURNED/REFUNDED, publish the invoice cancellation/credit note event
         // (InvoiceCancellationListener catches it AFTER_COMMIT + @Async)
-        if (newStatus == OrderStatus.RETURNED || newStatus == OrderStatus.REFUNDED) {
+        if (closedAsReturned) {
             eventPublisher.publishEvent(new com.warehouse.event.OrderReturnedEvent(
                     this, order.getId(), order.getOrderNumber(),
                     order.getGrandTotal(), body.getNote(), CurrentUser.usernameOrSystem()));
@@ -395,63 +418,6 @@ public class AdminOrderController {
             }
         }
 
-        // If DELIVERED → deduct reserved stock (convert reservation to actual sale) + log StockEvent,
-        // and settle door payments. Shared with the cargo webhook / tracking job, which reach
-        // DELIVERED without passing through this controller.
-        if (newStatus == OrderStatus.DELIVERED) {
-            orderDeliveryService.applyDeliveredEffects(order, CurrentUser.usernameOrSystem(), "ADMIN");
-        }
-
-        // If CANCELLED → release reserved stock + the coupon use + log StockEvent
-        if (newStatus == OrderStatus.CANCELLED) {
-            // Withdraw the shipment too, or the carrier still comes to collect a parcel for an
-            // order that no longer exists. Never let a carrier problem block the cancellation.
-            if (order.getCargoProviderShipmentId() != null && cargoApiService.isEnabled()) {
-                try {
-                    cargoApiService.withdrawShipment(order);
-                } catch (Exception e) {
-                    org.slf4j.LoggerFactory.getLogger(getClass())
-                        .warn("Kargo geri çekilemedi (sipariş {}): {}", order.getOrderNumber(), e.toString());
-                }
-            }
-            couponService.release(order.getId());
-            {
-                var items = orderItemRepository.findByOrderId(order.getId());
-                for (var item : items) {
-                    Long pId = item.getProduct() != null ? item.getProduct().getId() : null;
-
-                    if (item.getStockId() != null) {
-                        stockRepository.findById(item.getStockId()).ifPresent(stock -> {
-                            int oldReserved = stock.getReservedQuantity();
-                            stock.setReservedQuantity(Math.max(0, oldReserved - item.getQuantity()));
-                            stockRepository.save(stock);
-
-                            StockEvent event = new StockEvent();
-                            event.setStockId(stock.getId());
-                            event.setProductId(item.getProduct() != null ? item.getProduct().getId() : null);
-                            event.setEventType(StockEventType.RELEASED);
-                            event.setOldValue(oldReserved);
-                            event.setNewValue(stock.getReservedQuantity());
-                            event.setSource(StockEventSource.ORDER);
-                            event.setSourceDetail("Sipariş #" + order.getOrderNumber() + " iptal — " + item.getQuantity() + " adet serbest");
-                            event.setOrderNumber(order.getOrderNumber());
-                            stockEventRepository.save(event);
-                        });
-                    } else {
-                        StockEvent event = new StockEvent();
-                        event.setProductId(pId);
-                        event.setEventType(StockEventType.RELEASED);
-                        event.setOldValue(item.getQuantity());
-                        event.setNewValue(0);
-                        event.setSource(StockEventSource.ORDER);
-                        event.setSourceDetail("Sipariş #" + order.getOrderNumber() + " iptal — " + item.getQuantity() + " adet serbest (stok kaydı yok)");
-                        event.setOrderNumber(order.getOrderNumber());
-                        stockEventRepository.save(event);
-                    }
-                }
-            }
-        }
-
         // Send status update notification (email + SMS depending on preferences)
         try {
             if (order.getCustomer() != null) {
@@ -470,6 +436,20 @@ public class AdminOrderController {
         }
 
         return ResponseEntity.ok(Map.of("message", "Sipariş durumu güncellendi: " + com.warehouse.util.OrderStatusMachine.getLabel(newStatus)));
+    }
+
+    /**
+     * Withdraws the shipment of an order being cancelled, or the carrier still comes to collect a
+     * parcel for it. Never lets a carrier problem block the cancellation.
+     */
+    private void withdrawCargo(Order order) {
+        if (order.getCargoProviderShipmentId() == null || !cargoApiService.isEnabled()) return;
+        try {
+            cargoApiService.withdrawShipment(order);
+        } catch (Exception e) {
+            org.slf4j.LoggerFactory.getLogger(getClass())
+                .warn("Kargo geri çekilemedi (sipariş {}): {}", order.getOrderNumber(), e.toString());
+        }
     }
 
     @GetMapping("/{id}/allowed-transitions")

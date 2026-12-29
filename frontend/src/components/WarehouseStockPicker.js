@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import MissingProductSearch from './handover/MissingProductSearch';
+import { unopenedRow } from '../utils/handover';
 
 /**
  * Depo stoklarından ürün seçme — arama kutusu, sonuç listesi, adet ve ekle.
@@ -21,6 +23,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 const INITIAL_VISIBLE = 25;
 const PAGE_STEP = 25;
 
+/** Depoda kaydı olmayan ürünün satır numarası yoktur. */
+const rowKey = (stock) => (stock.id == null ? `product-${stock.product.id}` : String(stock.id));
+
 const lower = (value) => (value ? String(value).toLocaleLowerCase('tr-TR') : '');
 
 export default function WarehouseStockPicker({
@@ -29,14 +34,29 @@ export default function WarehouseStockPicker({
   disabled = false,
   /** Bu satırdan kaç adet kaldığı — çağıran, sepete eklenenleri düşerek hesaplıyor. */
   availableFor,
+  /** Kalanı olmayan satır da seçilebilsin mi; adet sınırı yine geçerlidir. */
+  canSelect = (stock) => availableFor(stock) > 0,
+  /** Biten ve eksideki satır da seçilir, kalan aşılabilir; eksiği çağıran sorar. */
+  allowShortage = false,
+  /** Verilirse depoda kaydı olmayan ürünler de aranır: `(metin) => Promise<{products, truncated}>`. */
+  onSearchMissing,
+  /** Kaydı olmayan ürünün hangi depo için seçildiği; depo değişince seçim düşer. */
+  warehouseId,
+  /** Kaydetme sürüyor; seçim değişmemeli. */
+  locked = false,
+  onSelect,
   onAdd,
+  /** Verilirse yetersiz stok uyarısından rezerve dökümü açılır. */
+  onShowReservations,
   emptyHint = 'Bu depoda stok bulunmuyor.',
 }) {
   const [query, setQuery] = useState('');
-  const [selectedId, setSelectedId] = useState('');
+  const [selectedKey, setSelectedKey] = useState('');
+  const [missingPick, setMissingPick] = useState(null);
   const [quantity, setQuantity] = useState('');
   const [visible, setVisible] = useState(INITIAL_VISIBLE);
   const [error, setError] = useState('');
+  const [triedToAdd, setTriedToAdd] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim();
@@ -55,8 +75,26 @@ export default function WarehouseStockPicker({
   }, [query, stocks]);
 
   const shown = filtered.slice(0, visible);
-  const selected = stocks.find((s) => String(s.id) === String(selectedId)) || null;
+  const missingRow =
+    onSearchMissing && missingPick && String(missingPick.warehouse.id) === String(warehouseId)
+      ? missingPick
+      : null;
+  const selected =
+    stocks.find((s) => rowKey(s) === selectedKey) ||
+    (missingRow && rowKey(missingRow) === selectedKey ? missingRow : null);
   const selectedRemaining = selected ? availableFor(selected) : 0;
+
+  // Saklanmıyor, hesaplanıyor: sipariş bağlanınca kalan artar ve uyarı kendiliğinden kalkar.
+  const exceeds =
+    !allowShortage && triedToAdd && Boolean(selected) && parseInt(quantity, 10) > selectedRemaining;
+
+  const select = (stock) => {
+    setSelectedKey(stock ? rowKey(stock) : '');
+    setMissingPick(stock && stock.id == null ? stock : null);
+    setError('');
+    setTriedToAdd(false);
+    onSelect?.(stock);
+  };
 
   const add = () => {
     if (!selected) {
@@ -68,13 +106,13 @@ export default function WarehouseStockPicker({
       setError('Adet en az 1 olmalıdır.');
       return;
     }
-    if (parsed > selectedRemaining) {
-      setError(`Bu üründen çıkılabilecek en fazla adet: ${selectedRemaining}.`);
+    setError('');
+    if (!allowShortage && parsed > selectedRemaining) {
+      setTriedToAdd(true);
       return;
     }
-    setError('');
     onAdd(selected, parsed);
-    setSelectedId('');
+    select(null);
     setQuantity('');
     setQuery('');
   };
@@ -94,7 +132,7 @@ export default function WarehouseStockPicker({
           className="form-control"
           placeholder="Ürün adı, stok kodu veya barkod ile ara…"
           value={query}
-          disabled={loading || stocks.length === 0}
+          disabled={loading || (stocks.length === 0 && !onSearchMissing)}
           onChange={(e) => setQuery(e.target.value)}
         />
         {query && (
@@ -141,16 +179,15 @@ export default function WarehouseStockPicker({
               <tbody>
                 {shown.map((s) => {
                   const remaining = availableFor(s);
-                  const isSelected = String(selectedId) === String(s.id);
+                  const isSelected = selectedKey === rowKey(s);
+                  const selectable = !locked && (allowShortage || canSelect(s));
                   return (
                     <tr
                       key={s.id}
                       className={isSelected ? 'table-primary' : undefined}
-                      style={{ cursor: remaining > 0 ? 'pointer' : 'not-allowed' }}
+                      style={{ cursor: selectable ? 'pointer' : 'not-allowed' }}
                       onClick={() => {
-                        if (remaining <= 0) return;
-                        setSelectedId(s.id);
-                        setError('');
+                        if (selectable && !isSelected) select(s);
                       }}
                     >
                       <td className="text-center">
@@ -158,12 +195,10 @@ export default function WarehouseStockPicker({
                           type="radio"
                           className="form-check-input"
                           name="stockPick"
+                          aria-label={s.product?.name || 'Ürün'}
                           checked={isSelected}
-                          disabled={remaining <= 0}
-                          onChange={() => {
-                            setSelectedId(s.id);
-                            setError('');
-                          }}
+                          disabled={!selectable}
+                          onChange={() => select(s)}
                         />
                       </td>
                       <td>
@@ -176,7 +211,9 @@ export default function WarehouseStockPicker({
                           className={`badge rounded-pill ${
                             remaining > 0
                               ? 'bg-success-subtle text-success-emphasis border border-success-subtle'
-                              : 'bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle'
+                              : remaining < 0
+                                ? 'bg-danger-subtle text-danger-emphasis border border-danger-subtle'
+                                : 'bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle'
                           }`}
                         >
                           {remaining}
@@ -201,10 +238,34 @@ export default function WarehouseStockPicker({
         </>
       )}
 
-      {error && (
-        <div className="alert alert-warning py-2 px-3 small mt-2 mb-0">
+      {onSearchMissing && !loading && (
+        <MissingProductSearch
+          key={`${warehouseId}-${query.trim()}`}
+          query={query.trim()}
+          onSearch={onSearchMissing}
+          selectedProductId={selected && selected === missingRow ? missingRow.product.id : null}
+          onSelect={(product) => select(unopenedRow(product, { id: warehouseId }))}
+          disabled={locked}
+        />
+      )}
+
+      {(error || exceeds) && (
+        <div className="alert alert-warning py-2 px-3 small mt-2 mb-0" role="alert">
           <i className="fas fa-triangle-exclamation me-1"></i>
-          {error}
+          {error || `Bu üründen çıkılabilecek en fazla adet: ${selectedRemaining}.`}
+          {exceeds && onShowReservations && selected.reservedQuantity > 0 && (
+            <>
+              {' '}
+              {selected.reservedQuantity} adet rezerve.{' '}
+              <button
+                type="button"
+                className="btn btn-link btn-sm p-0 align-baseline"
+                onClick={() => onShowReservations(selected)}
+              >
+                Rezerveyi kim tutuyor?
+              </button>
+            </>
+          )}
         </div>
       )}
 
@@ -223,11 +284,14 @@ export default function WarehouseStockPicker({
           </div>
         </div>
         <div className="col-6 col-sm-3">
-          <label className="form-label small mb-1">Adet</label>
+          <label className="form-label small mb-1" htmlFor="stock-pick-quantity">
+            Adet
+          </label>
           <input
+            id="stock-pick-quantity"
             type="number"
             min="1"
-            max={selectedRemaining || undefined}
+            max={allowShortage ? undefined : selectedRemaining || undefined}
             className="form-control form-control-sm"
             value={quantity}
             disabled={!selected}

@@ -1,6 +1,7 @@
 package com.warehouse.service;
 
 import com.warehouse.constants.NotificationMessages;
+import com.warehouse.dto.AcknowledgedShortage;
 import com.warehouse.dto.DeliveryReceiptDto;
 import com.warehouse.dto.NotificationRequest;
 import com.warehouse.dto.ServiceHandoverRequest;
@@ -11,11 +12,15 @@ import com.warehouse.enums.TransferStatus;
 import com.warehouse.exception.ErrorCode;
 import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.mapper.StockTransferMapper;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 
 /**
  * Depot exit: records the shipment, takes the stock down and issues the receipt as one act.
@@ -40,22 +45,43 @@ public class ServiceHandoverService {
     private final DeliveryReceiptService receiptService;
     private final StockTransferMapper transferMapper;
     private final NotificationService notificationService;
+    private final PaperSlipService paperSlips;
+    private final TransactionTemplate transactions;
 
     public ServiceHandoverService(StockTransferService transferService,
                                   DeliveryReceiptService receiptService,
                                   StockTransferMapper transferMapper,
-                                  NotificationService notificationService) {
+                                  NotificationService notificationService,
+                                  PaperSlipService paperSlips,
+                                  PlatformTransactionManager transactionManager) {
         this.transferService = transferService;
         this.receiptService = receiptService;
         this.transferMapper = transferMapper;
         this.notificationService = notificationService;
+        this.paperSlips = paperSlips;
+        this.transactions = new TransactionTemplate(transactionManager);
     }
 
-    @Transactional
+    /**
+     * İşlem anotasyonla değil burada açılıyor: aynı fişi o anda bir başkası da girdiyse kayıt
+     * veritabanı indeksinde durur ve ilk makbuzun bilgisi ancak o işlem kapandıktan sonra okunabilir.
+     */
     public Result handOver(ServiceHandoverRequest request, String username) {
+        try {
+            return transactions.execute(status -> createAndIssue(request, username));
+        } catch (DataIntegrityViolationException e) {
+            if (PaperSlipService.isDuplicateSlip(e)) {
+                paperSlips.requireUnused(request.getSourceWarehouseId(), request.getPaperSlipNo(), null);
+            }
+            throw e;
+        }
+    }
+
+    private Result createAndIssue(ServiceHandoverRequest request, String username) {
         StockTransfer transfer = transferService.createServiceHandover(request);
         DeliveryReceiptDto receipt = receiptService.issue(transfer.getId(), username,
                 com.warehouse.enums.DeliveryReceiptKind.SERVICE_HANDOVER);
+        ShortageNotice.of(transfer, receipt.getReceiptNo()).ifPresent(notificationService::create);
         return new Result(transferMapper.toDto(transfer), receipt);
     }
 
@@ -77,6 +103,7 @@ public class ServiceHandoverService {
                                             String receivedByName,
                                             LocalDateTime deliveredAt,
                                             String note,
+                                            List<AcknowledgedShortage> acknowledgedShortages,
                                             String username) {
         StockTransfer transfer = transferService.getTransferByIdOrThrow(transferId);
         if (transfer.getScheduledDeliveryAt() == null) {
@@ -110,8 +137,8 @@ public class ServiceHandoverService {
                     com.warehouse.enums.DeliveryReceiptKind.SERVICE_HANDOVER);
         }
 
-        StockTransfer completed = transferService.completeTransfer(transferId,
-                "Planlı teslimat tamamlandı — teslim alan: " + receivedByName.trim());
+        StockTransfer completed = transferService.completeScheduledDelivery(transferId,
+                "Planlı teslimat tamamlandı — teslim alan: " + receivedByName.trim(), acknowledgedShortages);
 
         DeliveryReceiptDto receipt = receiptService.confirmDelivery(transferId,
                 deliveredByName, receivedByName, when, note, username);
@@ -138,16 +165,30 @@ public class ServiceHandoverService {
     }
 
     /**
-     * Depo çıkış makbuzunun deposunu ve kalemlerini düzeltir.
+     * Depo çıkış makbuzunun deposunu, kalemlerini ve elle fiş numarasını düzeltir.
      *
      * <p>Stok farkı ile makbuz kaydı aynı işlemde: biri yazılıp diğeri patlarsa ya stok
      * düzelmiş ama makbuz eski kalemleri basıyor, ya da tersi — kâğıt ile kaydın
-     * ayrıştığı tam olarak o hâl.</p>
+     * ayrıştığı tam olarak o hâl. İşlem {@link #handOver} ile aynı sebeple burada açılıyor.</p>
      */
-    @Transactional
     public Result editContents(Long transferId,
                                com.warehouse.dto.HandoverContentsUpdateRequest request,
                                String username) {
+        try {
+            return transactions.execute(status -> correct(transferId, request, username));
+        } catch (DataIntegrityViolationException e) {
+            if (PaperSlipService.isDuplicateSlip(e)) {
+                String slipNo = request.getPaperSlipNo() != null ? request.getPaperSlipNo()
+                        : transferService.getTransferByIdOrThrow(transferId).getPaperSlipNo();
+                paperSlips.requireUnused(request.getSourceWarehouseId(), slipNo, transferId);
+            }
+            throw e;
+        }
+    }
+
+    private Result correct(Long transferId,
+                           com.warehouse.dto.HandoverContentsUpdateRequest request,
+                           String username) {
         DeliveryReceiptDto current = receiptService.findByTransfer(transferId);
         if (current == null || current.getKind() != com.warehouse.enums.DeliveryReceiptKind.SERVICE_HANDOVER) {
             // Teslimat makbuzlu sevkiyatın kalemi şoförün elindeki iki nüshada yazılı;

@@ -56,6 +56,9 @@ public class AuditServiceImpl implements AuditService {
             log.setProductName(metadata.getProductName());
             log.setProductSku(metadata.getProductSku());
             log.setQuantity(metadata.getQuantity());
+            log.setOldQuantity(metadata.getOldQuantity());
+            log.setNewQuantity(metadata.getNewQuantity());
+            log.setCorrection(metadata.isCorrection());
             log.setCustomerName(metadata.getCustomerName());
             log.setCustomerPhone(metadata.getCustomerPhone());
             log.setTransferId(metadata.getTransferId());

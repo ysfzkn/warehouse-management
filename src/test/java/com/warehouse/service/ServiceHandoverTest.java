@@ -11,6 +11,7 @@ import com.warehouse.enums.DeliveryReceiptKind;
 import com.warehouse.enums.TransferApprovalStatus;
 import com.warehouse.enums.TransferStatus;
 import com.warehouse.enums.TransferType;
+import com.warehouse.exception.StockShortageException;
 import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.repository.CategoryRepository;
 import com.warehouse.repository.ProductRepository;
@@ -541,14 +542,15 @@ class ServiceHandoverTest {
     }
 
     @Test
-    @DisplayName("Düzenleme stok yetmiyorsa hiçbir şeyi değiştirmeden reddedilir")
-    void editingBeyondAvailableStockIsRefused() {
+    @DisplayName("Düzenleme stok yetmiyorsa onay ister ve o zamana kadar hiçbir şeyi değiştirmez")
+    void editingBeyondAvailableStockAsksFirst() {
         var result = handoverService.handOver(request(5), "admin");
 
         assertThatThrownBy(() -> handoverService.editContents(
                 result.transfer().getId(), edit(warehouse.getId(), stock, 100), "admin"))
-                .isInstanceOf(WarehouseManagementException.class)
-                .hasMessageContaining("yeterli stok yok");
+                .isInstanceOf(StockShortageException.class);
+
+        assertThat(onHand(stock)).isEqualTo(35);
     }
 
     @Test

@@ -778,7 +778,7 @@ const StockSettingsModal = ({ stock, products = [], warehouses = [], onSuccess, 
                   <input
                     type="number"
                     min="0"
-                    max={stock.quantity}
+                    max={Math.max(stock.quantity, stock.consignedQuantity || 0)}
                     className="form-control form-control-lg"
                     id="consignedQuantity"
                     name="consignedQuantity"

@@ -1,6 +1,7 @@
 package com.warehouse.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -22,6 +23,10 @@ public class ErrorResponse {
      * Optional list of detailed messages (e.g. related entities blocking an operation).
      */
     private List<String> details;
+
+    /** Yalnızca eksik onayı istenirken dolu: stoğu yetmeyen satırlar. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private List<StockShortageDto> shortages;
 
     @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss")
     private LocalDateTime timestamp;

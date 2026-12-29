@@ -8,9 +8,12 @@ import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.config.PaymentProperties;
 import com.warehouse.repository.*;
 import com.warehouse.util.OrderStatusHistoryFactory;
+import com.warehouse.util.OrderStatusMachine;
 import com.warehouse.service.PaymentService;
 import com.warehouse.service.payment.PaymentGateway;
 import com.warehouse.service.payment.PaymentGatewayFactory;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -25,41 +28,41 @@ import java.util.*;
 public class PaymentServiceImpl implements PaymentService {
 
     private static final Logger logger = LoggerFactory.getLogger(PaymentServiceImpl.class);
+    private static final String RELEASE_PAYMENT_FAILED = "ödeme başarısız";
 
     private final PaymentTransactionRepository paymentRepo;
     private final OrderRepository orderRepo;
     private final OrderStatusHistoryRepository statusHistoryRepo;
-    private final StockRepository stockRepo;
     private final OrderItemRepository orderItemRepo;
     private final PaymentGatewayFactory gatewayFactory;
     private final PaymentProperties paymentProperties;
     private final PaymentGatewayConfigRepository gatewayConfigRepo;
     private final com.warehouse.service.CartService cartService;
-    private final StockEventRepository stockEventRepo;
+    private final com.warehouse.service.OrderAllocationService orderAllocations;
     private final com.warehouse.service.InvoiceService invoiceService;
     private final com.warehouse.service.notification.NotificationDispatchService notificationDispatchService;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final com.warehouse.service.SiteSettingService siteSettingService;
+    private final EntityManager entityManager;
 
     public PaymentServiceImpl(PaymentTransactionRepository paymentRepo,
                                OrderRepository orderRepo,
                                OrderStatusHistoryRepository statusHistoryRepo,
-                               StockRepository stockRepo,
                                OrderItemRepository orderItemRepo,
                                PaymentGatewayFactory gatewayFactory,
                                PaymentProperties paymentProperties,
                                PaymentGatewayConfigRepository gatewayConfigRepo,
                                com.warehouse.service.CartService cartService,
-                               StockEventRepository stockEventRepo,
+                               com.warehouse.service.OrderAllocationService orderAllocations,
                                com.warehouse.service.InvoiceService invoiceService,
                                com.warehouse.service.notification.NotificationDispatchService notificationDispatchService,
                                org.springframework.context.ApplicationEventPublisher eventPublisher,
-                               com.warehouse.service.SiteSettingService siteSettingService) {
+                               com.warehouse.service.SiteSettingService siteSettingService,
+                               EntityManager entityManager) {
         this.paymentRepo = paymentRepo;
         this.orderRepo = orderRepo;
-        this.stockEventRepo = stockEventRepo;
+        this.orderAllocations = orderAllocations;
         this.statusHistoryRepo = statusHistoryRepo;
-        this.stockRepo = stockRepo;
         this.orderItemRepo = orderItemRepo;
         this.gatewayFactory = gatewayFactory;
         this.paymentProperties = paymentProperties;
@@ -69,6 +72,7 @@ public class PaymentServiceImpl implements PaymentService {
         this.notificationDispatchService = notificationDispatchService;
         this.eventPublisher = eventPublisher;
         this.siteSettingService = siteSettingService;
+        this.entityManager = entityManager;
     }
 
     @Override
@@ -139,7 +143,7 @@ public class PaymentServiceImpl implements PaymentService {
             tx.setStatus(PaymentStatus.FAILED);
             tx.setErrorMessage(e.getMessage());
             paymentRepo.save(tx);
-            try { releaseOrderStock(order); }
+            try { orderAllocations.releaseRemaining(order, RELEASE_PAYMENT_FAILED); }
             catch (Exception se) { logger.warn("Stock release failed: {}", se.getMessage()); }
             OrderStatus oldStatus = order.getStatus();
             order.setStatus(OrderStatus.CANCELLED);
@@ -202,16 +206,9 @@ public class PaymentServiceImpl implements PaymentService {
             tx.setErrorCode(result.getErrorCode());
             tx.setErrorMessage(result.getErrorMessage());
 
-            try {
-                releaseOrderStock(order);
-            } catch (Exception e) {
-                logger.warn("Stock release failed for order {} during init failure: {}", orderId, e.getMessage());
-            }
-            OrderStatus oldStatus = order.getStatus();
-            order.setStatus(OrderStatus.CANCELLED);
-            orderRepo.save(order);
-            logStatusChange(order, oldStatus != null ? oldStatus.name() : "PENDING_PAYMENT",
-                    OrderStatus.CANCELLED.name(), "system",
+            // Another attempt may have paid the order while this gateway was answering.
+            entityManager.refresh(order, LockModeType.PESSIMISTIC_WRITE);
+            cancelIfAwaitingPayment(order,
                     "Ödeme başlatılamadı: " + (result.getErrorMessage() != null ? result.getErrorMessage() : "bilinmeyen hata"));
             logger.warn("Payment init failed: orderId={}, txId={}, provider={}, error={}",
                     orderId, tx.getId(), provider, result.getErrorMessage());
@@ -259,33 +256,27 @@ public class PaymentServiceImpl implements PaymentService {
         //   - A PAID order should not be set to PAID again (bloats the audit log)
         //   - OrderPaidEvent should not be published again (duplicate invoice/email/stock movement)
         //   - The customer should not receive another confirmation email
-        if (tx.getStatus() == PaymentStatus.SUCCESS) {
-            logger.info("Idempotent callback hit (already SUCCESS): txId={}, token={}", tx.getId(), token);
-            return PaymentCallbackResult.builder()
-                    .success(true)
-                    .token(token)
-                    .paymentId(tx.getProviderPaymentId())
-                    .paidPrice(tx.getPaidAmount())
-                    .threeDSecure(tx.isThreeDSecure())
-                    .cardLastFour(tx.getCardLastFour())
-                    .cardType(tx.getCardType())
-                    .build();
-        }
-        if (tx.getStatus() == PaymentStatus.FAILED || tx.getStatus() == PaymentStatus.REFUNDED) {
-            logger.info("Idempotent callback hit (terminal {}): txId={}, token={}",
-                    tx.getStatus(), tx.getId(), token);
-            return PaymentCallbackResult.builder()
-                    .success(false)
-                    .token(token)
-                    .errorCode(tx.getErrorCode())
-                    .errorMessage(tx.getErrorMessage())
-                    .build();
-        }
+        Optional<PaymentCallbackResult> alreadySettled = settledResult(tx);
+        if (alreadySettled.isPresent()) return alreadySettled.get();
 
         PaymentGateway gateway = gatewayFactory.getGateway(tx.getPaymentProvider());
         PaymentCallbackResult result = gateway.handleCallback(params);
 
-        Order order = tx.getOrder();
+        // Locked only after the gateway has answered, and read fresh: the timeout job may have
+        // cancelled the order while we were waiting.
+        Order order = orderRepo.findByIdForUpdate(tx.getOrder().getId())
+            .orElseThrow(() -> new WarehouseManagementException(ErrorCode.ORDER_NOT_FOUND));
+
+        // The same payment may have been answered, or timed out, while the gateway was replying.
+        entityManager.refresh(tx);
+        alreadySettled = settledResult(tx);
+        if (alreadySettled.isPresent()) {
+            if (result.isSuccess() && !alreadySettled.get().isSuccess()) {
+                logger.error("Gateway reports success for a payment already closed as {}: txId={}, orderId={}, paid={} - refund decision needed",
+                        tx.getStatus(), tx.getId(), order.getId(), result.getPaidPrice());
+            }
+            return alreadySettled.get();
+        }
 
         // Dynamic provider name — for logs + events (was previously hardcoded "iyzico")
         final String providerName = tx.getPaymentProvider() != null
@@ -293,20 +284,6 @@ public class PaymentServiceImpl implements PaymentService {
                 : "unknown";
 
         if (result.isSuccess()) {
-            // Handle late callback (after timeout cleanup)
-            if (tx.getStatus() == PaymentStatus.TIMEOUT) {
-                logger.warn("Late callback received for timed-out payment txId={}, attempting re-reservation", tx.getId());
-                boolean canReReserve = tryReReserveStock(order);
-                if (!canReReserve) {
-                    logger.error("Cannot re-reserve stock for late callback txId={}, initiating refund", tx.getId());
-                    tx.setStatus(PaymentStatus.FAILED);
-                    tx.setErrorMessage("Stok tukendi, otomatik iade baslatildi");
-                    paymentRepo.save(tx);
-                    // Auto-refund would happen here via gateway.refund()
-                    return result;
-                }
-            }
-
             // Verify payment amount matches order total — BLOCK if mismatch
             if (result.getPaidPrice() != null && order.getGrandTotal() != null) {
                 BigDecimal diff = result.getPaidPrice().subtract(order.getGrandTotal()).abs();
@@ -321,7 +298,24 @@ public class PaymentServiceImpl implements PaymentService {
                 }
             }
 
-            tx.setStatus(PaymentStatus.SUCCESS);
+            // Handle late callback (after timeout cleanup). Checked after the amount: a rejected
+            // payment must not leave goods reserved for a cancelled order. An order cancelled
+            // after it was paid stays cancelled: this money is an extra charge, not its payment.
+            boolean paidLate = order.getStatus() == OrderStatus.CANCELLED
+                    && !paymentRepo.existsByOrderIdAndStatusIn(order.getId(), COLLECTED);
+            if (paidLate) {
+                logger.warn("Late callback received for a cancelled order, txId={}, attempting re-reservation", tx.getId());
+                boolean canReReserve = orderAllocations.reserveAgain(order);
+                if (!canReReserve) {
+                    logger.error("Cannot re-reserve stock for late callback txId={}, initiating refund", tx.getId());
+                    tx.setStatus(PaymentStatus.FAILED);
+                    tx.setErrorMessage("Stok tukendi, otomatik iade baslatildi");
+                    paymentRepo.save(tx);
+                    // Auto-refund would happen here via gateway.refund()
+                    return result;
+                }
+            }
+
             tx.setPaidAt(LocalDateTime.now());
             tx.setPaidAmount(result.getPaidPrice());
             tx.setProviderPaymentId(result.getPaymentId());
@@ -332,47 +326,18 @@ public class PaymentServiceImpl implements PaymentService {
             tx.setCardFamily(result.getCardFamily());
             tx.setThreeDSecure(result.isThreeDSecure());
 
-            order.setStatus(OrderStatus.PAID);
-            orderRepo.save(order);
-            logStatusChange(order, OrderStatus.PENDING_PAYMENT.name(), OrderStatus.PAID.name(),
-                    "system", providerName + " ödeme başarılı");
-
-            logger.info("Payment successful: txId={}, orderId={}, provider={}",
-                    tx.getId(), order.getId(), providerName);
-
-            // Publish the OrderPaid event — for automatic invoice issuance (async, AFTER_COMMIT)
-            // and to trigger the other subscribers (notification, shipment, etc.).
-            // The synchronous invoice call was blocking the transaction; with an event-driven
-            // architecture, the checkout response time drops + behaves fail-soft.
-            eventPublisher.publishEvent(new com.warehouse.event.OrderPaidEvent(
-                    this, order.getId(), order.getOrderNumber(), providerName));
-
-            // Send order confirmation notification (email + SMS) — sync (critical notification)
-            try {
-                notificationDispatchService.notifyOrderConfirmed(order.getCustomer(), order.getOrderNumber());
-            } catch (Exception e) {
-                logger.warn("Sipariş onay bildirimi gönderilemedi (sipariş {}): {}", order.getOrderNumber(), e.getMessage());
-            }
-
-            // Clear cart after successful payment
-            try {
-                if (order.getCustomer() != null) {
-                    cartService.clearCart(order.getCustomer().getId(), null);
-                }
-            } catch (Exception e) {
-                logger.warn("Cart clear failed after payment success: {}", e.getMessage());
+            if (paidLate || order.getStatus() == OrderStatus.PENDING_PAYMENT) {
+                tx.setStatus(PaymentStatus.SUCCESS);
+                markOrderPaid(order, tx, providerName);
+            } else {
+                keepForRefundDecision(order, tx);
             }
         } else {
             tx.setStatus(PaymentStatus.FAILED);
             tx.setErrorCode(result.getErrorCode());
             tx.setErrorMessage(result.getErrorMessage());
 
-            // Release reserved stock
-            releaseOrderStock(order);
-
-            order.setStatus(OrderStatus.CANCELLED);
-            orderRepo.save(order);
-            logStatusChange(order, OrderStatus.PENDING_PAYMENT.name(), OrderStatus.CANCELLED.name(), "system", "Ödeme başarısız: " + result.getErrorMessage());
+            cancelIfAwaitingPayment(order, "Ödeme başarısız: " + result.getErrorMessage());
 
             logger.warn("Payment failed: txId={}, error={}", tx.getId(), result.getErrorMessage());
         }
@@ -383,6 +348,98 @@ public class PaymentServiceImpl implements PaymentService {
         paymentRepo.save(tx);
 
         return result;
+    }
+
+    /** Payments that paid for their order, whether or not the money was refunded later. */
+    private static final Set<PaymentStatus> COLLECTED =
+            Set.of(PaymentStatus.SUCCESS, PaymentStatus.PARTIAL_REFUNDED, PaymentStatus.REFUNDED);
+
+    /** The answer for a payment that is already closed; empty while it can still be paid. */
+    private Optional<PaymentCallbackResult> settledResult(PaymentTransaction tx) {
+        return switch (tx.getStatus()) {
+            case SUCCESS, REFUND_PENDING, PARTIAL_REFUNDED -> {
+                logger.info("Idempotent callback hit (already {}): txId={}", tx.getStatus(), tx.getId());
+                yield Optional.of(PaymentCallbackResult.builder()
+                        .success(true)
+                        .token(tx.getToken())
+                        .paymentId(tx.getProviderPaymentId())
+                        .paidPrice(tx.getPaidAmount())
+                        .threeDSecure(tx.isThreeDSecure())
+                        .cardLastFour(tx.getCardLastFour())
+                        .cardType(tx.getCardType())
+                        .build());
+            }
+            case FAILED, REFUNDED -> {
+                logger.info("Idempotent callback hit (terminal {}): txId={}", tx.getStatus(), tx.getId());
+                yield Optional.of(PaymentCallbackResult.builder()
+                        .success(false)
+                        .token(tx.getToken())
+                        .errorCode(tx.getErrorCode())
+                        .errorMessage(tx.getErrorMessage())
+                        .build());
+            }
+            case INITIATED, PROCESSING, TIMEOUT -> Optional.empty();
+        };
+    }
+
+    private void markOrderPaid(Order order, PaymentTransaction tx, String providerName) {
+        OrderStatus oldStatus = order.getStatus();
+        order.setStatus(OrderStatus.PAID);
+        orderRepo.save(order);
+        logStatusChange(order, oldStatus.name(), OrderStatus.PAID.name(),
+                "system", providerName + " ödeme başarılı");
+
+        logger.info("Payment successful: txId={}, orderId={}, provider={}",
+                tx.getId(), order.getId(), providerName);
+
+        // Publish the OrderPaid event — for automatic invoice issuance (async, AFTER_COMMIT)
+        // and to trigger the other subscribers (notification, shipment, etc.).
+        // The synchronous invoice call was blocking the transaction; with an event-driven
+        // architecture, the checkout response time drops + behaves fail-soft.
+        eventPublisher.publishEvent(new com.warehouse.event.OrderPaidEvent(
+                this, order.getId(), order.getOrderNumber(), providerName));
+
+        // Send order confirmation notification (email + SMS) — sync (critical notification)
+        try {
+            notificationDispatchService.notifyOrderConfirmed(order.getCustomer(), order.getOrderNumber());
+        } catch (Exception e) {
+            logger.warn("Sipariş onay bildirimi gönderilemedi (sipariş {}): {}", order.getOrderNumber(), e.getMessage());
+        }
+
+        // Clear cart after successful payment
+        try {
+            if (order.getCustomer() != null) {
+                cartService.clearCart(order.getCustomer().getId(), null);
+            }
+        } catch (Exception e) {
+            logger.warn("Cart clear failed after payment success: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * The provider took money for an order that was not waiting for it, usually a second attempt
+     * for an order already paid, even if it was cancelled since. The order keeps its
+     * status. The payment is not SUCCESS: a refund of the order looks up its single successful
+     * payment.
+     */
+    private void keepForRefundDecision(Order order, PaymentTransaction tx) {
+        tx.setStatus(PaymentStatus.REFUND_PENDING);
+        tx.setErrorMessage("Sipariş ödeme beklemiyordu (" + OrderStatusMachine.getLabel(order.getStatus())
+                + "); tahsil edilen tutar için iade kararı gerekiyor");
+        logger.error("Payment received for an order in status {}: orderId={}, txId={}, paid={} - refund decision needed",
+                order.getStatus(), order.getId(), tx.getId(), tx.getPaidAmount());
+    }
+
+    /** Frees the stock and cancels, unless the order moved on. The order must be locked and fresh. */
+    private void cancelIfAwaitingPayment(Order order, String note) {
+        if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
+            logger.warn("Payment failed but order {} is {}, left as is", order.getId(), order.getStatus());
+            return;
+        }
+        orderAllocations.releaseRemaining(order, RELEASE_PAYMENT_FAILED);
+        order.setStatus(OrderStatus.CANCELLED);
+        orderRepo.save(order);
+        logStatusChange(order, OrderStatus.PENDING_PAYMENT.name(), OrderStatus.CANCELLED.name(), "system", note);
     }
 
     /** Allowed amount tolerance for bank transfer confirmation (to account for bank swift fee differences). */
@@ -506,8 +563,7 @@ public class PaymentServiceImpl implements PaymentService {
         });
 
         // Release the stock reservation
-        try { releaseOrderStock(order); }
-        catch (Exception e) { logger.warn("Stock release failed: {}", e.getMessage()); }
+        orderAllocations.releaseRemaining(order, "havale reddedildi");
 
         OrderStatus oldStatus = order.getStatus();
         order.setStatus(OrderStatus.CANCELLED);
@@ -748,123 +804,6 @@ public class PaymentServiceImpl implements PaymentService {
             .billingAddress(billingAddr != null ? (String) billingAddr.getOrDefault("addressLine", "") : "")
             .basketItems(basketItems)
             .build();
-    }
-
-    private void releaseOrderStock(Order order) {
-        List<OrderItem> items = orderItemRepo.findByOrderId(order.getId());
-        for (OrderItem item : items) {
-            List<Map<String, Object>> members = reservedMembersOf(item);
-            if (members != null) {
-                // Bundle: release each member allocation recorded at checkout.
-                for (Map<String, Object> alloc : members) {
-                    releaseStockUnits(toLong(alloc.get("stockId")), toInt(alloc.get("quantity")),
-                            toLong(alloc.get("productId")), order);
-                }
-            } else if (item.getStockId() != null) {
-                Long pid = item.getProduct() != null ? item.getProduct().getId() : null;
-                releaseStockUnits(item.getStockId(), item.getQuantity(), pid, order);
-            }
-        }
-    }
-
-    private void releaseStockUnits(Long stockId, int quantity, Long productId, Order order) {
-        if (stockId == null || quantity <= 0) return;
-        stockRepo.findByIdForUpdate(stockId).ifPresent(stock -> {
-            int oldReserved = stock.getReservedQuantity();
-            stock.setReservedQuantity(Math.max(0, oldReserved - quantity));
-            stockRepo.save(stock);
-
-            StockEvent event = new StockEvent();
-            event.setStockId(stock.getId());
-            event.setProductId(productId);
-            event.setEventType(StockEventType.RELEASED);
-            event.setOldValue(oldReserved);
-            event.setNewValue(stock.getReservedQuantity());
-            event.setSource(StockEventSource.ORDER);
-            event.setSourceDetail("Sipariş #" + order.getOrderNumber() + " ödeme başarısız — stok serbest (" + quantity + " adet)");
-            event.setOrderNumber(order.getOrderNumber());
-            stockEventRepo.save(event);
-        });
-    }
-
-    /** Member reservation allocations for a bundle order item (null for simple products). */
-    @SuppressWarnings("unchecked")
-    private List<Map<String, Object>> reservedMembersOf(OrderItem item) {
-        Map<String, Object> snap = item.getProductSnapshot();
-        if (snap != null && Boolean.TRUE.equals(snap.get("isBundle")) && snap.get("reservedMembers") instanceof List<?> l) {
-            return (List<Map<String, Object>>) (List<?>) l;
-        }
-        return null;
-    }
-
-    /** Aggregate the units needed per member product across a bundle's allocations. */
-    private Map<Long, Integer> bundleMemberNeeds(List<Map<String, Object>> members) {
-        Map<Long, Integer> need = new java.util.LinkedHashMap<>();
-        for (Map<String, Object> a : members) {
-            Long pid = toLong(a.get("productId"));
-            if (pid != null) need.merge(pid, toInt(a.get("quantity")), Integer::sum);
-        }
-        return need;
-    }
-
-    private static Long toLong(Object v) {
-        if (v instanceof Number n) return n.longValue();
-        try { return v != null ? Long.parseLong(v.toString().trim()) : null; } catch (NumberFormatException e) { return null; }
-    }
-
-    private static int toInt(Object v) {
-        if (v instanceof Number n) return n.intValue();
-        try { return v != null ? Integer.parseInt(v.toString().trim()) : 0; } catch (NumberFormatException e) { return 0; }
-    }
-
-    private boolean tryReReserveStock(Order order) {
-        try {
-            List<OrderItem> items = orderItemRepo.findByOrderId(order.getId());
-            // Availability check (bundles check each member; simple products check themselves)
-            for (OrderItem item : items) {
-                List<Map<String, Object>> members = reservedMembersOf(item);
-                if (members != null) {
-                    for (Map.Entry<Long, Integer> need : bundleMemberNeeds(members).entrySet()) {
-                        if (sumAvailable(need.getKey()) < need.getValue()) return false;
-                    }
-                } else {
-                    if (sumAvailable(item.getProduct().getId()) < item.getQuantity()) return false;
-                }
-            }
-            // Re-reserve
-            for (OrderItem item : items) {
-                List<Map<String, Object>> members = reservedMembersOf(item);
-                if (members != null) {
-                    for (Map.Entry<Long, Integer> need : bundleMemberNeeds(members).entrySet()) {
-                        reReserveUnits(need.getKey(), need.getValue());
-                    }
-                } else {
-                    reReserveUnits(item.getProduct().getId(), item.getQuantity());
-                }
-            }
-            return true;
-        } catch (Exception e) {
-            logger.error("Re-reservation failed: {}", e.getMessage());
-            return false;
-        }
-    }
-
-    private int sumAvailable(Long productId) {
-        return stockRepo.findAvailableByProductForUpdate(productId).stream()
-                .mapToInt(Stock::getAvailableQuantity).sum();
-    }
-
-    private void reReserveUnits(Long productId, int needed) {
-        int remaining = needed;
-        for (Stock stock : stockRepo.findAvailableByProductForUpdate(productId)) {
-            int avail = stock.getAvailableQuantity();
-            if (avail <= 0) continue;
-            int toReserve = Math.min(remaining, avail);
-            stock.setReservedQuantity(stock.getReservedQuantity() + toReserve);
-            stockRepo.save(stock);
-            remaining -= toReserve;
-            if (remaining <= 0) break;
-        }
     }
 
     private void logStatusChange(Order order, String oldStatus, String newStatus, String changedBy, String note) {

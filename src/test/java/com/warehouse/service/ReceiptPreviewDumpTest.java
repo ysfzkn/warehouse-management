@@ -395,7 +395,7 @@ class ReceiptPreviewDumpTest {
 
         // Ve teslimat kapandıktan sonraki hâli: aynı numara, artık gerçekleşen tarihle.
         handoverService.completeScheduledDelivery(transferId, "Mehmet Güneş",
-                "Ayşe Gültekin", LocalDateTime.now(), "Eksiksiz teslim alındı.", "yusuf");
+                "Ayşe Gültekin", LocalDateTime.now(), "Eksiksiz teslim alındı.", null, "yusuf");
         receiptService.issue(transferId, "yusuf");
 
         byte[] delivered = receiptService.renderPdf(transferId, "yusuf");

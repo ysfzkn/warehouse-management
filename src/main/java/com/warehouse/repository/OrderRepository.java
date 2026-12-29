@@ -27,6 +27,10 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     Optional<Order> findByIdForUpdate(@Param("id") Long id);
 
+    /** Siparişin veritabanındaki durumu; işlemde önceden okunmuş nesne bayat kalmış olabilir. */
+    @Query("SELECT o.status FROM Order o WHERE o.id = :id")
+    Optional<OrderStatus> findStatusById(@Param("id") Long id);
+
     /** Looks up an Order by the shipment id received via the cargo webhook. */
     Optional<Order> findByCargoProviderShipmentId(String cargoProviderShipmentId);
 
@@ -77,6 +81,31 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
 
     @Query("SELECT o FROM Order o LEFT JOIN FETCH o.customer WHERE o.id = :id")
     Optional<Order> findByIdWithCustomer(@Param("id") Long id);
+
+    @Query("SELECT o FROM Order o LEFT JOIN FETCH o.customer WHERE o.id IN :ids")
+    List<Order> findAllWithCustomerByIds(@Param("ids") java.util.Collection<Long> ids);
+
+    /**
+     * Bu ürünlerden malı teslimle çıkmış siparişler. Pay kaydından önce teslim edilenler kalemin
+     * ürünüyle bulunur. Teslim edilmiş siparişler birikerek arttığı için yalnızca sıralamaya
+     * gereken sütunlar okunur.
+     */
+    @Query("SELECT o.id AS id, o.createdAt AS createdAt, c.phone AS customerPhone, "
+        + "o.shippingAddressSnapshot AS shippingAddress FROM Order o LEFT JOIN o.customer c "
+        + "WHERE o.status = com.warehouse.enums.OrderStatus.DELIVERED AND ("
+        + "EXISTS (SELECT a.id FROM OrderStockAllocation a WHERE a.orderItem.order = o "
+        + "AND a.productId IN :productIds AND a.quantity > a.releasedQuantity) "
+        + "OR EXISTS (SELECT i.id FROM OrderItem i WHERE i.order = o AND i.product.id IN :productIds "
+        + "AND i.stockId IS NOT NULL "
+        + "AND NOT EXISTS (SELECT b.id FROM OrderStockAllocation b WHERE b.orderItem = i)))")
+    List<DeliveredOrder> findDeliveredWithProducts(@Param("productIds") java.util.Collection<Long> productIds);
+
+    interface DeliveredOrder {
+        Long getId();
+        LocalDateTime getCreatedAt();
+        String getCustomerPhone();
+        java.util.Map<String, Object> getShippingAddress();
+    }
 
     @Query("SELECT o FROM Order o LEFT JOIN FETCH o.customer")
     Page<Order> findAllWithCustomer(Pageable pageable);

@@ -59,6 +59,7 @@ class CargoApiServiceTrackingTest {
     @Mock private CargoPackagePlanner packagePlanner;
     @Mock private KargonomiGeoLookupService geoLookup;
     @Mock private com.warehouse.repository.WarehouseRepository warehouseRepository;
+    @Mock private jakarta.persistence.EntityManager entityManager;
 
     private CargoApiService service;
 
@@ -68,7 +69,7 @@ class CargoApiServiceTrackingTest {
                 cargoProviderRepository, statusHistoryRepository, orderDeliveryService,
                 notificationDispatchService, notificationService,
                 eventLedger, outboxService, packagePlanner, geoLookup, warehouseRepository,
-                new CargoSenderProfile(settingService));
+                new CargoSenderProfile(settingService), entityManager);
     }
 
     private Order shippedOrder() {

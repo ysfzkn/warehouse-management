@@ -292,7 +292,7 @@ public class StoreProductController {
         int totalAvailable = 0;
         try {
             List<Stock> stocks = stockService.getStocksByProduct(product.getId());
-            totalAvailable = stocks.stream().mapToInt(Stock::getAvailableQuantity).sum();
+            totalAvailable = stocks.stream().mapToInt(Stock::sellableQuantity).sum();
         } catch (Exception ignored) {}
         Double avgRating = null;
         long reviewCount = 0;
@@ -571,7 +571,7 @@ public class StoreProductController {
     private int memberAvailable(Long productId) {
         try {
             return stockService.getStocksByProduct(productId).stream()
-                .mapToInt(Stock::getAvailableQuantity).sum();
+                .mapToInt(Stock::sellableQuantity).sum();
         } catch (Exception e) {
             return 0;
         }

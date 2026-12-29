@@ -28,6 +28,7 @@ import com.warehouse.security.SignedUrlService;
 import com.warehouse.security.UploadValidator;
 import com.warehouse.service.AuditService;
 import com.warehouse.service.DeliveryReceiptService;
+import com.warehouse.service.LinkedOrderProgressService;
 import com.warehouse.service.PhotoStorageService;
 import com.warehouse.service.SiteSettingService;
 import com.warehouse.service.receipt.ReceiptPdfRenderer;
@@ -91,6 +92,7 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
     private final SpringTemplateEngine templateEngine;
     private final ReceiptPdfRenderer pdfRenderer;
     private final AuditService auditService;
+    private final LinkedOrderProgressService linkedOrders;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public DeliveryReceiptServiceImpl(DeliveryReceiptRepository receiptRepository,
@@ -101,7 +103,8 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
                                       SiteSettingService siteSettingService,
                                       SpringTemplateEngine templateEngine,
                                       ReceiptPdfRenderer pdfRenderer,
-                                      AuditService auditService) {
+                                      AuditService auditService,
+                                      LinkedOrderProgressService linkedOrders) {
         this.receiptRepository = receiptRepository;
         this.attachmentRepository = attachmentRepository;
         this.revisionRepository = revisionRepository;
@@ -111,6 +114,7 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
         this.templateEngine = templateEngine;
         this.pdfRenderer = pdfRenderer;
         this.auditService = auditService;
+        this.linkedOrders = linkedOrders;
     }
 
     // ─────────────────────────────── Issue ───────────────────────────────
@@ -223,6 +227,7 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
         }
 
         receipt.setOrderNumber(transfer.getOrderNumber());
+        receipt.setPaperSlipNo(transfer.getPaperSlipNo());
         receipt.setHandoverToName(transfer.getHandoverToName());
         receipt.setHandoverToPhone(transfer.getHandoverToPhone());
         receipt.setHandedOverByName(transfer.getHandedOverBy());
@@ -518,6 +523,7 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
                     "Teslim tarihi ileri bir tarih olamaz.");
         }
 
+        linkedOrders.lockOrderOf(transfer);
         receipt.setReceivedByName(receivedByName.trim());
         if (deliveredByName != null && !deliveredByName.isBlank()) {
             receipt.setDeliveredByName(deliveredByName.trim());
@@ -528,6 +534,7 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
         receipt.setConfirmedBy(username);
         receipt.setStatus(DeliveryReceiptStatus.DELIVERED);
         receipt = receiptRepository.save(receipt);
+        linkedOrders.afterDeliveryConfirmed(transfer);
 
         auditService.log(AuditAction.RECEIPT_DELIVERY_CONFIRM,
                 DomainEntityType.StockTransfer.name(), transferId, username,
@@ -681,11 +688,13 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
         // "Önce", sevkiyatın değil makbuzun o ana kadarki hâli: elde dolaşan kâğıtta yazan bu.
         String warehouseBefore = receipt.getSourceWarehouseName();
         String itemsBefore = receipt.getItemsJson();
-        // Yalnızca düzeltilen iki alan yenileniyor, tam anlık görüntü değil: taraflar, müşteri
+        String slipBefore = receipt.getPaperSlipNo();
+        // Yalnızca düzeltilen alanlar yenileniyor, tam anlık görüntü değil: taraflar, müşteri
         // ve tarih kâğıdın imzalandığı andaki hâliyle kalmalı.
         receipt.setSourceWarehouseName(
                 transfer.getSourceWarehouse() != null ? transfer.getSourceWarehouse().getName() : null);
         receipt.setItemsJson(serialiseItems(transfer));
+        receipt.setPaperSlipNo(transfer.getPaperSlipNo());
         receipt.setRevision(receipt.getRevision() == null ? 2 : receipt.getRevision() + 1);
         LocalDateTime now = LocalDateTime.now();
         receipt.setEditCount((receipt.getEditCount() == null ? 0 : receipt.getEditCount()) + 1);
@@ -701,6 +710,8 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
         entry.setReason(trim(reason == null ? "" : reason.trim(), 300));
         entry.setSourceWarehouseBefore(warehouseBefore);
         entry.setSourceWarehouseAfter(receipt.getSourceWarehouseName());
+        entry.setPaperSlipBefore(slipBefore);
+        entry.setPaperSlipAfter(receipt.getPaperSlipNo());
         entry.setItemsBeforeJson(itemsBefore == null ? "[]" : itemsBefore);
         entry.setItemsAfterJson(receipt.getItemsJson());
         revisionRepository.save(entry);
@@ -730,6 +741,8 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
                         .reason(entry.getReason())
                         .sourceWarehouseBefore(entry.getSourceWarehouseBefore())
                         .sourceWarehouseAfter(entry.getSourceWarehouseAfter())
+                        .paperSlipBefore(entry.getPaperSlipBefore())
+                        .paperSlipAfter(entry.getPaperSlipAfter())
                         .itemsBefore(parseItems(entry.getItemsBeforeJson(), receipt.getReceiptNo()))
                         .itemsAfter(parseItems(entry.getItemsAfterJson(), receipt.getReceiptNo()))
                         .build())
@@ -1060,6 +1073,7 @@ public class DeliveryReceiptServiceImpl implements DeliveryReceiptService {
                 .customerPhone(receipt.getCustomerPhone())
                 .customerAddress(receipt.getCustomerAddress())
                 .orderNumber(receipt.getOrderNumber())
+                .paperSlipNo(receipt.getPaperSlipNo())
                 .driverName(receipt.getDriverName())
                 .driverPhone(receipt.getDriverPhone())
                 .vehiclePlate(receipt.getVehiclePlate())

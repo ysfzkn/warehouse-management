@@ -21,17 +21,18 @@ import static org.mockito.Mockito.*;
 class BankTransferExpiryJobTest {
 
     @Mock private OrderRepository orderRepo;
-    @Mock private OrderItemRepository orderItemRepo;
     @Mock private PaymentTransactionRepository paymentRepo;
     @Mock private OrderStatusHistoryRepository statusHistoryRepo;
-    @Mock private StockRepository stockRepo;
+    @Mock private com.warehouse.service.OrderAllocationService orderAllocations;
     @Mock private com.warehouse.service.CouponService couponService;
+    @Mock private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     private BankTransferExpiryJob job;
 
     @BeforeEach
     void setUp() {
-        job = new BankTransferExpiryJob(orderRepo, orderItemRepo, paymentRepo, statusHistoryRepo, stockRepo, couponService);
+        job = new BankTransferExpiryJob(orderRepo, paymentRepo, statusHistoryRepo, orderAllocations, couponService,
+            transactionManager);
     }
 
     @Test
@@ -49,7 +50,6 @@ class BankTransferExpiryJobTest {
             .thenReturn(List.of(order));
         // Job her order'ı pessimistic lock ile yeniden çekiyor (findByIdForUpdate)
         when(orderRepo.findByIdForUpdate(order.getId())).thenReturn(Optional.of(order));
-        when(orderItemRepo.findByOrderId(order.getId())).thenReturn(List.of());
         when(paymentRepo.findByOrderIdAndStatus(order.getId(), PaymentStatus.INITIATED)).thenReturn(Optional.of(tx));
         when(orderRepo.save(any())).thenReturn(order);
 

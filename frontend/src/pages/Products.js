@@ -616,7 +616,9 @@ const Products = () => {
   };
 
   const getTotalStockQuantity = (product) => {
-    return product.stocks ? product.stocks.reduce((total, stock) => total + stock.quantity, 0) : 0;
+    return product.stocks
+      ? product.stocks.reduce((total, stock) => total + Math.max(0, stock.quantity), 0)
+      : 0;
   };
 
   const getLowStockCount = (product) => {
