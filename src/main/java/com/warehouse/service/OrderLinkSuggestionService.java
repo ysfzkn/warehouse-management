@@ -10,6 +10,8 @@ import com.warehouse.entity.Warehouse;
 import com.warehouse.enums.OrderStatus;
 import com.warehouse.repository.OrderRepository;
 import com.warehouse.repository.ProductRepository;
+import com.warehouse.repository.StockTransferItemRepository;
+import com.warehouse.repository.StockTransferItemRepository.WrittenForOrder;
 import com.warehouse.repository.WarehouseRepository;
 import com.warehouse.service.OrderAllocationService.LinkableUnits;
 import com.warehouse.util.TurkishText;
@@ -25,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -43,6 +46,9 @@ public class OrderLinkSuggestionService {
 
     /** Açık ve teslim edilmiş siparişlere ayrı ayrı uygulanır; ortak sınırda biri öbürünü gizlerdi. */
     private static final int MAX_SUGGESTIONS = 20;
+
+    /** Açıklamada adı geçen makbuz; sürekli müşteride onlarcası birikir. */
+    private static final int MAX_NAMED_RECEIPTS = 5;
 
     /** Malını hâlâ bekleyen siparişler. Ödemesi beklenen de görünür ama bağlanamaz. */
     private static final Set<OrderStatus> OPEN = EnumSet.of(
@@ -71,13 +77,16 @@ public class OrderLinkSuggestionService {
     private final OrderRepository orders;
     private final ProductRepository products;
     private final WarehouseRepository warehouses;
+    private final StockTransferItemRepository shipmentItems;
 
     public OrderLinkSuggestionService(OrderAllocationService orderAllocations, OrderRepository orders,
-                                      ProductRepository products, WarehouseRepository warehouses) {
+                                      ProductRepository products, WarehouseRepository warehouses,
+                                      StockTransferItemRepository shipmentItems) {
         this.orderAllocations = orderAllocations;
         this.orders = orders;
         this.products = products;
         this.warehouses = warehouses;
+        this.shipmentItems = shipmentItems;
     }
 
     private record Candidate(Long orderId, boolean phoneMatches, LocalDateTime createdAt,
@@ -91,6 +100,9 @@ public class OrderLinkSuggestionService {
     /**
      * Önce telefonu eşleşenler, her grupta önce açık siparişler eskiden yeniye, sonra istenirse
      * teslim edilmişler yeniden eskiye. Her türden en çok {@value #MAX_SUGGESTIONS} tane döner.
+     *
+     * <p>Elle fişte, telefonu eşleşen ama malı başka makbuzda yazılı siparişler de nedeniyle görünür:
+     * görünmeselerdi fiş ayrı bir çıkış sanılır, aynı mal stoktan ikinci kez düşerdi.</p>
      */
     public List<OrderLinkSuggestionDto> suggest(OrderLinkSuggestionRequest request) {
         String phone = request.getCustomerPhone();
@@ -105,8 +117,28 @@ public class OrderLinkSuggestionService {
         List<Candidate> found = new ArrayList<>(awaiting.stream()
             .sorted(MATCHING_THEN_OLDEST).limit(MAX_SUGGESTIONS).toList());
         if (request.isIncludeDelivered()) found.addAll(deliveredCandidates(productIds, phone));
-        // Sıralama kararlıdır: aynı grupta açık siparişler önde, iki listenin kendi sırası korunur.
-        return toSuggestions(found.stream().sorted(MATCHING_FIRST).toList());
+        List<OrderLinkSuggestionDto> result = new ArrayList<>(toSuggestions(found));
+        if (request.isIncludeDelivered()) {
+            result.addAll(writtenOrders(productIds, phone,
+                found.stream().map(Candidate::orderId).collect(Collectors.toSet())));
+        }
+        // Sıralama kararlıdır: aynı grupta açık siparişler önde, listelerin kendi sırası korunur.
+        result.sort(Comparator.comparing(OrderLinkSuggestionDto::phoneMatches).reversed());
+        return result;
+    }
+
+    /** Telefonu eşleşen, bağlanacak adedi kalmamış ve malı fişsiz bir makbuzda yazılı siparişler. */
+    private List<OrderLinkSuggestionDto> writtenOrders(Set<Long> productIds, String phone, Set<Long> alreadyFound) {
+        Map<Long, List<WrittenForOrder>> written = writtenFor(productIds, phone).stream()
+            .filter(line -> !alreadyFound.contains(line.getOrderId()))
+            .collect(Collectors.groupingBy(WrittenForOrder::getOrderId, LinkedHashMap::new, Collectors.toList()));
+        if (written.isEmpty()) return List.of();
+        List<Long> newest = written.keySet().stream().limit(MAX_SUGGESTIONS).toList();
+        Map<Long, Order> byId = orders.findAllWithCustomerByIds(newest).stream()
+            .collect(Collectors.toMap(Order::getId, Function.identity()));
+        return newest.stream().map(byId::get).filter(Objects::nonNull)
+            .map(order -> new OrderLinkSuggestionDto(order.getId(), order.getOrderNumber(), customerNameOf(order),
+                order.getStatus(), true, false, alreadyWritten(written.get(order.getId())), List.of())).toList();
     }
 
     /**
@@ -129,6 +161,40 @@ public class OrderLinkSuggestionService {
             .filter(order -> matches(phone, order.getCustomerPhone(), order.getShippingAddress()))
             .map(OrderRepository.DeliveredOrder::getId).toList();
         return orderAllocations.hasDeliveredUnits(matching, wanted);
+    }
+
+    /**
+     * Elle fişteki mal, bu telefonun siparişine kesilmiş fişsiz bir makbuzda yazılı olabilir mi? Öyleyse
+     * kullanıcıya gösterilecek açıklama. Planlı çıkışın malı da sayılır, plan kapanınca o da düşer.
+     */
+    public Optional<String> receiptWarning(Collection<Long> productIds, String phone) {
+        return warningOf(writtenFor(withoutNulls(productIds), phone));
+    }
+
+    /** {@link #receiptWarning(Collection, String)} gibi, seçilen sipariş için. */
+    public Optional<String> receiptWarning(Collection<Long> productIds, Long orderId) {
+        return warningOf(shipmentItems.findOrderShipmentsWithoutSlip(withoutNulls(productIds)).stream()
+            .filter(line -> line.getOrderId().equals(orderId)).toList());
+    }
+
+    private List<WrittenForOrder> writtenFor(Set<Long> productIds, String phone) {
+        if (productIds.isEmpty()) return List.of();
+        return shipmentItems.findOrderShipmentsWithoutSlip(productIds).stream()
+            .filter(line -> matches(phone, line.getCustomerPhone(), line.getShippingAddress())).toList();
+    }
+
+    private static Optional<String> warningOf(List<WrittenForOrder> written) {
+        return written.isEmpty() ? Optional.empty() : Optional.of(alreadyWritten(written));
+    }
+
+    private static String alreadyWritten(List<WrittenForOrder> written) {
+        List<String> receipts = written.stream()
+            .map(line -> line.getProductName() + " (" + (line.getReceiptNo() != null
+                ? line.getReceiptNo() : "sevkiyat " + line.getTransferId()) + ")")
+            .distinct().toList();
+        return String.format(BusinessMessages.SLIP_GOODS_ALREADY_ON_RECEIPT,
+            String.join(", ", receipts.subList(0, Math.min(receipts.size(), MAX_NAMED_RECEIPTS)))
+                + (receipts.size() > MAX_NAMED_RECEIPTS ? " ve diğerleri" : ""));
     }
 
     private List<Candidate> awaitingGoods(Set<Long> productIds, String phone) {
@@ -205,8 +271,12 @@ public class OrderLinkSuggestionService {
                                                        List<OrderLinkSuggestionDto.Line> lines) {
         boolean unpaid = order.getStatus() == OrderStatus.PENDING_PAYMENT;
         return new OrderLinkSuggestionDto(order.getId(), order.getOrderNumber(),
-            order.getCustomer().getFirstName() + " " + order.getCustomer().getLastName(), order.getStatus(),
+            customerNameOf(order), order.getStatus(),
             candidate.phoneMatches(), !unpaid, unpaid ? BusinessMessages.CONFIRM_PAYMENT_FIRST : null, lines);
+    }
+
+    private static String customerNameOf(Order order) {
+        return order.getCustomer().getFirstName() + " " + order.getCustomer().getLastName();
     }
 
     private static Candidate candidate(Order order, String phone, List<LinkableUnits> units) {

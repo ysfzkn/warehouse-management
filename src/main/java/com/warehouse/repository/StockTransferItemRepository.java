@@ -9,6 +9,7 @@ import org.springframework.stereotype.Repository;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 @Repository
 public interface StockTransferItemRepository extends JpaRepository<StockTransferItem, Long> {
@@ -56,6 +57,29 @@ public interface StockTransferItemRepository extends JpaRepository<StockTransfer
         /** Satır silindiyse {@code null}. */
         Long getStockId();
         Integer getUnits();
+    }
+
+    /**
+     * Bu ürünlerin siparişe bağlı, iptal edilmemiş ve elle fişi olmayan sevkiyatları; en yeni sipariş
+     * önce. Sonradan girilen fiş bunlardan birinin kâğıdı olabilir. Geri gelmiş mal da sayılır: çıkışı
+     * stoktan bir kez düşmüştür.
+     */
+    @Query("SELECT o.id AS orderId, c.phone AS customerPhone, o.shippingAddressSnapshot AS shippingAddress, "
+        + "i.product.name AS productName, t.id AS transferId, r.receiptNo AS receiptNo "
+        + "FROM StockTransferItem i JOIN i.transfer t JOIN Order o ON o.id = t.orderId LEFT JOIN o.customer c "
+        + "LEFT JOIN DeliveryReceipt r ON r.transfer = t WHERE i.product.id IN :productIds "
+        + "AND t.paperSlipNo IS NULL AND t.status <> com.warehouse.enums.TransferStatus.CANCELLED "
+        + "ORDER BY o.createdAt DESC, o.id DESC, i.id")
+    List<WrittenForOrder> findOrderShipmentsWithoutSlip(@Param("productIds") Collection<Long> productIds);
+
+    interface WrittenForOrder {
+        Long getOrderId();
+        String getCustomerPhone();
+        Map<String, Object> getShippingAddress();
+        String getProductName();
+        Long getTransferId();
+        /** Makbuzu olmayan sevkiyatta {@code null}. */
+        String getReceiptNo();
     }
 
     /** Bu satırlarda yoldaki sevkiyatların kendi ayırdığı adetler; siparişin payı sayılmaz. */

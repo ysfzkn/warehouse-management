@@ -946,6 +946,71 @@ class PaperSlipStockDecisionTest extends OrderReservationFixture {
         assertStock(fridge, 0, 0);
     }
 
+    // ─── Fişin malı siparişin başka bir makbuzunda yazılıysa ─────────────────
+
+    @Test
+    @DisplayName("Malı planlı çıkışta duran siparişin fişi sorulmadan kesilmez; plan kapanınca mal bir kez düşer")
+    void aSlipForGoodsOnAnOpenPlanIsQuestioned() {
+        Stock oven = stock(product("Fırın"), warehouseA, 10, 2);
+        Order order = order(ayse, OrderStatus.PAID, share(oven, 2));
+        ServiceHandoverService.Result planned = plan(order, warehouseA, oven.getProduct(), 2);
+
+        isRefusedAsAlreadyWritten(slipFromAyse(line(oven, 2)), planned);
+
+        assertStock(oven, 10, 2);
+        transferService.completeTransfer(planned.transfer().getId(), "kod");
+        assertStock(oven, 8, 0);
+    }
+
+    @Test
+    @DisplayName("Planla teslim edilmiş siparişin fişi sorulmadan kesilmez; ayrı bir çıkışsa bağlamadan kesilir")
+    void aSlipForGoodsOfACompletedPlanIsQuestioned() {
+        Stock oven = stock(product("Fırın"), warehouseA, 10, 2);
+        Order order = order(ayse, OrderStatus.PAID, share(oven, 2));
+        ServiceHandoverService.Result planned = plan(order, warehouseA, oven.getProduct(), 2);
+        transferService.completeTransfer(planned.transfer().getId(), "kod");
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.DELIVERED);
+        ServiceHandoverRequest slip = slipFromAyse(line(oven, 2));
+
+        isRefusedAsAlreadyWritten(slip, planned);
+        assertStock(oven, 8, 0);
+
+        slip.setOrderLinkDeclined(true);
+        save(slip);
+        assertStock(oven, 6, 0);
+    }
+
+    @Test
+    @DisplayName("Fiş, malı başka makbuzda yazılı siparişe bağlanmak istenince de o makbuz söylenir")
+    void linkingASlipToAnOrderCoveredByAPlanNamesTheReceipt() {
+        Stock oven = stock(product("Fırın"), warehouseA, 10, 2);
+        Order order = order(ayse, OrderStatus.PAID, share(oven, 2));
+        ServiceHandoverService.Result planned = plan(order, warehouseA, oven.getProduct(), 2);
+
+        assertThatThrownBy(() -> enter(order, line(oven, 2))).as("plan açıkken")
+                .hasMessage(alreadyWritten(planned));
+        transferService.completeTransfer(planned.transfer().getId(), "kod");
+        assertThatThrownBy(() -> enter(order, line(oven, 2))).as("plan kapandıktan sonra")
+                .hasMessage(alreadyWritten(planned));
+        assertStock(oven, 8, 0);
+    }
+
+    @Test
+    @DisplayName("İptal edilen, başka fişle girilen ve başka ürünün çıkışı yeni fişi durdurmaz")
+    void shipmentsThatCannotBeTheSlipAreNotAskedAbout() {
+        Stock oven = stock(product("Fırın"), warehouseA, 10, 2);
+        Order order = order(ayse, OrderStatus.PAID, share(oven, 2));
+        transferService.cancelTransfer(plan(order, warehouseA, oven.getProduct(), 2).transfer().getId(), "vazgeçildi");
+        enter(order, line(oven, 2));
+        assertStock(oven, 8, 0);
+
+        save(slipFromAyse(line(oven, 1)));
+        save(slipFromAyse(line(washer, 1)));
+
+        assertStock(oven, 7, 0);
+        assertStock(washer, 4, 0);
+    }
+
     // ─── Düzeltmelerin forma gösterilmesi ────────────────────────────────────
 
     @Test
@@ -1004,6 +1069,25 @@ class PaperSlipStockDecisionTest extends OrderReservationFixture {
     }
 
     // ─── Yollar ──────────────────────────────────────────────────────────────
+
+    /** Siparişe bağlanmamış, telefonu Ayşe'nin siparişiyle eşleşen fiş. */
+    private ServiceHandoverRequest slipFromAyse(ServiceHandoverRequest.Item... lines) {
+        ServiceHandoverRequest request = slip(null, lines);
+        request.setCustomerPhone(PHONE);
+        return request;
+    }
+
+    private void isRefusedAsAlreadyWritten(ServiceHandoverRequest slip, ServiceHandoverService.Result receipt) {
+        assertThatThrownBy(() -> save(slip)).hasMessage(alreadyWritten(receipt))
+                .isInstanceOfSatisfying(WarehouseManagementException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ORDER_LINK_DECISION_REQUIRED));
+    }
+
+    private static String alreadyWritten(ServiceHandoverService.Result receipt) {
+        return "Bu müşterinin siparişi için makbuz zaten var: Fırın (" + receipt.receipt().getReceiptNo() + "). "
+                + "Fiş aynı çıkışa aitse yeniden girmeyin, mal stoktan iki kez düşer. "
+                + "Ayrı bir çıkışsa \"Siparişe bağlama\" seçeneğiyle devam edin.";
+    }
 
     /** "Stok çıkar". */
     private void correct(Stock row, int removed) {

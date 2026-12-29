@@ -784,7 +784,8 @@ public class StockTransferServiceImpl implements StockTransferService {
      * <p>Bağlanan sipariş stok satırlarından önce kilitlenir ve durumu güncel satırdan okunur: form
      * açıkken iptal ya da teslim edilmiş olabilir. Bağlanmadan kesilen makbuzda ise, telefonu
      * eşleşen açık sipariş varken karar istenir; yoksa aynı mal sipariş teslim edilince ikinci kez
-     * düşerdi. Elle fiş geçmişteki bir çıkışı anlattığı için orada teslim edilmiş sipariş de sorulur.</p>
+     * düşerdi. Elle fiş geçmişteki bir çıkışı anlattığı için orada teslim edilmiş sipariş ve siparişe
+     * kesilmiş makbuz da sorulur.</p>
      */
     private void requireOrderDecision(ServiceHandoverRequest request) {
         List<Long> productIds = request.getItems().stream()
@@ -800,10 +801,14 @@ public class StockTransferServiceImpl implements StockTransferService {
         if (orderLinkSuggestions.hasPhoneMatch(productIds, request.getCustomerPhone())) {
             throw new WarehouseManagementException(ErrorCode.ORDER_LINK_DECISION_REQUIRED);
         }
-        if (fromPaperSlip && orderLinkSuggestions.hasDeliveredPhoneMatch(productIds, request.getCustomerPhone())) {
+        if (!fromPaperSlip) return;
+        if (orderLinkSuggestions.hasDeliveredPhoneMatch(productIds, request.getCustomerPhone())) {
             throw new WarehouseManagementException(ErrorCode.ORDER_LINK_DECISION_REQUIRED,
                     BusinessMessages.SLIP_MATCHES_DELIVERED_ORDER);
         }
+        orderLinkSuggestions.receiptWarning(productIds, request.getCustomerPhone()).ifPresent(warning -> {
+            throw new WarehouseManagementException(ErrorCode.ORDER_LINK_DECISION_REQUIRED, warning);
+        });
     }
 
     /**
@@ -822,6 +827,12 @@ public class StockTransferServiceImpl implements StockTransferService {
                 && orderAllocations.hasClaimable(order.getId(), productIds)) return;
         if (fromPaperSlip && status == OrderStatus.DELIVERED
                 && orderAllocations.hasDeliveredUnits(List.of(order.getId()), productIds)) return;
+        if (fromPaperSlip) {
+            // Bağlamadan devam etmek ancak fiş o makbuzdan ayrı bir çıkışsa doğrudur.
+            orderLinkSuggestions.receiptWarning(productIds, order.getId()).ifPresent(warning -> {
+                throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR, warning);
+            });
+        }
         // Teslim edilmiş siparişte bağlamadan devam etmek önerilmez: malı teslimde düşmüş olabilir.
         boolean stillOpen = LINKABLE_TO_HANDOVER.contains(status) && status != OrderStatus.DELIVERED;
         throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,

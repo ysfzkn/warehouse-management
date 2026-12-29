@@ -251,15 +251,43 @@ class OrderLinkSuggestionServiceTest extends OrderReservationFixture {
     }
 
     @Test
-    @DisplayName("Sipariş panelden teslim edilse de yoldaki plana söz verilmiş adet yeniden önerilmez")
+    @DisplayName("Yoldaki plana söz verilmiş adet, sipariş panelden teslim edilse de yeniden önerilmez; makbuzu söylenir")
     void unitsOnTheRoadAreNotOfferedAfterTheOrderIsDelivered() {
         Stock fridge = stock(product("Buzdolabı"), warehouseA, 5, 2);
         Order order = order(ayse, OrderStatus.PAID, share(fridge, 2));
-        plan(order, warehouseA, fridge.getProduct(), 2);
+        String receiptNo = plan(order, warehouseA, fridge.getProduct(), 2).receipt().getReceiptNo();
         deliverFromPanel(order);
 
-        assertThat(suggestions.suggest(withDelivered(request(PHONE, fridge.getProduct())))).as("ürünle").isEmpty();
+        assertThat(suggestions.suggest(withDelivered(request(PHONE, fridge.getProduct())))).as("ürünle")
+                .singleElement().satisfies(found -> {
+                    assertThat(found.linkable()).isFalse();
+                    assertThat(found.lines()).isEmpty();
+                    assertThat(found.blockReason()).contains(receiptNo);
+                });
         assertThat(suggestions.suggest(withDelivered(requestFor(order)))).as("sipariş numarasıyla").isEmpty();
+    }
+
+    /** Seçenek yalnızca elle fişte ve müşterinin kendi siparişinde anlamlıdır; başka yerde kalabalık olurdu. */
+    @Test
+    @DisplayName("Malı makbuzda yazılı sipariş yalnızca elle fişe ve telefonu eşleşince, nedeniyle gösterilir")
+    void anOrderAlreadyOnAReceiptIsShownOnlyForItsOwnSlip() {
+        Stock fridge = stock(product("Buzdolabı"), warehouseA, 9, 5);
+        Order covered = order(ayse, OrderStatus.PAID, share(fridge, 2));
+        plan(covered, warehouseA, fridge.getProduct(), 2);
+        Order partlyCovered = order(ayse, OrderStatus.PAID, share(fridge, 2));
+        plan(partlyCovered, warehouseA, fridge.getProduct(), 1);
+        Order other = order(mehmet, OrderStatus.PAID, share(fridge, 1));
+
+        assertThat(suggestions.suggest(withDelivered(request(PHONE, fridge.getProduct()))))
+                .extracting(OrderLinkSuggestionDto::orderId, OrderLinkSuggestionDto::phoneMatches,
+                        OrderLinkSuggestionDto::linkable)
+                .containsExactly(tuple(partlyCovered.getId(), true, true), tuple(covered.getId(), true, false),
+                        tuple(other.getId(), false, true));
+        assertThat(suggestions.suggest(request(PHONE, fridge.getProduct()))).as("fişsiz makbuz")
+                .extracting(OrderLinkSuggestionDto::orderId).containsExactly(partlyCovered.getId(), other.getId());
+        assertThat(suggestions.suggest(withDelivered(request(OTHER_PHONE, fridge.getProduct()))))
+                .as("başka telefon").extracting(OrderLinkSuggestionDto::orderId)
+                .containsExactlyInAnyOrder(partlyCovered.getId(), other.getId());
     }
 
     @Test
@@ -347,8 +375,12 @@ class OrderLinkSuggestionServiceTest extends OrderReservationFixture {
         OrderLinkSuggestionRequest request = request(PHONE, fridge.getProduct());
         request.setIncludeDelivered(true);
 
-        assertThat(suggestions.suggest(request)).extracting(OrderLinkSuggestionDto::orderId)
-                .containsExactly(open.getId());
+        List<OrderLinkSuggestionDto> found = suggestions.suggest(request);
+
+        assertThat(found.get(0).orderId()).as("en üstteki").isEqualTo(open.getId());
+        assertThat(found).filteredOn(OrderLinkSuggestionDto::linkable).as("bağlanabilenler").hasSize(1);
+        assertThat(suggestions.receiptWarning(request.getProductIds(), PHONE)).get().asString()
+                .as("22 makbuzun hepsi sayılmaz").contains(" ve diğerleri. Fiş aynı").hasSizeLessThan(400);
     }
 
     @Test

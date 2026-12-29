@@ -53,6 +53,11 @@ public final class BusinessMessages {
     public static final String SLIP_MATCHES_DELIVERED_ORDER =
             "Bu müşterinin bu ürünler için teslim edilmiş siparişi var; mal teslimde stoktan düşmüş olabilir. "
                     + "Siparişi seçin ya da bağlamadan devam edin.";
+    /** Ürünler ve yazıldıkları makbuzlar. */
+    public static final String SLIP_GOODS_ALREADY_ON_RECEIPT =
+            "Bu müşterinin siparişi için makbuz zaten var: %s. "
+                    + "Fiş aynı çıkışa aitse yeniden girmeyin, mal stoktan iki kez düşer. "
+                    + "Ayrı bir çıkışsa \"Siparişe bağlama\" seçeneğiyle devam edin.";
 }
 
 
