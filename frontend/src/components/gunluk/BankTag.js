@@ -5,8 +5,8 @@ export default function BankTag({ entry: { type, method, settled, cancelledAt } 
   const waitsForBank = type === 'OPENING_RECEIVABLE' || (type === 'SALE' && method === 'CARD');
   if (!waitsForBank || cancelledAt) return null;
   return settled ? (
-    <span className="gunluk-tag gunluk-tag-done">Yattı</span>
+    <span className="gunluk-state gunluk-state-done">Yattı</span>
   ) : (
-    <span className="gunluk-tag gunluk-tag-wait">Bankada bekliyor</span>
+    <span className="gunluk-state gunluk-state-wait">Bankada bekliyor</span>
   );
 }

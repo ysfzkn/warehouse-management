@@ -10,8 +10,9 @@ import { METHODS } from '../../utils/ledgerMethods';
 import { allRegisters } from '../../utils/ledgerRegisters';
 import DateRange from './DateRange';
 import LedgerField from './LedgerField';
+import PeriodChips from './PeriodChips';
 
-/** Telefonda "Diğer filtreler" düğmesinin ardında duranlar. */
+/** "Diğer filtreler" düğmesinin ardında duranlar. */
 const BEHIND_BUTTON = ['registerId', 'method', 'bankId', 'categoryId', 'createdBy', 'includeCancelled'];
 
 /** Boş bırakılan uç süzgeçten kalkar. */
@@ -73,6 +74,16 @@ export default function LedgerFilters({ value, onChange }) {
 
   return (
     <section className="gunluk-card" aria-label="Filtreler" ref={box} tabIndex={-1}>
+      <PeriodChips
+        names={['today', 'week', 'month', 'lastMonth']}
+        today={me.today}
+        range={value}
+        clearable
+        onPick={({ from, to }) => {
+          setCleared((count) => count + 1); // Yazılmakta olan tarih seçilen dönemin üstüne gelmesin.
+          onChange(withDates(value, from, to));
+        }}
+      />
       <div className="gunluk-filters">
         <LedgerField
           label="Ara"

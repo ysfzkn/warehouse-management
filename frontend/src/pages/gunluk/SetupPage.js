@@ -57,6 +57,7 @@ export default function SetupPage() {
         <h1 className="gunluk-grow">Mağazalar ve yetkiler</h1>
         {me.admin && (
           <button type="button" className="btn btn-primary" onClick={() => openName('branch')()}>
+            <i className="fas fa-plus me-2" aria-hidden="true" />
             Mağaza ekle
           </button>
         )}

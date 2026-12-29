@@ -128,16 +128,24 @@ describe('dönem', () => {
     expect(screen.getByTestId('address')).toBeEmptyDOMElement();
   });
 
-  test('dönem adreste durur, "Bu aya dön" varsayılana döner', async () => {
+  test('dönem adreste durur, "Bu ay" varsayılana döner', async () => {
     await show('?from=2026-11-01&to=2026-11-30');
     expect(heading()).toBe('Kasım giderleri: ₺40.000,00');
     await write('Bitiş', '2026-11-15');
     expect(heading()).toBe('Seçilen dönemin giderleri: ₺40.000,00');
     expect(screen.getByTestId('address')).toHaveTextContent('?from=2026-11-01&to=2026-11-15');
-    await press('Bu aya dön');
+    await press('Bu ay');
     expect(lastOf('expenseSummary')).toEqual(MONTH);
+    // Ay değişince sayfa da yeni aya geçsin diye bu ay adrese yazılmaz.
     expect(screen.getByTestId('address')).toBeEmptyDOMElement();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Bu ay' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('"Geçen ay" önceki ayın tamamını ister', async () => {
+    await show();
+    await press('Geçen ay');
+    expect(lastOf('expenseSummary')).toEqual({ from: '2026-11-01', to: '2026-11-30' });
+    expect(heading()).toMatch(/^Kasım giderleri/);
   });
 
   test('tarih boşaltılınca bütün zamanlar istenmez, son dönem kalır', async () => {
@@ -149,11 +157,11 @@ describe('dönem', () => {
     expect(screen.getByTestId('address')).toHaveTextContent('?from=2026-11-05&to=2026-11-30');
   });
 
-  test('"Bu aya dön" uygulanmayı bekleyen tarihi de bırakır', async () => {
+  test('"Bu ay" uygulanmayı bekleyen tarihi de bırakır', async () => {
     await show('?from=2026-11-05');
     const end = screen.getByLabelText('Bitiş');
     fireEvent.change(end, { target: { value: '2026-12-20' } });
-    await press('Bu aya dön');
+    await press('Bu ay');
     expect(screen.getByLabelText('Bitiş')).toHaveValue(TODAY);
     await act(() => new Promise((done) => setTimeout(done, 800)));
     expect(screen.getByTestId('address')).toBeEmptyDOMElement();

@@ -1100,7 +1100,8 @@ const Navbar = () => {
                 </li>
               )}
 
-              {isGunluk && (
+              {/* Alan düğmeleri varken bu bağlantı onlardan birinin aynısıdır. */}
+              {isGunluk && available.length < 2 && (
                 <li className="nav-item">
                   <Link
                     className="nav-link nav-link-custom text-white"

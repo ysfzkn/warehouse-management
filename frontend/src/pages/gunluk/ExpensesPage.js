@@ -5,6 +5,7 @@ import ExpenseBars from '../../components/gunluk/ExpenseBars';
 import NoAddReason from '../../components/gunluk/NoAddReason';
 import NoRegister from '../../components/gunluk/NoRegister';
 import OpenButton from '../../components/gunluk/OpenButton';
+import PeriodChips from '../../components/gunluk/PeriodChips';
 import ReadResults from '../../components/gunluk/ReadResults';
 import StoreSelect from '../../components/gunluk/StoreSelect';
 import { useEntryList } from '../../hooks/useEntryList';
@@ -152,6 +153,7 @@ function ExpensesScreen() {
           />
           {canAdd && (
             <OpenButton type="EXPENSE" className="btn-primary" opening={opening} onOpen={openNew}>
+              <i className="fas fa-plus me-2" aria-hidden="true" />
               Gider ekle
             </OpenButton>
           )}
@@ -170,19 +172,17 @@ function ExpensesScreen() {
           required
           onRange={(range) => change({ ...filters, ...range })}
         />
-        {(filters.from || filters.to) && (
-          <button
-            type="button"
-            className="btn btn-outline-secondary"
-            onClick={() => {
-              setResets((count) => count + 1);
-              change({ branchId });
-              refocus();
-            }}
-          >
-            Bu aya dön
-          </button>
-        )}
+        <PeriodChips
+          names={['month', 'lastMonth', 'year']}
+          today={today}
+          range={period}
+          onPick={(range) => {
+            setResets((count) => count + 1); // Yazılmakta olan tarih seçilen dönemin üstüne gelmesin.
+            // Bu ay adrese yazılmaz: ay değişince sayfa da yeni aya geçsin.
+            const thisMonth = range.to === today && range.from === monthToDate(today).from;
+            change(thisMonth ? { branchId } : { ...filters, ...range });
+          }}
+        />
       </div>
       {!reversed && (
         <>

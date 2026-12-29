@@ -1,10 +1,6 @@
 import React from 'react';
+import { shareText } from '../../utils/ledgerShare';
 import { formatTRY } from '../../utils/money';
-
-const shareText = (amount, total) => {
-  const share = (amount / total) * 100;
-  return share < 0.1 ? '%0,1’den az' : `%${share.toLocaleString('tr-TR', { maximumFractionDigits: 1 })}`;
-};
 
 /**
  * Giderlerin türlere dağılımı, sunucunun sırasıyla (büyükten küçüğe). Çubuk yalnızca görseldir;

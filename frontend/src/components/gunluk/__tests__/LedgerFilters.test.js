@@ -126,6 +126,18 @@ describe('seçimler', () => {
   });
 });
 
+test('hazır dönem öteki süzgeçlere dokunmaz, yeniden basınca kalkar', async () => {
+  await show({ type: 'SALE' });
+  write('Bitiş', '2026-12-02');
+  fireEvent.click(button('Geçen ay'));
+  expect(last()).toEqual({ type: 'SALE', from: '2026-11-01', to: '2026-11-30' });
+  await pass(1000); // Yarım kalan tarih seçilen dönemi bozmamalı.
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(button('Geçen ay')).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(button('Geçen ay'));
+  expect(last()).toEqual({ type: 'SALE' });
+});
+
 describe('Temizle', () => {
   // Odak yazı alanına geçseydi telefonda klavye açılıp sonuçları kapatırdı.
   test('bütün süzgeçleri kaldırır, odak filtreler bölümünde kalır', async () => {

@@ -5,10 +5,10 @@ import LedgerField from './LedgerField';
 const WAIT_MS = 600;
 
 /**
- * Tarih alanı yazılırken her rakamda tam bir tarih bildirir: "15" için önce ayın 1'i, yıl için 0002,
+ * Tek gün alanı. Tarih alanı yazılırken her rakamda tam bir tarih bildirir: "15" için önce ayın 1'i, yıl için 0002,
  * 0020. Yazılan, ara verilince ya da alandan çıkınca bir kez uygulanır; o zamana kadar burada bekler.
  */
-function Day({ label, value, onChange, required, ...input }) {
+export function Day({ label, value, onChange, required, ...input }) {
   // Yazılırken değer dışarıdan değişirse (süzgeç temizlendi, geri dönüldü) bekleyen tarih düşer.
   const [typing, setTyping] = useState(null);
   const typed = typing?.over === value ? typing.text : null;

@@ -79,7 +79,7 @@ Günü kapatmak ve açmak için "Yönetir" yetkisi gerekir. Her gün kapatmak zo
 
 ## 5. Giderler ve Tüm hareketler
 
-**Giderler** ekranı bu ay neye ne kadar harcadığınızı ve gider kayıtlarını gösterir. Başka bir dönem için başlangıç ve bitiş tarihini değiştirin. "Bu aya dön" sizi geri getirir. Buradan da "Gider ekle" ile gider girebilirsiniz.
+**Giderler** ekranı bu ay neye ne kadar harcadığınızı ve gider kayıtlarını gösterir. Başka bir dönem için "Geçen ay" ya da "Bu yıl"a basın, isterseniz başlangıç ve bitiş tarihini kendiniz yazın. "Bu ay" sizi geri getirir. Buradan da "Gider ekle" ile gider girebilirsiniz.
 
 **Tüm hareketler** ekranında bütün kayıtları ararsınız. Açıklama, gider türü ya da kişi adı yazabilir; tür, tarih, mağaza, kasa, ödeme şekli, banka, gider türü ve giren kişiye göre süzebilirsiniz. Telefonda bunların bir kısmı "Diğer filtreler" düğmesinin altındadır. Üstteki toplamlar yalnızca görünen sayfanın değil, bulunan bütün kayıtlarındır. "Temizle" bütün filtreleri kaldırır.
 

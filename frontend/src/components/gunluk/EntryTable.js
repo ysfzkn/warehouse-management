@@ -64,7 +64,7 @@ function Row({ entry, branchId, onOpen }) {
 export default function EntryTable({ entries, branchId, onOpen }) {
   return (
     <div className="gunluk-scroll">
-      <table className="gunluk-table">
+      <table className="gunluk-table gunluk-table-open">
         <thead>
           <tr>
             <th>Gün</th>

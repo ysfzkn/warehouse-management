@@ -12,9 +12,15 @@ const SetupPage = lazy(() => import(/* webpackChunkName: "admin-gunluk" */ './Se
  * allowed yalnızca çalışmayacak ekranı gizler; yetkiyi sunucu denetler.
  */
 export const GUNLUK_PAGES = [
-  { path: '/gunluk', label: 'Bugün', Page: DayPage },
-  { path: '/gunluk/bankalar', label: 'Banka takibi', Page: BankPage },
-  { path: '/gunluk/giderler', label: 'Giderler', Page: ExpensesPage },
-  { path: '/gunluk/hareketler', label: 'Tüm hareketler', Page: EntriesPage },
-  { path: '/gunluk/magazalar', label: 'Mağazalar ve yetkiler', allowed: managesAny, Page: SetupPage },
+  { path: '/gunluk', label: 'Bugün', icon: 'fa-calendar-day', Page: DayPage },
+  { path: '/gunluk/bankalar', label: 'Banka takibi', icon: 'fa-university', Page: BankPage },
+  { path: '/gunluk/giderler', label: 'Giderler', icon: 'fa-receipt', Page: ExpensesPage },
+  { path: '/gunluk/hareketler', label: 'Tüm hareketler', icon: 'fa-list', Page: EntriesPage },
+  {
+    path: '/gunluk/magazalar',
+    label: 'Mağazalar ve yetkiler',
+    icon: 'fa-store',
+    allowed: managesAny,
+    Page: SetupPage,
+  },
 ];

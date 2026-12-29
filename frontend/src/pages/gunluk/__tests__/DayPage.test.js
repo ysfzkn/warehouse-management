@@ -262,7 +262,47 @@ describe('günün görünümü', () => {
   });
 });
 
+describe('kalabalık gün', () => {
+  const manySales = (count) =>
+    Array.from({ length: count }, (_, i) => ({ ...DAY.income[0], id: 900 + i, description: `Fiş ${i + 1}` }));
+  const rows = () => within(region('Gelir')).queryAllByText(/^Fiş /).length;
+
+  test('liste kısa başlar, sayısı ve toplamı tam yazar, düğmeyle açılıp kapanır', async () => {
+    ledgerApi.day.mockResolvedValue({ ...DAY, income: manySales(12) });
+    await show();
+    expect(rows()).toBe(8);
+    expect(region('Gelir')).toHaveTextContent('12 kayıt');
+    await press('12 kaydın tümünü göster');
+    expect(rows()).toBe(12);
+    await press('Daha az göster');
+    expect(rows()).toBe(8);
+  });
+
+  test('birkaç satır fazlası için gizleme yapılmaz', async () => {
+    ledgerApi.day.mockResolvedValue({ ...DAY, income: manySales(10) });
+    await show();
+    expect(rows()).toBe(10);
+    noButton(/tümünü göster/);
+  });
+});
+
 describe('gün değiştirme', () => {
+  test('takvimden seçilen güne gidilir, ileri tarih açılmaz', async () => {
+    await show();
+    const jumpTo = async (value) => {
+      const input = screen.getByLabelText('Güne git');
+      await act(async () => void fireEvent.change(input, { target: { value } }));
+      await act(async () => void fireEvent.blur(input));
+    };
+    await jumpTo('2026-12-03');
+    expect(heading()).toBe('3 Aralık Perşembe');
+    expect(ledgerApi.day).toHaveBeenLastCalledWith({ date: '2026-12-03' });
+    await jumpTo('2027-01-05');
+    expect(heading()).toBe('3 Aralık Perşembe');
+    await jumpTo(TODAY);
+    noButton('Bugüne dön');
+  });
+
   test('önceki güne gidilir, bugüne dönülür, yarına geçilmez', async () => {
     await show();
     expect(button('Sonraki gün')).toBeDisabled();

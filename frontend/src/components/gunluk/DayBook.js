@@ -1,9 +1,13 @@
-import React, { useId } from 'react';
+import React, { useId, useState } from 'react';
 import { formatTRY } from '../../utils/money';
 import EntryRow from './EntryRow';
 import OpenButton from './OpenButton';
 import PaymentSplitBar from './PaymentSplitBar';
 import RegisterPanel from './RegisterPanel';
+
+/** Kalabalık günde kasalar ve bankaya yatanlar sayfanın dibinde kalmasın diye liste kısa başlar. */
+const SHORT_LIST = 8;
+const FOLD_FROM = SHORT_LIST + 3;
 
 const BANK_TYPES = ['BANK_SETTLEMENT', 'BANK_DEPOSIT'];
 
@@ -45,6 +49,10 @@ function Summary({ totals }) {
 
 function Column({ title, entries, total, tone, emptyText, onOpen, opening, branchId, extraRow, note }) {
   const titleId = useId();
+  const listId = useId();
+  const [open, setOpen] = useState(false);
+  const foldable = entries.length >= FOLD_FROM;
+  const shown = foldable && !open ? entries.slice(0, SHORT_LIST) : entries;
   return (
     <section aria-labelledby={titleId}>
       <div className="gunluk-column-head">
@@ -53,11 +61,24 @@ function Column({ title, entries, total, tone, emptyText, onOpen, opening, branc
         <span className={`gunluk-num ${tone}`}>{formatTRY(total)}</span>
       </div>
       {entries.length > 0 || extraRow ? (
-        <EntryRows entries={entries} onOpen={onOpen} opening={opening} branchId={branchId}>
-          {extraRow}
-        </EntryRows>
+        <div id={listId}>
+          <EntryRows entries={shown} onOpen={onOpen} opening={opening} branchId={branchId}>
+            {extraRow}
+          </EntryRows>
+        </div>
       ) : (
         <p className="gunluk-empty">{emptyText}</p>
+      )}
+      {foldable && (
+        <button
+          type="button"
+          className="btn btn-link gunluk-fold"
+          aria-expanded={open}
+          aria-controls={listId}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? 'Daha az göster' : `${entries.length} kaydın tümünü göster`}
+        </button>
       )}
       {note && <p className="gunluk-muted gunluk-column-note">{note}</p>}
     </section>

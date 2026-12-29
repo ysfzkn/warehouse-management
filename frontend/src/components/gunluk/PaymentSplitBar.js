@@ -1,5 +1,6 @@
 import React from 'react';
 import { METHODS } from '../../utils/ledgerMethods';
+import { shareText } from '../../utils/ledgerShare';
 import { formatTRY } from '../../utils/money';
 
 const PARTS = [
@@ -28,6 +29,9 @@ export default function PaymentSplitBar({ totals }) {
           <li key={method}>
             <i className={`gunluk-method-${method}`} aria-hidden="true" />
             {METHODS[method]} <b className="gunluk-num">{formatTRY(totals[field])}</b>
+            {totals[field] > 0 && (
+              <span className="gunluk-muted"> {shareText(totals[field], totals.sales)}</span>
+            )}
           </li>
         ))}
       </ul>

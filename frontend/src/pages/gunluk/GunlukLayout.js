@@ -19,8 +19,9 @@ function SubMenu({ pages, path }) {
   }, [path, pages.length]);
   return (
     <nav className="gunluk-nav" aria-label="Günlük menüsü" ref={nav}>
-      {pages.map(({ path: to, label }) => (
+      {pages.map(({ path: to, label, icon }) => (
         <NavLink key={to} to={to} end>
+          {icon && <i className={`fas ${icon}`} aria-hidden="true" />}
           {label}
         </NavLink>
       ))}

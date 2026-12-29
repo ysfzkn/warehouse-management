@@ -15,12 +15,14 @@
 .gunluk h1 {
   margin: 0;
   font-size: 28px;
+  font-weight: var(--font-bold);
   line-height: 1.15;
 }
 
 .gunluk h2 {
   margin: 0;
   font-size: 18px;
+  font-weight: var(--font-bold);
 }
 
 /* ── Alt menü: dar ekranda sayfa değil, menü kendi içinde kayar ── */
@@ -46,6 +48,11 @@
   font-size: 15px;
   font-weight: var(--font-semibold);
   text-decoration: none;
+}
+
+.gunluk-nav a > i {
+  margin-right: 8px;
+  font-size: 14px;
 }
 
 .gunluk-nav a:hover {
@@ -113,6 +120,28 @@
   color: var(--color-success-text);
 }
 
+/* Paranın bankadaki durumu. Kart satışlarının çoğunda yazdığı için dolgulu etiket değildir. */
+.gunluk-state {
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: var(--font-semibold);
+  white-space: nowrap;
+}
+
+.gunluk-state::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--color-warning);
+}
+
+.gunluk-state-done::before {
+  background: var(--color-success);
+}
+
 /* Geniş tablo kendi kutusunda kayar, sayfa kaymaz. */
 .gunluk-scroll {
   overflow-x: auto;
@@ -123,6 +152,25 @@
 .gunluk .form-select {
   min-height: 44px;
   font-size: 16px;
+}
+
+/* Soluk gri yazı düğmeyi kapalı gösteriyordu. */
+.gunluk .btn-outline-secondary {
+  border-color: var(--color-gray-300);
+  border-radius: 10px;
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-weight: var(--font-semibold);
+}
+
+.gunluk .btn-outline-secondary:hover:not(:disabled) {
+  border-color: var(--color-gray-500);
+  background: var(--color-gray-50);
+  color: var(--text-primary);
+}
+
+.gunluk .btn-outline-secondary:disabled {
+  opacity: 0.45;
 }
 
 /* index.css'in dolgusu okun yerini de kapatıyor, uzun ad okun altına giriyordu. */
@@ -304,6 +352,72 @@
   gap: var(--sp-5);
 }
 
+/* Adı başlıkta yazan günün alanı; etiketi yalnızca ekran okuyucuya görünür. */
+.gunluk-jump > .gunluk-field > label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.gunluk-jump {
+  position: relative;
+}
+
+.gunluk .gunluk-fold {
+  width: 100%;
+  font-size: 15px;
+  font-weight: var(--font-semibold);
+  text-decoration: none;
+}
+
+.gunluk .gunluk-fold:hover {
+  background: var(--color-gray-50);
+}
+
+/* ── Hazır dönemler ── */
+.gunluk-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.gunluk-chip {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--color-gray-300);
+  border-radius: 999px;
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: var(--font-semibold);
+}
+
+.gunluk-chip:hover {
+  border-color: var(--color-gray-500);
+}
+
+.gunluk-chip[aria-pressed='true'] {
+  border-color: var(--color-primary-600);
+  background: var(--color-primary-50);
+  color: var(--color-primary-700);
+}
+
+.gunluk-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.gunluk-card > .gunluk-chips {
+  margin-bottom: var(--sp-4);
+}
+
+.gunluk-period .gunluk-chips {
+  margin-top: 28px;
+}
+
 /* Yenilenirken içerik yerinden oynamasın diye akışın dışında durur. */
 .gunluk-refreshing {
   position: absolute;
@@ -467,6 +581,8 @@ button.gunluk-row:focus-visible {
 
 .gunluk-moves .gunluk-row-btn {
   padding-inline: 0;
+  font-weight: var(--font-semibold);
+  text-decoration: none;
 }
 
 /* Seçenekleri açık duran tek seçim */
@@ -592,6 +708,25 @@ button.gunluk-row:focus-visible {
   text-align: right;
 }
 
+/* Listede satırın her yeri kaydı açar; basılan yine başlıktaki düğmedir. */
+.gunluk-table-open tbody tr {
+  position: relative;
+}
+
+.gunluk-table-open .gunluk-cell-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.gunluk-table tbody tr:hover {
+  background: var(--color-gray-50);
+}
+
+.gunluk-table tbody tr:has(input:checked) {
+  background: var(--color-primary-50);
+}
+
 .gunluk-table s {
   color: var(--text-secondary);
 }
@@ -603,7 +738,13 @@ button.gunluk-row:focus-visible {
 .gunluk .gunluk-cell-btn {
   padding: 0;
   font-size: 15px;
+  font-weight: var(--font-semibold);
   text-align: left;
+  text-decoration: none;
+}
+
+.gunluk .gunluk-cell-btn:hover {
+  text-decoration: underline;
 }
 
 .gunluk .gunluk-narrow {
@@ -665,11 +806,6 @@ button.gunluk-row:focus-visible {
   margin-bottom: 0;
 }
 
-/* Düğme, etiketlerin değil tarih alanlarının hizasında durur. */
-.gunluk-period .btn {
-  margin-top: 28px;
-}
-
 .gunluk .gunluk-spent {
   margin: var(--sp-2) 0;
 }
@@ -722,13 +858,18 @@ button.gunluk-row:focus-visible {
   grid-column: 1 / -1;
 }
 
-/* Geniş ekranda bütün süzgeçler görünür; düğme yalnızca telefondadır. */
+/* Sık kullanılmayan süzgeçler düğmenin ardındadır; düğme kaçının etkin olduğunu yazar. */
 .gunluk-more {
   display: contents;
 }
 
-.gunluk .gunluk-more-toggle {
+.gunluk-more:not(.gunluk-more-open) {
   display: none;
+}
+
+/* Etiketli alanların hizasında durur. */
+.gunluk .gunluk-more-toggle {
+  margin-top: 28px;
 }
 
 .gunluk-check {
@@ -744,6 +885,16 @@ button.gunluk-row:focus-visible {
 .gunluk .gunluk-clear {
   margin-top: var(--sp-2);
   padding-inline: 0;
+}
+
+/* Temizlenecek bir şey yokken yer kaplamaz. */
+.gunluk .gunluk-clear:disabled {
+  display: none;
+}
+
+/* Yeri korunur ki seçim yapınca çubuk kaymasın. */
+.gunluk-pick-bar .btn-link:disabled {
+  visibility: hidden;
 }
 
 /* ── Pencereler: gövdeye çizilir, .gunluk kurallarını sınıfından alır ── */
@@ -841,6 +992,15 @@ body:has(.gunluk-overlay) {
     border-left: 0;
   }
 
+  /* Günün adı üstte; altında oklar ve aralarında tarih. */
+  .gunluk-day-bar > h1 {
+    flex-basis: 100%;
+  }
+
+  .gunluk-jump {
+    flex: 1 1 130px;
+  }
+
   /* Ekleme düğmeleri telefonda yan yana, tam genişlikte durur. */
   .gunluk-day-tools {
     display: grid;
@@ -892,11 +1052,6 @@ body:has(.gunluk-overlay) {
     grid-column: 1 / -1;
   }
 
-  .gunluk-period .btn {
-    width: 100%;
-    margin-top: 0;
-  }
-
   .gunluk-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -909,11 +1064,12 @@ body:has(.gunluk-overlay) {
     grid-column: 1 / -1;
   }
 
-  .gunluk .gunluk-more-toggle {
-    display: block;
+  .gunluk .gunluk-more-toggle,
+  .gunluk-period .gunluk-chips {
+    margin-top: 0;
   }
 
-  .gunluk-more:not(.gunluk-more-open) {
+  .gunluk-nav a > i {
     display: none;
   }
 

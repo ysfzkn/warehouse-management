@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useAdminToast } from '../../components/AdminToast';
 import ErrorState from '../../components/ErrorState';
 import CloseDayModal from '../../components/gunluk/CloseDayModal';
+import { Day } from '../../components/gunluk/DateRange';
 import DayBook from '../../components/gunluk/DayBook';
 import LedgerLoading from '../../components/gunluk/LedgerLoading';
 import NoAddReason from '../../components/gunluk/NoAddReason';
@@ -70,7 +71,7 @@ function DayScreen() {
 
   return (
     <>
-      <div className="gunluk-bar">
+      <div className="gunluk-bar gunluk-day-bar">
         <h1 ref={heading} tabIndex={-1}>
           {formatDayTr(date)}
         </h1>
@@ -81,8 +82,21 @@ function DayScreen() {
           disabled={!!opening}
           onClick={() => goTo(shiftIsoDate(date, -1))}
         >
-          ‹
+          <i className="fas fa-chevron-left" aria-hidden="true" />
         </button>
+        <div className="gunluk-jump">
+          <Day
+            label="Güne git"
+            value={date}
+            max={me.today}
+            required
+            disabled={!!opening}
+            onChange={(target) => {
+              // max elle yazılan ileri tarihi durdurmaz.
+              if (target <= me.today) setPickedDate(target === me.today ? null : target);
+            }}
+          />
+        </div>
         <button
           type="button"
           className="btn btn-outline-secondary"
@@ -90,7 +104,7 @@ function DayScreen() {
           disabled={!!opening || date >= me.today}
           onClick={() => goTo(shiftIsoDate(date, 1))}
         >
-          ›
+          <i className="fas fa-chevron-right" aria-hidden="true" />
         </button>
         {pickedDate && (
           <button
@@ -107,9 +121,11 @@ function DayScreen() {
           {canAdd && (
             <>
               <OpenButton type="EXPENSE" className="btn-outline-secondary" opening={opening} onOpen={openNew}>
+                <i className="fas fa-plus me-2" aria-hidden="true" />
                 Gider ekle
               </OpenButton>
               <OpenButton type="SALE" className="btn-primary" opening={opening} onOpen={openNew}>
+                <i className="fas fa-plus me-2" aria-hidden="true" />
                 Satış ekle
               </OpenButton>
             </>
