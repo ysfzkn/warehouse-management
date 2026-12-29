@@ -37,12 +37,13 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
     List<Stock> findByProduct(@Param("product") Product product);
 
     /**
-     * Batch — total <strong>available</strong> quantity for multiple products in a single query.
-     * available = quantity - reserved - consigned (same as Stock.getAvailableQuantity()).
+     * Batch — total <strong>sellable</strong> quantity for multiple products in a single query:
+     * the sum of {@link Stock#sellableQuantity()} over the rows, so a shortage in one warehouse
+     * does not hide goods that another warehouse holds.
      * Prevents N+1 (store product list). Returned Object[]: [productId, totalAvailable (Long)].
      */
     @Query("SELECT s.product.id, " +
-           "SUM(COALESCE(s.quantity,0) - COALESCE(s.reservedQuantity,0) - COALESCE(s.consignedQuantity,0)) " +
+           "SUM(GREATEST(COALESCE(s.quantity,0) - COALESCE(s.reservedQuantity,0) - COALESCE(s.consignedQuantity,0), 0)) " +
            "FROM Stock s WHERE s.product.id IN :productIds GROUP BY s.product.id")
     List<Object[]> sumAvailableByProductIds(@Param("productIds") List<Long> productIds);
 
@@ -80,21 +81,21 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
     @Query(value = "SELECT COUNT(*) FROM stocks WHERE quantity > 0 AND quantity <= CASE WHEN min_stock_level IS NULL OR min_stock_level = 0 THEN 2 ELSE min_stock_level END", nativeQuery = true)
     long countLowStockItems();
 
-    @Query("SELECT s FROM Stock s WHERE s.quantity = 0")
+    @Query("SELECT s FROM Stock s WHERE s.quantity <= 0")
     @EntityGraph(value = Stock.GRAPH_WITH_PRODUCT_AND_WAREHOUSE, type = EntityGraph.EntityGraphType.LOAD)
     List<Stock> findOutOfStockItems();
 
-    @Query("SELECT COUNT(s) FROM Stock s WHERE s.quantity = 0")
+    @Query("SELECT COUNT(s) FROM Stock s WHERE s.quantity <= 0")
     long countOutOfStockItems();
 
     @Query("SELECT s FROM Stock s WHERE s.warehouse = :warehouse AND s.quantity <= (CASE WHEN s.minStockLevel IS NULL OR s.minStockLevel = 0 THEN 2 ELSE s.minStockLevel END)")
     @EntityGraph(value = Stock.GRAPH_WITH_PRODUCT_AND_WAREHOUSE, type = EntityGraph.EntityGraphType.LOAD)
     List<Stock> findLowStockItemsByWarehouse(@Param("warehouse") Warehouse warehouse);
 
-    @Query("SELECT SUM(s.quantity) FROM Stock s WHERE s.product = :product")
+    @Query("SELECT SUM(GREATEST(s.quantity, 0)) FROM Stock s WHERE s.product = :product")
     Long getTotalQuantityByProduct(@Param("product") Product product);
 
-    @Query("SELECT SUM(s.quantity) FROM Stock s WHERE s.warehouse = :warehouse")
+    @Query("SELECT SUM(GREATEST(s.quantity, 0)) FROM Stock s WHERE s.warehouse = :warehouse")
     Long getTotalQuantityByWarehouse(@Param("warehouse") Warehouse warehouse);
 
     @EntityGraph(value = Stock.GRAPH_WITH_PRODUCT_AND_WAREHOUSE, type = EntityGraph.EntityGraphType.LOAD)
@@ -128,11 +129,11 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
           AND (CAST(:irsaliyeDateTo AS date) IS NULL OR s.irsaliyeDate <= :irsaliyeDateTo)
           AND (:reservedOnly = false OR COALESCE(s.reservedQuantity, 0) > 0)
           AND (:consignedOnly = false OR COALESCE(s.consignedQuantity, 0) > 0)
-          AND (:hideOutOfStock = false OR s.quantity > 0)
+          AND (:hideOutOfStock = false OR s.quantity <> 0)
           AND (
                 :status = 'ALL'
                 OR (:status = 'LOW' AND s.quantity > 0 AND s.quantity <= (CASE WHEN s.minStockLevel IS NULL OR s.minStockLevel = 0 THEN 2 ELSE s.minStockLevel END))
-                OR (:status = 'OUT' AND s.quantity = 0)
+                OR (:status = 'OUT' AND s.quantity <= 0)
           )
           AND s.lastUpdated >= :lastUpdatedFrom
           AND s.lastUpdated <= :lastUpdatedTo
@@ -160,7 +161,7 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
                               Pageable pageable);
 
     @Query("""
-        SELECT COALESCE(SUM(s.quantity), 0) FROM Stock s
+        SELECT COALESCE(SUM(GREATEST(s.quantity, 0)), 0) FROM Stock s
         JOIN s.product p
         JOIN p.category c
         LEFT JOIN c.parent cp
@@ -189,11 +190,11 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
           AND (CAST(:irsaliyeDateTo AS date) IS NULL OR s.irsaliyeDate <= :irsaliyeDateTo)
           AND (:reservedOnly = false OR COALESCE(s.reservedQuantity, 0) > 0)
           AND (:consignedOnly = false OR COALESCE(s.consignedQuantity, 0) > 0)
-          AND (:hideOutOfStock = false OR s.quantity > 0)
+          AND (:hideOutOfStock = false OR s.quantity <> 0)
           AND (
                 :status = 'ALL'
                 OR (:status = 'LOW' AND s.quantity > 0 AND s.quantity <= (CASE WHEN s.minStockLevel IS NULL OR s.minStockLevel = 0 THEN 2 ELSE s.minStockLevel END))
-                OR (:status = 'OUT' AND s.quantity = 0)
+                OR (:status = 'OUT' AND s.quantity <= 0)
           )
           AND s.lastUpdated >= :lastUpdatedFrom
           AND s.lastUpdated <= :lastUpdatedTo
@@ -291,7 +292,7 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
     }
 
     @Query("""
-        SELECT COALESCE(SUM(s.quantity), 0) FROM Stock s
+        SELECT COALESCE(SUM(GREATEST(s.quantity, 0)), 0) FROM Stock s
         JOIN s.warehouse w
         WHERE (
               w.warehouseType = :warehouseType
@@ -318,7 +319,7 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
                                @Param("digitsPattern") String digitsPattern);
 
     @Query("""
-        SELECT COALESCE(SUM(s.quantity), 0) FROM Stock s
+        SELECT COALESCE(SUM(GREATEST(s.quantity, 0)), 0) FROM Stock s
         JOIN s.warehouse w
         JOIN s.product p
         WHERE p.id = :productId
@@ -333,10 +334,10 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
                                          @Param("productId") Long productId);
 
     @Query("""
-        SELECT COALESCE(SUM(
+        SELECT COALESCE(SUM(GREATEST(
           COALESCE(s.quantity, 0)
           - COALESCE(s.reservedQuantity, 0)
-          - COALESCE(s.consignedQuantity, 0)
+          - COALESCE(s.consignedQuantity, 0), 0)
         ), 0) FROM Stock s
         JOIN s.warehouse w
         JOIN s.product p
@@ -361,7 +362,7 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
                                              @Param("productIds") Collection<Long> productIds);
 
     @Query("""
-        SELECT s.product.id AS productId, SUM(s.quantity) AS totalQuantity
+        SELECT s.product.id AS productId, SUM(GREATEST(s.quantity, 0)) AS totalQuantity
         FROM Stock s
         WHERE s.product.id IN :productIds
         GROUP BY s.product.id
@@ -374,7 +375,7 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
     }
 
     @Query("""
-        SELECT s.warehouse.id AS warehouseId, COALESCE(SUM(s.quantity), 0) AS totalQuantity
+        SELECT s.warehouse.id AS warehouseId, COALESCE(SUM(GREATEST(s.quantity, 0)), 0) AS totalQuantity
         FROM Stock s
         WHERE s.warehouse.id IN :warehouseIds
         GROUP BY s.warehouse.id
@@ -396,10 +397,10 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
      */
     @Query(value = """
         SELECT 
-            COALESCE(SUM(s.quantity), 0) as totalQuantity,
+            COALESCE(SUM(GREATEST(s.quantity, 0)), 0) as totalQuantity,
             COALESCE(SUM(s.reserved_quantity), 0) as totalReserved,
             COALESCE(SUM(s.consigned_quantity), 0) as totalConsigned,
-            COALESCE(SUM(s.quantity * p.price), 0) as totalValue
+            COALESCE(SUM(GREATEST(s.quantity, 0) * p.price), 0) as totalValue
         FROM stocks s
         INNER JOIN products p ON s.product_id = p.id
         """, nativeQuery = true)
@@ -420,11 +421,11 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
             w.id as warehouseId,
             w.name as warehouseName,
             w.location as warehouseLocation,
-            COALESCE(SUM(s.quantity), 0) as totalQuantity,
+            COALESCE(SUM(GREATEST(s.quantity, 0)), 0) as totalQuantity,
             COALESCE(SUM(s.reserved_quantity), 0) as reserved,
             COALESCE(SUM(s.consigned_quantity), 0) as consigned,
             COUNT(DISTINCT s.product_id) as productCount,
-            COALESCE(SUM(s.quantity * p.price), 0) as totalValue
+            COALESCE(SUM(GREATEST(s.quantity, 0) * p.price), 0) as totalValue
         FROM warehouses w
         LEFT JOIN stocks s ON w.id = s.warehouse_id
         LEFT JOIN products p ON s.product_id = p.id
@@ -504,7 +505,7 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
         FROM stocks s
         INNER JOIN products p ON s.product_id = p.id
         INNER JOIN warehouses w ON s.warehouse_id = w.id
-        WHERE s.quantity = 0
+        WHERE s.quantity <= 0
         ORDER BY p.name ASC
         LIMIT 50
         """, nativeQuery = true)
@@ -528,10 +529,10 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
      */
     @Query(value = """
         SELECT 
-            COALESCE(SUM(s.quantity), 0) as totalQuantity,
+            COALESCE(SUM(GREATEST(s.quantity, 0)), 0) as totalQuantity,
             COALESCE(SUM(s.reserved_quantity), 0) as totalReserved,
             COALESCE(SUM(s.consigned_quantity), 0) as totalConsigned,
-            COALESCE(SUM(s.quantity * p.price), 0) as totalValue,
+            COALESCE(SUM(GREATEST(s.quantity, 0) * p.price), 0) as totalValue,
             COUNT(DISTINCT p.id) as productCount
         FROM stocks s
         INNER JOIN products p ON s.product_id = p.id
@@ -579,7 +580,7 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
         SELECT COUNT(*) 
         FROM stocks s
         INNER JOIN products p ON s.product_id = p.id
-        WHERE s.quantity = 0
+        WHERE s.quantity <= 0
           AND (:brandId IS NULL OR p.brand_id = :brandId)
           AND (:colorId IS NULL OR p.color_id = :colorId)
           AND (COALESCE(:hasWarehouseFilter, false) = false OR s.warehouse_id IN (:warehouseIds))
@@ -642,7 +643,7 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
         SELECT MAX(s.irsaliyeNo) AS irsaliyeNo,
                MAX(s.irsaliyeDate) AS irsaliyeDate,
                COUNT(s) AS stockCount,
-               COALESCE(SUM(s.quantity), 0) AS totalQuantity,
+               COALESCE(SUM(GREATEST(s.quantity, 0)), 0) AS totalQuantity,
                MAX(s.lastUpdated) AS lastUpdated
           FROM Stock s
          WHERE s.irsaliyeKey IS NOT NULL

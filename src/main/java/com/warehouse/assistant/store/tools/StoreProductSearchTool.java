@@ -78,7 +78,7 @@ public class StoreProductSearchTool {
 
             if (!filtered.isEmpty()) {
                 List<Long> ids = filtered.stream().map(Product::getId).toList();
-                Map<Long, Long> stockTotals = stockService.getTotalQuantitiesByProductIds(ids);
+                Map<Long, Long> stockTotals = stockService.getSellableQuantitiesByProductIds(ids);
                 return filtered.stream().map(p -> toCard(p, stockTotals.getOrDefault(p.getId(), 0L))).toList();
             }
 
@@ -103,7 +103,7 @@ public class StoreProductSearchTool {
             List<VectorSearchResult> hits = vectorSearchService.searchProducts(query);
             if (hits.isEmpty()) return List.of();
             List<Long> ids = hits.stream().map(VectorSearchResult::id).toList();
-            Map<Long, Long> stockTotals = stockService.getTotalQuantitiesByProductIds(ids);
+            Map<Long, Long> stockTotals = stockService.getSellableQuantitiesByProductIds(ids);
             return ids.stream()
                     .map(productService::getProductByIdWithRelations)
                     .flatMap(java.util.Optional::stream)

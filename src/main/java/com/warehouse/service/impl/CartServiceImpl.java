@@ -291,7 +291,7 @@ public class CartServiceImpl implements CartService {
         } else {
             try {
                 List<Stock> stocks = stockService.getStocksByProduct(product.getId());
-                available = stocks.stream().mapToInt(Stock::getAvailableQuantity).sum();
+                available = stocks.stream().mapToInt(Stock::sellableQuantity).sum();
             } catch (Exception e) {
                 // Falls back to "0 available", which shows the item as out of stock — worth a trace.
                 logger.warn("Sepet stok sorgusu başarısız (productId={}): {}", product.getId(), e.toString());
@@ -344,7 +344,7 @@ public class CartServiceImpl implements CartService {
             int memberAvail = 0;
             try {
                 memberAvail = stockService.getStocksByProduct(m.getId()).stream()
-                    .mapToInt(Stock::getAvailableQuantity).sum();
+                    .mapToInt(Stock::sellableQuantity).sum();
             } catch (Exception e) {
                 logger.warn("Set üyesi stok sorgusu başarısız (productId={}): {}", m.getId(), e.toString());
             }

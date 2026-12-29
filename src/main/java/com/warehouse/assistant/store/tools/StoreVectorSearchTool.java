@@ -45,7 +45,7 @@ public class StoreVectorSearchTool {
         if (hits.isEmpty()) return List.of();
 
         List<Long> ids = hits.stream().map(VectorSearchResult::id).toList();
-        Map<Long, Long> stockTotals = stockService.getTotalQuantitiesByProductIds(ids);
+        Map<Long, Long> stockTotals = stockService.getSellableQuantitiesByProductIds(ids);
 
         return ids.stream()
                 .map(productService::getProductByIdWithRelations)

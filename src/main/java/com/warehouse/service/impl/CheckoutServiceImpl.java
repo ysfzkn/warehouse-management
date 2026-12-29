@@ -128,7 +128,7 @@ public class CheckoutServiceImpl implements CheckoutService {
                 continue;
             }
             List<Stock> stocks = stockService.getStocksByProduct(product.getId());
-            int available = stocks.stream().mapToInt(Stock::getAvailableQuantity).sum();
+            int available = stocks.stream().mapToInt(Stock::sellableQuantity).sum();
             if (available < item.getQuantity()) {
                 errors.add(product.getName() + " icin yeterli stok yok. Mevcut: " + available);
             }

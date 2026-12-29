@@ -44,18 +44,16 @@ public final class StockQuantityValidator {
     }
 
     /**
-     * Validates that available quantity is not negative after update.
+     * Refuses an edit that creates or deepens a shortage. A row that is already short may still
+     * be saved, otherwise its note or minimum level could not be changed until goods arrive.
      *
-     * @param stock the stock to validate
-     * @throws WarehouseManagementException if available quantity would be negative
+     * @param availableBefore available quantity before the edit
+     * @param after the stock with the edit applied
+     * @throws WarehouseManagementException if less is available than before and it is below zero
      */
-    public static void validateAvailableQuantity(Stock stock) {
-        int quantity = stock.getQuantity() != null ? stock.getQuantity() : 0;
-        int reserved = stock.getReservedQuantity() != null ? stock.getReservedQuantity() : 0;
-        int consigned = stock.getConsignedQuantity() != null ? stock.getConsignedQuantity() : 0;
-        int available = quantity - reserved - consigned;
-        
-        if (available < 0) {
+    public static void validateNotWorse(int availableBefore, Stock after) {
+        int available = after.getAvailableQuantity();
+        if (available < 0 && available < availableBefore) {
             throw new WarehouseManagementException(ErrorCode.INSUFFICIENT_STOCK);
         }
     }

@@ -147,7 +147,7 @@ public class StockNotificationServiceImpl implements StockNotificationService {
     private int totalAvailableQuantity(Long productId) {
         try {
             List<Stock> stocks = stockService.getStocksByProduct(productId);
-            return stocks.stream().mapToInt(Stock::getAvailableQuantity).sum();
+            return stocks.stream().mapToInt(Stock::sellableQuantity).sum();
         } catch (Exception e) {
             logger.warn("Stok miktarı okunamadı (productId={}): {}", productId, e.getMessage());
             return 0;

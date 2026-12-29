@@ -64,7 +64,7 @@ public class Stock {
     @JoinColumn(name = "warehouse_id", nullable = false)
     private Warehouse warehouse;
 
-    @Min(value = 0, message = "Quantity cannot be negative")
+    /** Eksi olabilir: çıkmış ama girişi ya da sayımı eksik mal. Eksiye düşüren tek yol onaylı çıkıştır. */
     @Column(nullable = false)
     private Integer quantity = 0;
 
@@ -175,12 +175,20 @@ public class Stock {
         return (this.quantity != null ? this.quantity : 0) - reserved - consigned;
     }
 
+    /**
+     * Bu satırdan satılabilecek adet. Depolar toplanırken {@link #getAvailableQuantity} yerine bu
+     * kullanılır; yoksa bir depodaki eksik, başka deponun malından düşülür.
+     */
+    public int sellableQuantity() {
+        return Math.max(0, getAvailableQuantity());
+    }
+
     public boolean isLowStock() {
         return this.quantity <= this.minStockLevel;
     }
 
     public boolean isOutOfStock() {
-        return this.quantity == 0;
+        return this.quantity <= 0;
     }
 
     @Override

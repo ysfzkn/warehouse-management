@@ -2098,7 +2098,7 @@ const Stock = () => {
     () => stocks.filter((s) => s.quantity <= getEffectiveMin(s) && s.quantity > 0).length,
     [stocks, getEffectiveMin]
   );
-  const localOutOfStockCount = useMemo(() => stocks.filter((s) => s.quantity === 0).length, [stocks]);
+  const localOutOfStockCount = useMemo(() => stocks.filter((s) => s.quantity <= 0).length, [stocks]);
   const safeAllCount = Number.isFinite(stockStatusCounts.all)
     ? stockStatusCounts.all
     : totalStockCount || stocks.length;

@@ -50,6 +50,13 @@ public interface StockService {
 
     Map<Long, Long> getTotalQuantitiesByProductIds(List<Long> productIds);
 
+    /**
+     * Müşteriye satılabilecek adet: rezerve ve emanete ayrılan düşülür, eksideki depo 0 sayılır.
+     * Müşteriye gösterilen her sayı buradan gelir; {@link #getTotalQuantitiesByProductIds} depo
+     * personelinin gördüğü raftaki adettir.
+     */
+    Map<Long, Long> getSellableQuantitiesByProductIds(List<Long> productIds);
+
     Long getTotalQuantityByFilter(StockFilter filter);
 
     Stock createStock(Stock stock);

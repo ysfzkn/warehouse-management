@@ -326,9 +326,9 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
                    AND (pi.aiRole IS NULL OR pi.aiRole <> 'COVER_INPUT')
                ) THEN 0 ELSE 1 END,
           CASE WHEN p.productType = com.warehouse.entity.ProductType.BUNDLE
-                    OR (SELECT COALESCE(SUM(COALESCE(s.quantity, 0)
+                    OR (SELECT COALESCE(SUM(GREATEST(COALESCE(s.quantity, 0)
                                             - COALESCE(s.reservedQuantity, 0)
-                                            - COALESCE(s.consignedQuantity, 0)), 0)
+                                            - COALESCE(s.consignedQuantity, 0), 0)), 0)
                         FROM Stock s WHERE s.product = p) > 0
                THEN 0 ELSE 1 END
     """)
@@ -358,9 +358,9 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
                    AND (pi.aiRole IS NULL OR pi.aiRole <> 'COVER_INPUT')
                ) THEN 0 ELSE 1 END,
           CASE WHEN p.productType = com.warehouse.entity.ProductType.BUNDLE
-                    OR (SELECT COALESCE(SUM(COALESCE(s.quantity, 0)
+                    OR (SELECT COALESCE(SUM(GREATEST(COALESCE(s.quantity, 0)
                                             - COALESCE(s.reservedQuantity, 0)
-                                            - COALESCE(s.consignedQuantity, 0)), 0)
+                                            - COALESCE(s.consignedQuantity, 0), 0)), 0)
                         FROM Stock s WHERE s.product = p) > 0
                THEN 0 ELSE 1 END
     """)

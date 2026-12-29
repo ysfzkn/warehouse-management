@@ -5,6 +5,7 @@ import com.warehouse.dto.PagedResponse;
 import com.warehouse.dto.StockDto;
 import com.warehouse.dto.StockFilter;
 import com.warehouse.dto.StockReservationBreakdownDto;
+import com.warehouse.dto.StockUpdateRequest;
 import com.warehouse.entity.Stock;
 import com.warehouse.service.StockService;
 import com.warehouse.service.StockRequestService;
@@ -446,8 +447,8 @@ public class StockController {
 
     @PutMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<StockDto> updateStock(@PathVariable Long id, @RequestBody Stock stock) {
-        Stock updatedStock = stockService.updateStock(id, stock);
+    public ResponseEntity<StockDto> updateStock(@PathVariable Long id, @RequestBody StockUpdateRequest request) {
+        Stock updatedStock = stockService.updateStock(id, request.toStockDetails());
         try {
             ssePushService.broadcastCounts();
             logger.debug("SSE counts broadcasted after updateStock. stockId={}", updatedStock.getId());
