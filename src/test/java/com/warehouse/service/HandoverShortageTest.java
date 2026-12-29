@@ -7,6 +7,7 @@ import com.warehouse.dto.ServiceHandoverRequest;
 import com.warehouse.dto.StockShortageDto;
 import com.warehouse.entity.Order;
 import com.warehouse.entity.Product;
+import com.warehouse.entity.ProductType;
 import com.warehouse.entity.Stock;
 import com.warehouse.entity.StockTransfer;
 import com.warehouse.entity.StockTransferItem;
@@ -284,6 +285,36 @@ class HandoverShortageTest extends OrderReservationFixture {
         isRefused(() -> issue(request(warehouseA, mixed)), ErrorCode.PRODUCT_NOT_IN_WAREHOUSE);
 
         assertStock(washer, 5, 0);
+    }
+
+    @ParameterizedTest(name = "siparişe bağlı: {0}")
+    @ValueSource(booleans = {false, true})
+    @DisplayName("Setin kendi stoğu yoktur: makbuz üyelerini ister, sete satır açılmaz")
+    void aSetIsRefusedInsteadOfGoingNegative(boolean linked) {
+        Product set = set("Ankastre Set");
+        Stock washer = stock(product("Çamaşır Makinesi"), warehouseA, 5, 1);
+        ServiceHandoverRequest request = request(warehouseA, line(washer, 1), line(set, 1));
+        if (linked) request.setOrderId(order(ayse, OrderStatus.PAID, share(washer, 1)).getId());
+
+        asksForSetMembers(() -> issue(request, new AcknowledgedShortage(set.getId(), 1)), "Ankastre Set");
+
+        assertThat(quantitiesOf(set)).as("setin stok satırları").isEmpty();
+        assertStock(washer, 5, 1);
+        assertThat(transfersInWarehouseA()).isZero();
+    }
+
+    @Test
+    @DisplayName("Düzeltmeyle de makbuza set yazılamaz")
+    void aReceiptCannotBeEditedIntoASet() {
+        Product set = set("Ankastre Set");
+        Stock washer = stock(product("Çamaşır Makinesi"), warehouseA, 5, 0);
+        Long receipt = exit(washer, 1);
+
+        asksForSetMembers(() -> edit(receipt, warehouseA, List.of(line(set, 1)),
+                new AcknowledgedShortage(set.getId(), 1)), "Ankastre Set");
+
+        assertThat(quantitiesOf(set)).as("setin stok satırları").isEmpty();
+        assertStock(washer, 4, 0);
     }
 
     // ─── Planı kapatma ───────────────────────────────────────────────────────
@@ -792,6 +823,18 @@ class HandoverShortageTest extends OrderReservationFixture {
             transfer.addItem(item);
         }
         return transfer;
+    }
+
+    /** Üyelerden oluşan, kendi stoğu olmayan ürün. */
+    private Product set(String name) {
+        Product set = product(name);
+        jdbc.update("UPDATE products SET product_type = ? WHERE id = ?", ProductType.BUNDLE.name(), set.getId());
+        return set;
+    }
+
+    private static void asksForSetMembers(ThrowingCallable action, String setName) {
+        isRefused(action, ErrorCode.VALIDATION_ERROR);
+        assertThatThrownBy(action).hasMessageContaining(setName).hasMessageContaining("setin içindeki ürünleri");
     }
 
     private void makeConsignment(Warehouse warehouse) {

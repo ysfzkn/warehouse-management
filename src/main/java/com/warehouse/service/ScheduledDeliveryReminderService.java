@@ -8,12 +8,14 @@ import com.warehouse.entity.StockTransfer;
 import com.warehouse.entity.StockTransferItem;
 import com.warehouse.enums.DeliveryReminderStage;
 import com.warehouse.enums.DomainEntityType;
+import com.warehouse.enums.TransferStatus;
 import com.warehouse.repository.DeliveryReceiptRepository;
 import com.warehouse.repository.StockTransferRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -52,16 +54,24 @@ public class ScheduledDeliveryReminderService {
     private final EmailService emailService;
     private final SiteSettingService settings;
 
+    /**
+     * Her plan kendi kısa işleminde kilitlenir: tarama bir planı beklerken öbürlerini kilitli
+     * tutmaz ve birinin hatası diğerlerinin damgasını geri almaz.
+     */
+    private final TransactionTemplate perDelivery;
+
     public ScheduledDeliveryReminderService(StockTransferRepository transferRepository,
                                             DeliveryReceiptRepository receiptRepository,
                                             NotificationService notificationService,
                                             EmailService emailService,
-                                            SiteSettingService settings) {
+                                            SiteSettingService settings,
+                                            PlatformTransactionManager transactionManager) {
         this.transferRepository = transferRepository;
         this.receiptRepository = receiptRepository;
         this.notificationService = notificationService;
         this.emailService = emailService;
         this.settings = settings;
+        this.perDelivery = new TransactionTemplate(transactionManager);
     }
 
     /**
@@ -69,22 +79,21 @@ public class ScheduledDeliveryReminderService {
      *
      * @return gönderilen hatırlatma sayısı
      */
-    @Transactional
     public int sweepAll() {
-        List<StockTransfer> open = transferRepository.findOpenScheduledDeliveries();
+        List<Long> open = transferRepository.findOpenScheduledDeliveryIds();
         if (open.isEmpty()) {
             log.debug("[TeslimatHatirlatma] Açık planlı teslimat yok.");
             return 0;
         }
         int sent = 0;
-        for (StockTransfer transfer : open) {
+        for (Long transferId : open) {
             // Tek bir sevkiyatın hatası tüm taramayı düşürmemeli: kırk teslimatın
             // hatırlatması, biri yüzünden gitmeden kalırsa asıl zarar orada.
             try {
-                sent += process(transfer);
+                sent += sweepOne(transferId);
             } catch (Exception e) {
                 log.error("[TeslimatHatirlatma] Sevkiyat {} işlenemedi: {}",
-                        transfer.getId(), e.getMessage(), e);
+                        transferId, e.getMessage(), e);
             }
         }
         log.info("[TeslimatHatirlatma] {} açık plan tarandı, {} hatırlatma gönderildi.",
@@ -97,14 +106,22 @@ public class ScheduledDeliveryReminderService {
      *
      * <p>Sabah koşan job'ı beklemek, bugüne veya yarına planlanan bir teslimatın
      * hatırlatmasını tamamen kaçırmak demek: o günün taraması çoktan geçmiş olur.</p>
+     *
+     * <p>Kayıt kilitlenerek okunuyor: damga yazılırken bütün sütunlar yazıldığı için, arada
+     * kapatılan bir teslimat kilitsiz okumada yeniden açık hâle gelirdi.</p>
      */
-    @Transactional
     public int sweepOne(Long transferId) {
-        StockTransfer transfer = transferRepository.findById(transferId).orElse(null);
-        if (transfer == null || transfer.getScheduledDeliveryAt() == null) {
-            return 0;
-        }
-        return process(transfer);
+        Integer sent = perDelivery.execute(status -> transferRepository.lockById(transferId)
+                .filter(ScheduledDeliveryReminderService::isOpenPlan)
+                .map(this::process)
+                .orElse(0));
+        return sent == null ? 0 : sent;
+    }
+
+    private static boolean isOpenPlan(StockTransfer transfer) {
+        return transfer.getScheduledDeliveryAt() != null
+                && (transfer.getStatus() == TransferStatus.PENDING
+                        || transfer.getStatus() == TransferStatus.IN_TRANSIT);
     }
 
     // ───────────────────────────── Aşama hesabı ──────────────────────────────

@@ -33,6 +33,8 @@ public final class BusinessMessages {
                     + "Siparişi yeniden seçin ya da \"Siparişe bağlama\" seçeneğiyle devam edin.";
     public static final String CONSIGNED_ROW_NOT_CHOSEN =
             "%s için emanet depoda birden fazla müşterinin kaydı var; hangi kayıttan çıkacağını seçin.";
+    public static final String SET_HAS_NO_STOCK =
+            "%s bir ürün seti ve kendi stoğu yok; set yerine setin içindeki ürünleri ayrı ayrı ekleyin.";
 }
 
 

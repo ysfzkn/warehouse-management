@@ -17,6 +17,7 @@ import com.warehouse.dto.TransferReturnRequest;
 import com.warehouse.enums.TransferReturnOrderOutcome;
 import com.warehouse.entity.Order;
 import com.warehouse.entity.Product;
+import com.warehouse.entity.ProductType;
 import com.warehouse.entity.Stock;
 import com.warehouse.entity.StockTransfer;
 import com.warehouse.entity.StockTransferItem;
@@ -258,9 +259,10 @@ public class StockTransferServiceImpl implements StockTransferService {
     }
 
     /**
-     * Stoğu oynatan yollar için: sevkiyatı, sonra bağlı siparişini kilitler, ardından ilişkileriyle
-     * yükler. Sevkiyat kilitlerden sonra yeniden okunur: beklerken başka bir işlem kapatmış ya da
-     * siparişin payını ona devretmiş olabilir.
+     * Sevkiyatı değiştiren her yol için: sevkiyatı, sonra bağlı siparişini kilitler, ardından
+     * ilişkileriyle yükler. Sevkiyat kilitlerden sonra yeniden okunur: beklerken başka bir işlem
+     * kapatmış ya da siparişin payını ona devretmiş olabilir. Stoğa dokunmayan yollar da kilitler:
+     * kayıt bütün sütunlarıyla yazıldığından, eski okunan durum kapanışı geri alırdı.
      */
     private StockTransfer lockTransferOrThrow(Long id) {
         StockTransfer transfer = stockTransferRepository.lockById(id)
@@ -604,6 +606,7 @@ public class StockTransferServiceImpl implements StockTransferService {
                     "Planlanan teslim tarihi gelecekte olmalıdır. Mal şu anda çıkıyorsa "
                             + "planlı teslimat seçeneğini kapatın.");
         }
+        refuseSets(request.getItems());
         requireOrderDecision(request);
 
         StockTransfer transfer = new StockTransfer();
@@ -657,6 +660,21 @@ public class StockTransferServiceImpl implements StockTransferService {
 
         return completeTransfer(created.getId(),
                 "Servise teslim edildi — taşıyıcı sonradan belirlenecek", approval);
+    }
+
+    /**
+     * Setin kendi stoğu yoktur, siparişte üyeleri ayrılır. Makbuza set yazılsaydı setin satırı eksiye
+     * düşer, binadan çıkan üyeler ise satışta kalmaya devam ederdi.
+     */
+    private void refuseSets(List<ServiceHandoverRequest.Item> lines) {
+        List<Long> productIds = lines.stream().map(ServiceHandoverRequest.Item::getProductId).distinct().toList();
+        productRepository.findAllById(productIds).stream()
+                .filter(product -> product.getProductType() == ProductType.BUNDLE)
+                .findFirst()
+                .ifPresent(set -> {
+                    throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
+                            String.format(BusinessMessages.SET_HAS_NO_STOCK, set.getName()));
+                });
     }
 
     /**
@@ -820,7 +838,7 @@ public class StockTransferServiceImpl implements StockTransferService {
                     "Teslim tarihi yalnızca yönetici veya stok çıkış yetkisi olan "
                             + "kullanıcı tarafından değiştirilebilir.");
         }
-        StockTransfer transfer = getTransferByIdOrThrow(transferId);
+        StockTransfer transfer = lockTransferOrThrow(transferId);
         if (transfer.getScheduledDeliveryAt() == null) {
             throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
                     "Bu sevkiyat planlı bir teslimat değil; teslim tarihi değiştirilemez.");
@@ -871,7 +889,7 @@ public class StockTransferServiceImpl implements StockTransferService {
 
     @Override
     public StockTransfer assignCarrier(Long transferId, CarrierAssignmentRequest request) {
-        StockTransfer transfer = getTransferByIdOrThrow(transferId);
+        StockTransfer transfer = lockTransferOrThrow(transferId);
         if (!transfer.isCarrierPending()) {
             throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
                     "Bu sevkiyatın taşıyıcı bilgisi zaten girilmiş.");
@@ -916,6 +934,7 @@ public class StockTransferServiceImpl implements StockTransferService {
         }
         StockTransfer transfer = lockTransferOrThrow(transferId);
         requireEditableHandover(transfer, request.getExpectedUpdatedAt());
+        refuseSets(request.getItems());
 
         Warehouse oldWarehouse = transfer.getSourceWarehouse();
         Warehouse newWarehouse = findWarehouseOrThrow(request.getSourceWarehouseId());
@@ -1901,7 +1920,7 @@ public class StockTransferServiceImpl implements StockTransferService {
     @Override
     public StockTransfer updateTransfer(Long transferId, StockTransfer updatedTransfer) {
         logger.info("Updating transfer with id: {}", transferId);
-        StockTransfer transfer = getTransferByIdOrThrow(transferId);
+        StockTransfer transfer = lockTransferOrThrow(transferId);
 
         if (transfer.getStatus() != TransferStatus.PENDING) {
             logger.warn("Only pending transfers can be updated. Current status: {}", transfer.getStatus());
@@ -2138,7 +2157,7 @@ public class StockTransferServiceImpl implements StockTransferService {
 
     @Override
     public StockTransfer rejectTransferStart(Long transferId, String rejectionReason) {
-        StockTransfer transfer = getTransferByIdOrThrow(transferId);
+        StockTransfer transfer = lockTransferOrThrow(transferId);
         if (transfer.getApprovalStatus() != TransferApprovalStatus.PENDING) {
             throw new WarehouseManagementException(ErrorCode.INVALID_TRANSFER_STATUS, "Onay bekleyen transfer bulunamadı");
         }
@@ -2515,7 +2534,7 @@ public class StockTransferServiceImpl implements StockTransferService {
 
     @Override
     public StockTransfer linkCustomer(Long transferId, Long customerId) {
-        StockTransfer transfer = getTransferByIdOrThrow(transferId);
+        StockTransfer transfer = lockTransferOrThrow(transferId);
         if (transfer.getTransferType() != TransferType.CUSTOMER_DELIVERY) {
             throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR,
                     "Yalnızca müşteri sevkiyatları bir müşteri kaydıyla eşleştirilebilir");
