@@ -248,7 +248,7 @@ describe('yeni kayıt', () => {
     ['SALE', 'Havale', 'Seçtiğiniz bankadaki hesaba geçmiş sayılır.'],
     ['EXPENSE', 'Kasadan nakit', 'Seçtiğiniz kasadaki nakitten düşer.'],
     ['EXPENSE', 'Kredi kartı', 'Kartla ödenir; kart borcu ayrıca “Ödeme yap” ile girilir.'],
-    ['EXPENSE', 'Havale', 'Seçtiğiniz bankadaki hesaptan düşer.'],
+    ['EXPENSE', 'Bankadan ödenen', 'Seçtiğiniz bankadaki hesaptan düşer.'],
   ])('%s, %s: etkisi yazılır', async (type, method, hint) => {
     await show({ type });
     pick(method);

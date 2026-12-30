@@ -151,7 +151,7 @@ export default function LedgerFilters({ value, onChange }) {
           <Choice
             label="Ödeme şekli"
             all="Tüm ödemeler"
-            options={Object.entries(SALE_METHODS)}
+            options={Object.entries({ ...SALE_METHODS, TRANSFER: 'Havale, bankadan ödenen' })}
             value={value.method}
             onChange={(method) => set('method', method)}
           />

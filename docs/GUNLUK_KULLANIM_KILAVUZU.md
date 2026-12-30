@@ -42,7 +42,7 @@ Yönetici her mağazada yetkilidir, bu yüzden tabloda yer almaz. Mağaza, banka
 - **Müşteri adı soyadı ve telefon** isteğe bağlıdır, yalnızca taksitlide ad zorunludur. Daha önce yazdığınız müşteriler siz yazarken önerilir. Yöneticiye sistemde kayıtlı müşteriler de önerilir; seçince telefonu da dolar.
 - Müşteri yarısını nakit, yarısını kartla ödediyse iki ayrı satış girin.
 
-**Gider girmek için** "Gider ekle"ye basın. Tutarı yazın, ne için olduğunu (kira, yemek, fatura gibi) ve nereden ödendiğini seçin. "Kasadan nakit" seçerseniz kasadaki para azalır. Kartla ya da banka hesabından ödenen giderin kasayla ilgisi yoktur; kasa sorulmaz.
+**Gider girmek için** "Gider ekle"ye basın. Tutarı yazın, ne için olduğunu (kira, yemek, fatura gibi) ve nereden ödendiğini seçin. "Kasadan nakit" seçerseniz kasadaki para azalır. Hesaptan havaleyle, otomatik ödemeyle ya da senet için ödediyseniz "Bankadan ödenen"i seçip bankayı işaretleyin. Kartla ya da banka hesabından ödenen giderin kasayla ilgisi yoktur; kasa sorulmaz.
 
 **Kasadaki parayla ilgili diğer işler** "Kasalar" bölümünde, her kasanın yanındadır. Hiçbiri satış ya da gider sayılmaz.
 - **Para koy:** Örneğin para üstü için kasaya para koyduğunuzda. Açıklama zorunludur.

@@ -638,11 +638,11 @@ describe('havale, ödeme ve virman', () => {
     expect(screen.getAllByRole('dialog')).toEqual([screen.getByRole('dialog', { name: title })]);
   });
 
-  test('gider havale ve seçili bankayla açılır', async () => {
+  test('gider bankadan ödenen ve seçili bankayla açılır', async () => {
     await show();
     await press('Ödeme yap');
     await press(/^Gider/);
-    expect(radio('Havale')).toBeChecked();
+    expect(radio('Bankadan ödenen')).toBeChecked();
     expect(radio('Ziraat Bankası')).toBeChecked();
   });
 

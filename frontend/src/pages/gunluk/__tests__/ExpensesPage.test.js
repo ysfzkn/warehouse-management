@@ -315,7 +315,7 @@ describe('gider ekleme', () => {
     ]);
     await show();
     await press(ADD);
-    expect(within(screen.getByRole('dialog')).getByRole('radio', { name: 'Havale' })).toBeChecked();
+    expect(within(screen.getByRole('dialog')).getByRole('radio', { name: 'Bankadan ödenen' })).toBeChecked();
   });
 
   test('bugünün kasaları kapandıysa da kartla ve hesaptan ödenen gider girilir', async () => {
@@ -323,7 +323,7 @@ describe('gider ekleme', () => {
     ledgerApi.day.mockResolvedValue(locked(11));
     await show();
     await press(ADD);
-    expect(within(screen.getByRole('dialog')).getByRole('radio', { name: 'Havale' })).toBeChecked();
+    expect(within(screen.getByRole('dialog')).getByRole('radio', { name: 'Bankadan ödenen' })).toBeChecked();
   });
 
   test('yöneten kişi geçmiş güne yazabildiği için bugün kapalıyken de ekler', async () => {

@@ -1,25 +1,28 @@
 import React from 'react';
 import { formatIsoDateTr } from '../../utils/date';
-import { SALE_METHODS } from '../../utils/ledgerMethods';
+import { methodName } from '../../utils/ledgerMethods';
 import { formatTRY } from '../../utils/money';
 
+const money = (value) => formatTRY(value);
+
+/** [alan, adı, yazılışı]; yazılış değeri ve kaydın o hâlini alır. */
 const FIELDS = [
   ['date', 'Tarih', formatIsoDateTr],
-  ['amount', 'Tutar', formatTRY],
-  ['downPayment', 'Peşinat', formatTRY],
-  ['method', 'Ödeme şekli', (method) => SALE_METHODS[method]],
+  ['amount', 'Tutar', money],
+  ['downPayment', 'Peşinat', money],
+  ['method', 'Ödeme şekli', (method, { type }) => methodName({ type, method })],
   ['branchName', 'Mağaza'],
   ['registerName', 'Kasa'],
   ['counterRegisterName', 'Karşı kasa'],
   ['bankName', 'Banka'],
   ['counterBankName', 'Paranın geçtiği banka'],
-  ['expectedCommission', 'Banka kesintisi', formatTRY],
+  ['expectedCommission', 'Banka kesintisi', money],
   ['customerName', 'Müşteri'],
   ['customerPhone', 'Telefon'],
   ['categoryName', 'Gider türü'],
   ['description', 'Açıklama'],
-  ['expected', 'Kasada olması gereken', formatTRY],
-  ['counted', 'Sayılan', formatTRY],
+  ['expected', 'Kasada olması gereken', money],
+  ['counted', 'Sayılan', money],
 ];
 
 const lineText = (line) => (line ? `${formatIsoDateTr(line.dueDate)} ${formatTRY(line.amount)}` : 'yok');
@@ -32,7 +35,10 @@ const changedLines = (before, after) => {
     .filter(([, from, to]) => from !== to);
 };
 
-const text = (value, format = String) => (value === null || value === undefined ? 'boş' : format(value));
+const text = (entry, field, format = String) => {
+  const value = entry?.[field] ?? null;
+  return value === null ? 'boş' : format(value, entry);
+};
 
 /** Bir düzeltmede değişen alanlar: "Tutar: eski → yeni". after yoksa (silme) bir şey çizilmez. */
 export default function ChangeLines({ before, after }) {
@@ -42,7 +48,7 @@ export default function ChangeLines({ before, after }) {
       {FIELDS.filter(([field]) => (before?.[field] ?? null) !== (after[field] ?? null)).map(
         ([field, label, format]) => (
           <div key={field}>
-            {label}: {text(before?.[field], format)} → {text(after[field], format)}
+            {label}: {text(before, field, format)} → {text(after, field, format)}
           </div>
         )
       )}

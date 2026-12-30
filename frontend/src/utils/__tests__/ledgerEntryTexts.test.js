@@ -33,6 +33,11 @@ test.each([
     { type: 'BANK_IN', bankName: 'Ziraat', description: 'Kira iadesi' },
     ['Kira iadesi', 'Hesaba geldi, Ziraat · Merkez'],
   ],
+  [
+    { type: 'EXPENSE', method: 'TRANSFER', bankName: 'Ziraat', categoryName: 'Senet', description: 'Ocak' },
+    ['Ocak', 'Senet · Bankadan ödenen, Ziraat · Merkez'],
+  ],
+  [{ type: 'SALE', method: 'TRANSFER', bankName: 'Ziraat' }, ['Satış', 'Havale, Ziraat · Merkez']],
 ])('%j', (entry, expected) => {
   expect(texts(entry)).toEqual(expected);
 });

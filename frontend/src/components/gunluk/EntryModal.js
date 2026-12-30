@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { idText, idValue, useRegisterEntry } from '../../hooks/useRegisterEntry';
 import { parseAmount } from '../../utils/ledgerAmount';
-import { METHODS, SALE_METHODS } from '../../utils/ledgerMethods';
+import { EXPENSE_METHODS, METHODS, SALE_METHODS } from '../../utils/ledgerMethods';
 import { openRegisters, rememberPlace } from '../../utils/ledgerRegisters';
 import { formatTRY } from '../../utils/money';
 import ChoiceField from './ChoiceField';
@@ -55,7 +55,7 @@ const KINDS = {
     cancelTitle: 'Gideri sil',
     added: 'Gider eklendi.',
     methodLabel: 'Nereden ödendi',
-    methods: { ...METHODS, CASH: 'Kasadan nakit' },
+    methods: { ...EXPENSE_METHODS, CASH: 'Kasadan nakit' },
     hints: {
       CASH: 'Seçtiğiniz kasadaki nakitten düşer.',
       CARD: 'Kartla ödenir; kart borcu ayrıca “Ödeme yap” ile girilir.',
