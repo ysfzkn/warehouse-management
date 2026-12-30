@@ -67,16 +67,6 @@ public class LedgerSetupController {
         return setupService.updateRegister(id, request);
     }
 
-    @PostMapping("/banks")
-    public NamedItemDto createBank(@RequestBody NamedItemRequest request) {
-        return setupService.createBank(request);
-    }
-
-    @PutMapping("/banks/{id}")
-    public NamedItemDto updateBank(@PathVariable Long id, @RequestBody NamedItemRequest request) {
-        return setupService.updateBank(id, request);
-    }
-
     @PostMapping("/categories")
     public NamedItemDto createCategory(@RequestBody NamedItemRequest request) {
         return setupService.createCategory(request);

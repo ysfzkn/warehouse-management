@@ -192,6 +192,8 @@ beforeEach(() => {
     'entryHistory',
     'settlement',
     'cancelSettlement',
+    'checkEntries',
+    'plans',
   ].forEach((name) => jest.spyOn(ledgerApi, name).mockResolvedValue([]));
   as();
   setupOf([MERKEZ, CARSI]);
@@ -204,7 +206,7 @@ describe('günün görünümü', () => {
     expect(heading()).toBe('28 Aralık Pazartesi');
     expect(ledgerApi.day).toHaveBeenCalledWith({ date: TODAY });
     const summary = region('Günün özeti');
-    ['Satış₺18.100,00', 'Gider₺1.132,00', 'Günün farkı₺16.968,00'].forEach((text) =>
+    ['Satış₺18.100,00', 'Gider-₺1.132,00', 'Günün farkı₺16.968,00'].forEach((text) =>
       expect(summary).toHaveTextContent(text)
     );
     ['Nakit ₺3.200,00', 'Kredi kartı ₺14.900,00', 'Havale ₺0,00'].forEach((text) =>
@@ -226,7 +228,7 @@ describe('günün görünümü', () => {
     await show();
     expect(region('Günün özeti')).toHaveTextContent('Nakit ₺0,00');
     expect(screen.queryByTestId('split-bar')).not.toBeInTheDocument();
-    expect(region('Gelir')).toHaveTextContent('Bu gün için satış girilmemiş. “Satış ekle” ile başlayın.');
+    expect(region('Satış')).toHaveTextContent('Bu gün için satış girilmemiş. “Satış ekle” ile başlayın.');
     expect(region('Gider')).toHaveTextContent('Bu gün için gider girilmemiş.');
     expect(screen.queryByText('Banka kesintisi')).not.toBeInTheDocument();
     expect(region('Bankaya yatanlar')).toHaveTextContent('Bu gün bankaya yatan yok.');
@@ -237,9 +239,9 @@ describe('günün görünümü', () => {
     ledgerApi.day.mockRejectedValueOnce(new Error('Network Error'));
     await show();
     expect(screen.getByRole('alert')).toHaveTextContent('Sunucuya ulaşılamadı');
-    expect(screen.queryByRole('region', { name: 'Gelir' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Satış' })).not.toBeInTheDocument();
     await press(/Tekrar Dene/);
-    expect(region('Gelir')).toHaveTextContent('Köşe koltuk');
+    expect(region('Satış')).toHaveTextContent('Köşe koltuk');
   });
 
   test('tek mağaza varsa mağaza seçimi sorulmaz', async () => {
@@ -265,13 +267,13 @@ describe('günün görünümü', () => {
 describe('kalabalık gün', () => {
   const manySales = (count) =>
     Array.from({ length: count }, (_, i) => ({ ...DAY.income[0], id: 900 + i, description: `Fiş ${i + 1}` }));
-  const rows = () => within(region('Gelir')).queryAllByText(/^Fiş /).length;
+  const rows = () => within(region('Satış')).queryAllByText(/^Fiş /).length;
 
   test('liste kısa başlar, sayısı ve toplamı tam yazar, düğmeyle açılıp kapanır', async () => {
     ledgerApi.day.mockResolvedValue({ ...DAY, income: manySales(12) });
     await show();
     expect(rows()).toBe(8);
-    expect(region('Gelir')).toHaveTextContent('12 kayıt');
+    expect(region('Satış')).toHaveTextContent('12 kayıt');
     await press('12 kaydın tümünü göster');
     expect(rows()).toBe(12);
     await press('Daha az göster');
@@ -804,7 +806,7 @@ describe('satırlar', () => {
       income: [DAY.income[0], { ...DAY.income[0], id: 9, settled: true }],
     });
     await show();
-    const [waiting, settled] = within(region('Gelir')).getAllByRole('button');
+    const [waiting, settled] = within(region('Satış')).getAllByRole('button');
     expect(waiting).toHaveTextContent(
       '10:12 Köşe koltuk Kredi kartı, Ziraat Bankası · Merkez Bankada bekliyor ₺14.900,00'
     );
@@ -813,10 +815,10 @@ describe('satırlar', () => {
 
   test('birden fazla mağaza gösterilirken kasalar mağazasıyla, tek mağazada yalnız yazar', async () => {
     await show();
-    expect(region('Gelir')).toHaveTextContent('Nakit, Merkez, Ana Kasa');
+    expect(region('Satış')).toHaveTextContent('Nakit, Merkez, Ana Kasa');
     expect(region('Kasa hareketleri')).toHaveTextContent('Kasaya para konuldu, Merkez, Ana Kasa');
     await act(async () => write('Mağaza', '1'));
-    expect(region('Gelir')).toHaveTextContent('Nakit, Ana Kasa');
+    expect(region('Satış')).toHaveTextContent('Nakit, Ana Kasa');
     // Karşı kasa başka mağazadaysa adı tek başına yanıltır.
     expect(region('Kasa hareketleri')).toHaveTextContent('Ana Kasa → Çarşı, Şube Kasası');
   });
@@ -824,7 +826,7 @@ describe('satırlar', () => {
   test('tek mağaza varsa kasaların yanına mağaza yazılmaz', async () => {
     setupOf([MERKEZ]);
     await show();
-    expect(region('Gelir')).toHaveTextContent('Nakit, Ana Kasa');
+    expect(region('Satış')).toHaveTextContent('Nakit, Ana Kasa');
   });
 
   test('gece yarısını geçen kayıt, sayfa yeni günü gösterirken eski gününü söyler', async () => {
@@ -854,7 +856,7 @@ describe('satırlar', () => {
   test('sonradan girilen kaydın giriş saati günün saati gibi gösterilmez', async () => {
     ledgerApi.day.mockResolvedValue({ ...DAY, income: [{ ...DAY.income[0], date: '2026-12-20' }] });
     await show();
-    expect(region('Gelir')).not.toHaveTextContent('10:12');
+    expect(region('Satış')).not.toHaveTextContent('10:12');
   });
 
   test.each([
@@ -905,5 +907,236 @@ describe('satırlar', () => {
     ledgerApi.day.mockResolvedValue({ ...DAY, transfers: [] });
     await press('Ödemeyi geri al');
     expect(region('Bankaya yatanlar')).toHaveTextContent('Bu gün bankaya yatan yok.');
+  });
+});
+
+describe('taksitler', () => {
+  const COLLECTION = entry(20, 'INSTALMENT_COLLECTION', {
+    method: 'CASH',
+    amount: 2000,
+    customerName: 'Ali Kaya',
+    planId: 60,
+  });
+  const collected = () =>
+    ledgerApi.day.mockResolvedValue({
+      ...DAY,
+      totals: { ...DAY.totals, collections: 2000, cashCollections: 2000 },
+      collections: [COLLECTION],
+    });
+
+  test('tahsilat ayrı kartta ve özette durur, satışa eklenmez', async () => {
+    collected();
+    await show();
+    const card = region('Taksit tahsilatı');
+    expect(card).toHaveTextContent('Ali Kaya');
+    expect(card).toHaveTextContent('Satış toplamına eklenmez');
+    const summary = region('Günün özeti');
+    expect(summary).toHaveTextContent('Satış₺18.100,00');
+    expect(summary).toHaveTextContent('Taksit tahsilatı₺2.000,00');
+    expect(region('Satış')).not.toHaveTextContent('Ali Kaya');
+  });
+
+  test('tahsilat yoksa boş kart çizilmez', async () => {
+    await show();
+    expect(screen.queryByRole('region', { name: 'Taksit tahsilatı' })).not.toBeInTheDocument();
+  });
+
+  test('satış mavi, tahsilat yeşil, gider kırmızı ve eksilidir', async () => {
+    collected();
+    await show();
+    const summary = within(region('Günün özeti'));
+    expect(summary.getByText('₺18.100,00')).toHaveClass('gunluk-sale');
+    expect(summary.getByText('₺2.000,00')).toHaveClass('gunluk-in');
+    expect(summary.getByText('-₺1.132,00')).toHaveClass('gunluk-out');
+    expect(within(region('Gider')).getByText('-₺640,00')).toHaveClass('gunluk-out');
+  });
+
+  test('vadesi gelen ve geciken taksitler tek bağlantıdır, geçmiş günde ve yokken çıkmaz', async () => {
+    const dueInstalments = { overdueCount: 2, overdueAmount: 3000, todayCount: 1, todayAmount: 500 };
+    ledgerApi.day.mockResolvedValue({ ...DAY, dueInstalments });
+    await show();
+    const link = screen.getByRole('link', { name: /Taksitlere git/ });
+    expect(link).toHaveTextContent('2 taksitli satışta gecikme var, ₺3.000,00');
+    expect(link).toHaveTextContent('1 taksitli satışın vadesi bugün, ₺500,00');
+    expect(link).toHaveAttribute('href', expect.stringMatching(/^\/gunluk\/taksitler/));
+    await press('Önceki gün');
+    expect(screen.queryByRole('link', { name: /Taksitlere git/ })).not.toBeInTheDocument();
+    ledgerApi.day.mockResolvedValue({ ...DAY, dueInstalments: { overdueCount: 0, todayCount: 0 } });
+    await press('Bugüne dön');
+    expect(screen.queryByRole('link', { name: /Taksitlere git/ })).not.toBeInTheDocument();
+  });
+
+  test('mağaza seçiliyken bağlantı o mağazanın taksitlerini açar', async () => {
+    const dueInstalments = { overdueCount: 2, overdueAmount: 3000, todayCount: 0, todayAmount: 0 };
+    ledgerApi.day.mockResolvedValue({ ...DAY, dueInstalments });
+    await show();
+    const link = () => screen.getByRole('link', { name: /Taksitlere git/ });
+    expect(link()).toHaveAttribute('href', '/gunluk/taksitler?state=DUE');
+    await act(async () => write('Mağaza', '2'));
+    expect(link()).toHaveAttribute('href', '/gunluk/taksitler?state=DUE&branchId=2');
+  });
+
+  test('"Taksit tahsil et" tahsilat penceresini açar', async () => {
+    ledgerApi.plans.mockResolvedValue({ content: [], totalPages: 0, totalElements: 0, metadata: {} });
+    await show();
+    await press('Taksit tahsil et');
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  });
+
+  test('taksitli satış ödeme dağılımında yazar', async () => {
+    ledgerApi.day.mockResolvedValue({ ...DAY, totals: { ...DAY.totals, instalmentSales: 5000 } });
+    await show();
+    expect(region('Günün özeti')).toHaveTextContent('Taksitli ₺5.000,00');
+  });
+});
+
+describe('kontrol işareti', () => {
+  const [CARD, CASH] = DAY.income;
+  const CHECKED = { checkable: true, checkedAt: `${TODAY}T18:00:00`, checkedBy: 'mehmet' };
+  const dayWith = (income, checks) => ({ ...DAY, income, checks });
+  const box = (name) => screen.getByRole('checkbox', { name });
+  const tick = (name) => act(async () => void fireEvent.click(box(name)));
+  const WHO_CHECKS = 'Kontrolü mağazayı yöneten kişi yapar.';
+  const CARD_BOX = /^Köşe koltuk/;
+  const CASH_BOX = /^Satış, ₺3\.200,00/;
+  const progress = () => region('Günün kontrolü');
+  beforeEach(() =>
+    ledgerApi.day.mockResolvedValue(
+      dayWith(
+        [
+          { ...CARD, checkable: true, version: 4 },
+          { ...CASH, ...CHECKED },
+        ],
+        { total: 8, checked: 1 }
+      )
+    )
+  );
+
+  test('kutu kaydı açmaz; işaret yanıttan önce görünür ve sayılır', async () => {
+    await show();
+    expect(progress()).toHaveTextContent('8 kaydın 1’i kontrol edildi');
+    expect(box(CASH_BOX)).toBeChecked();
+    const answer = later();
+    ledgerApi.checkEntries.mockReturnValue(answer.promise);
+    ledgerApi.day.mockClear();
+    await tick(CARD_BOX);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(box(CARD_BOX)).toBeChecked();
+    expect(progress()).toHaveTextContent('8 kaydın 2’si kontrol edildi');
+    await answer.answer({ updated: [{ ...CARD, ...CHECKED, version: 4 }], skipped: [] });
+    expect(ledgerApi.checkEntries.mock.calls).toEqual([
+      [{ checked: true, entries: [{ id: 1, version: 4 }] }],
+    ]);
+    expect(box(CARD_BOX)).toBeChecked();
+    expect(screen.getAllByTitle('mehmet kontrol etti, 28.12.2026 18:00')).toHaveLength(2);
+    expect(ledgerApi.day).not.toHaveBeenCalled();
+  });
+
+  test('işaret kaldırılır', async () => {
+    await show();
+    ledgerApi.checkEntries.mockResolvedValue({
+      updated: [{ ...CASH, checkable: true, checkedAt: null, checkedBy: null }],
+      skipped: [],
+    });
+    await tick(CASH_BOX);
+    expect(ledgerApi.checkEntries.mock.calls[0][0].checked).toBe(false);
+    expect(box(CASH_BOX)).not.toBeChecked();
+    expect(progress()).toHaveTextContent('8 kaydın hiçbiri kontrol edilmedi');
+  });
+
+  test('kaydedilemezse işaret geri döner ve sebebi söylenir', async () => {
+    await show();
+    ledgerApi.checkEntries.mockRejectedValue(new Error('Network Error'));
+    await tick(CARD_BOX);
+    expect(box(CARD_BOX)).not.toBeChecked();
+    expect(progress()).toHaveTextContent('8 kaydın 1’i kontrol edildi');
+    expect(screen.getByText(/^İşaret kaydedilemedi\. Sunucuya ulaşılamadı/)).toBeInTheDocument();
+  });
+
+  test('"Hepsini işaretle" kalanları gönderir; atlanan söylenir, gün yenilenir', async () => {
+    const [saved, changed] = [
+      { ...CARD, checkable: true },
+      { ...CASH, checkable: true },
+    ];
+    ledgerApi.day.mockResolvedValue(dayWith([saved, changed], { total: 2, checked: 0 }));
+    await show();
+    ledgerApi.checkEntries.mockResolvedValue({ updated: [{ ...saved, ...CHECKED }], skipped: [2] });
+    ledgerApi.day.mockResolvedValue(
+      dayWith(
+        [
+          { ...saved, ...CHECKED },
+          { ...changed, amount: 3300, version: 1 },
+        ],
+        { total: 2, checked: 1 }
+      )
+    );
+    await press('Hepsini işaretle');
+    expect(ledgerApi.checkEntries.mock.calls[0][0].entries.map(({ id }) => id)).toEqual([1, 2]);
+    expect(screen.getByText(/^1 kayıt siz bakarken değiştiği için işaretlenmedi/)).toBeInTheDocument();
+    expect(box(/^Satış, ₺3\.300,00/)).not.toBeChecked();
+    expect(progress()).toHaveTextContent('2 kaydın 1’i kontrol edildi');
+  });
+
+  test('işaretlenecek kayıt kalmayınca düğme kalkar, odak sayfanın başına düşmez', async () => {
+    ledgerApi.day.mockResolvedValue(dayWith([{ ...CARD, checkable: true }], { total: 1, checked: 0 }));
+    await show();
+    ledgerApi.checkEntries.mockResolvedValue({ updated: [{ ...CARD, ...CHECKED }], skipped: [] });
+    button('Hepsini işaretle').focus();
+    await press('Hepsini işaretle');
+    noButton('Hepsini işaretle');
+    expect(progress()).toHaveFocus();
+  });
+
+  test('yetkisi olmayan kişiye kutu değil, yapılmış işaret görünür', async () => {
+    ledgerApi.day.mockResolvedValue(
+      dayWith([CARD, { ...CASH, ...CHECKED, checkable: false }], { total: 2, checked: 1 })
+    );
+    await show();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getByText('mehmet kontrol etti, 28.12.2026 18:00')).toBeInTheDocument();
+    noButton('Hepsini işaretle');
+    expect(progress()).toHaveTextContent(WHO_CHECKS);
+  });
+
+  test('kutusu da işareti de olmayan günde boş kutu yeri ayrılmaz, kontrolü kimin yaptığı yazar', async () => {
+    ledgerApi.day.mockResolvedValue(dayWith([CARD, CASH], { total: 8, checked: 0 }));
+    await show();
+    expect(line(region('Satış'), 'Köşe koltuk').innerHTML).not.toContain('gunluk-tick');
+    expect(progress()).toHaveTextContent(`8 kaydın hiçbiri kontrol edilmedi${WHO_CHECKS}`);
+  });
+
+  test('işaretleyebilen kişiye ve tümü kontrol edilince kimin yaptığı yazılmaz', async () => {
+    await show();
+    expect(progress()).not.toHaveTextContent(WHO_CHECKS);
+    ledgerApi.day.mockResolvedValue(
+      dayWith([{ ...CASH, ...CHECKED, checkable: false }], { total: 1, checked: 1 })
+    );
+    await press('Önceki gün');
+    expect(progress()).toHaveTextContent('Günün tek kaydı kontrol edildi');
+    expect(progress()).not.toHaveTextContent(WHO_CHECKS);
+  });
+
+  // İşaretten önce istenen gün sonra gelirse kaydın işaretsiz hâlini taşır.
+  test('işaret sırasında süren yenileme eski hâli getirirse gün yeniden okunur', async () => {
+    await show();
+    const [slow, mark] = [later(), later()];
+    ledgerApi.day.mockReturnValueOnce(slow.promise);
+    setupOf([MERKEZ, CARSI]);
+    await focusPage();
+    ledgerApi.checkEntries.mockReturnValue(mark.promise);
+    await tick(CARD_BOX);
+    ledgerApi.day.mockResolvedValue(
+      dayWith(
+        [
+          { ...CARD, ...CHECKED },
+          { ...CASH, ...CHECKED },
+        ],
+        { total: 8, checked: 2 }
+      )
+    );
+    await mark.answer({ updated: [{ ...CARD, ...CHECKED }], skipped: [] });
+    await slow.answer(dayWith([{ ...CARD, checkable: true }, CASH], { total: 8, checked: 0 }));
+    expect(box(CARD_BOX)).toBeChecked();
+    expect(progress()).toHaveTextContent('8 kaydın 2’si kontrol edildi');
   });
 });

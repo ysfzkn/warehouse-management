@@ -11,7 +11,13 @@ public enum LedgerEntryType {
     OPENING_RECEIVABLE("Devreden banka alacağı"),
     BANK_SETTLEMENT("Banka ödemesi"),
     COUNT_SURPLUS("Kasa fazlası"),
-    COUNT_SHORTAGE("Kasa açığı");
+    COUNT_SHORTAGE("Kasa açığı"),
+    /** Satışa eklenmez; satış, planın kendi gününde sayılmıştır. */
+    INSTALMENT_COLLECTION("Taksit tahsilatı"),
+    OPENING_INSTALMENT("Devreden taksit"),
+    BANK_TRANSFER("Virman"),
+    BANK_IN("Hesaba giren diğer para"),
+    BANK_OUT("Hesaptan çıkan diğer para");
 
     private final String label;
 

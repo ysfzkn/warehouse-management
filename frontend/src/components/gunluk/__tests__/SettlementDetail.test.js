@@ -109,8 +109,8 @@ describe('ödemenin içi', () => {
     expect(screen.getByRole('dialog', { name: 'Ziraat Bankası ödemesi' })).toBeInTheDocument();
     [
       'Yattığı gün: 28 Aralık Pazartesi',
-      'Satış toplamı ₺24.600,00',
-      'Banka kesintisi ₺492,00 (%2)',
+      'Kart tutarı ₺24.600,00',
+      'Banka kesintisi -₺492,00 (%2)',
       'Düşülen iade ₺500,00',
       'Hesaba geçen ₺23.608,00',
       'yonetici işledi, 28.12.2026 09:05',
@@ -121,6 +121,21 @@ describe('ödemenin içi', () => {
     expect(rows[0]).toHaveTextContent('₺18.400,00');
     expect(rows[1]).toHaveTextContent('Çarşı');
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  });
+
+  test('toplam, yalnızca satışlardan oluşuyorsa satış rengindedir', async () => {
+    await show();
+    expect(screen.getByText('₺24.600,00')).toHaveClass('gunluk-sale');
+  });
+
+  test('içinde taksit tahsilatı varsa toplam satış renginde yazılmaz', async () => {
+    const [first, second] = SETTLEMENT.sales;
+    ledgerApi.settlement.mockResolvedValue({
+      ...SETTLEMENT,
+      sales: [first, { ...second, type: 'INSTALMENT_COLLECTION' }],
+    });
+    await show();
+    expect(screen.getByText('₺24.600,00')).not.toHaveClass('gunluk-sale');
   });
 
   test('iade yoksa satırı çıkmaz', async () => {

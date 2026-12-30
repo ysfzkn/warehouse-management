@@ -3,9 +3,9 @@ import { useLedgerSave } from '../../hooks/useLedgerSave';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { useRequestId } from '../../hooks/useRequestId';
 import { formatDayTr, formatIsoDateTr } from '../../utils/date';
-import { parseAmount, settlementPreview } from '../../utils/ledgerAmount';
+import { amountText, parseAmount, settlementPreview } from '../../utils/ledgerAmount';
 import { ledgerApi } from '../../utils/ledgerApi';
-import { commissionText, sumAmounts } from '../../utils/ledgerSettlements';
+import { commissionText, countText, expectedPayout, sumAmounts } from '../../utils/ledgerSettlements';
 import { formatTRY } from '../../utils/money';
 import { useAdminToast } from '../AdminToast';
 import LedgerField from './LedgerField';
@@ -33,10 +33,17 @@ const isSamePayout = ({ entry, sales }, sent) =>
   entry.refundDeducted === sent.refundDeducted &&
   idsText(sales.map(({ id }) => id)) === idsText(sent.entryIds);
 
+/** Hesaba geçenin önerisi: girilmiş kesintiler ve düşülen iade çıkınca kalan. Kesinti hiç yoksa boş. */
+const suggestedNet = (sales, refund) => {
+  const payout = expectedPayout(sales);
+  return payout ? amountText(Math.max(sumAmounts([payout.net, -(refund ?? 0)]), 0)) : '';
+};
+
 const read = (form, sales, today) => {
   const gross = sumAmounts(sales.map(({ amount }) => amount));
-  const net = parseAmount(form.net);
   const refund = form.refund.trim() ? parseAmount(form.refund) : 0;
+  const netText = form.net ?? suggestedNet(sales, refund);
+  const net = parseAmount(netText);
   const preview = settlementPreview(gross, net, refund);
   const exceeds = net !== null && refund !== null && !preview;
   const newest = sales
@@ -46,17 +53,18 @@ const read = (form, sales, today) => {
 
   const tooMuch =
     refund > 0
-      ? 'Yatan tutar ile iadenin toplamı seçilen satışlardan fazla. Eksik satış varsa ekleyin ya da iadenin ' +
+      ? 'Yatan tutar ile iadenin toplamı seçilen kayıtlardan fazla. Eksik kayıt varsa ekleyin ya da iadenin ' +
         'kalanını sonraki ödemeye yazın.'
-      : 'Yatan tutar seçilen satışlardan fazla. Eksik satış seçmiş olabilirsiniz.';
+      : 'Yatan tutar seçilen kayıtlardan fazla. Eksik kayıt seçmiş olabilirsiniz.';
   const dateProblem = () => {
     if (!form.date || form.date > today) return 'Bugünü ya da geçmiş bir günü seçin.';
     return form.date < newest
-      ? `Seçtiğiniz en yeni satış ${formatIsoDateTr(newest)} tarihli. O günü ya da sonrasını seçin.`
+      ? `Seçtiğiniz en yeni kayıt ${formatIsoDateTr(newest)} tarihli. O günü ya da sonrasını seçin.`
       : '';
   };
   return {
     gross,
+    netText,
     net,
     refund,
     preview,
@@ -82,17 +90,21 @@ const resultOf = ({ net, preview, excess }) => {
     : 'Banka kesintisi yok.';
 };
 
+const estimateHint = ({ missing }) =>
+  'Tahmini tutar, girilmiş kesintilerle hesaplandı. Banka hareketinde görünen tutarla karşılaştırın, ' +
+  `farklıysa düzeltin.${missing ? ` ${missing} kaydın kesintisi girilmediği için tutarı tam sayıldı.` : ''}`;
+
 function FirstAttempt({ payout: { entry, gross } }) {
   return (
     <div className="gunluk-note" role="alert">
       {entry.cancelledAt ? (
         <p>
-          İlk denemeniz kaydedilmiş, sonra geri alınmış. Satışlar yeniden bekliyor. Bu pencereyi kapatıp
-          satışları yeniden seçin.
+          İlk denemeniz kaydedilmiş, sonra geri alınmış. Kayıtlar yeniden bekliyor. Bu pencereyi kapatıp
+          kayıtları yeniden seçin.
         </p>
       ) : (
         <p>
-          Kaydedilen ödeme: {formatIsoDateTr(entry.date)}, satış toplamı {formatTRY(gross)}, düşülen iade{' '}
+          Kaydedilen ödeme: {formatIsoDateTr(entry.date)}, kart tutarı {formatTRY(gross)}, düşülen iade{' '}
           {formatTRY(entry.refundDeducted)}, hesaba geçen {formatTRY(entry.amount)}. Son yazdıklarınız
           kaydedilmedi. Değiştirmek için yatan ödemelerden bu ödemeyi açıp geri alın, sonra yeniden işleyin.
         </p>
@@ -112,13 +124,15 @@ export default function SettlementModal({ bank, sales: selected, date, onSaved, 
   const requestId = useRequestId();
   const { busy, error, setError, save, close, mayBeSaved } = useLedgerSave({ onClose, onReload });
   const [sales, setSales] = useState(selected);
-  const [form, setForm] = useState({ net: '', date, refund: '' });
+  // net null: kişi yazmadı, öneri seçilenlerle ve iadeyle birlikte değişir.
+  const [form, setForm] = useState({ net: null, date, refund: '' });
   const [tried, setTried] = useState(false);
   const [firstAttempt, setFirstAttempt] = useState(null);
 
   const change = (field) => (value) => setForm((old) => ({ ...old, [field]: value }));
   const values = read(form, sales, me.today);
   const { gross, net, refund, problems } = values;
+  const payout = form.net === null ? expectedPayout(sales) : null;
 
   const recheckSales = async (errorCode) => {
     let banks;
@@ -132,7 +146,7 @@ export default function SettlementModal({ bank, sales: selected, date, onSaved, 
     if (!fresh.length) {
       // Yanıtı kaybolan ilk deneme işlenmişse satışlar o yüzden beklemiyordur.
       toast.warning(
-        mayBeSaved() ? CHECK_PAYOUTS : 'Seçtiğiniz satışlar artık bu bankada beklemiyor. Ödeme işlenmedi.'
+        mayBeSaved() ? CHECK_PAYOUTS : 'Seçtiğiniz kayıtlar artık bu bankada beklemiyor. Ödeme işlenmedi.'
       );
       onClose();
       return;
@@ -140,7 +154,7 @@ export default function SettlementModal({ bank, sales: selected, date, onSaved, 
     if (sameSales(sales, fresh)) {
       if (errorCode === 'RESOURCE_001' && mayBeSaved()) {
         setError(
-          'İlk denemeniz kaydedilip geri alınmış olabilir. Pencereyi kapatıp satışları yeniden seçin.'
+          'İlk denemeniz kaydedilip geri alınmış olabilir. Pencereyi kapatıp kayıtları yeniden seçin.'
         );
       }
       return;
@@ -148,7 +162,7 @@ export default function SettlementModal({ bank, sales: selected, date, onSaved, 
     const gone = sales.length - fresh.length;
     setSales(fresh);
     setError(
-      `Seçtiğiniz satışlar siz bakarken değişti. ${gone ? `${gone} satış artık beklemiyor. ` : ''}` +
+      `Seçtiğiniz kayıtlar siz bakarken değişti. ${gone ? `${gone} kayıt artık beklemiyor. ` : ''}` +
         `Yeni toplam ${formatTRY(sumAmounts(fresh.map(({ amount }) => amount)))}. Kontrol edip yeniden kaydedin.`
     );
   };
@@ -174,7 +188,7 @@ export default function SettlementModal({ bank, sales: selected, date, onSaved, 
       return;
     }
     const day = saved.entry.date === me.today ? '' : ` ${formatDayTr(saved.entry.date)} gününe yazıldı.`;
-    toast.success(`Ödeme işlendi, satışlar “Yattı” oldu.${day}`);
+    toast.success(`Ödeme işlendi, kayıtlar “Yattı” oldu.${day}`);
     onSaved();
   };
 
@@ -200,16 +214,17 @@ export default function SettlementModal({ bank, sales: selected, date, onSaved, 
       error={error}
     >
       <p>
-        {sales.length} satış, toplam <b className="gunluk-num">{formatTRY(gross)}</b>
+        {countText(sales)}, toplam <b className="gunluk-num">{formatTRY(gross)}</b>
       </p>
       <LedgerField
         label="Hesaba geçen tutar (₺)"
-        value={form.net}
+        value={values.netText}
         onChange={change('net')}
         inputMode="decimal"
         placeholder="0,00"
         autoComplete="off"
         className="gunluk-big gunluk-num"
+        hint={payout ? estimateHint(payout) : undefined}
         problem={problems.net}
         showProblem={tried || values.excess > 0}
       />

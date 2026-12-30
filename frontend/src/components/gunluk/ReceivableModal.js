@@ -61,7 +61,7 @@ export default function ReceivableModal({ entry, bankId, onSaved, onClose, onRel
     loadEntry,
     addedMessage: 'Devreden alacak eklendi.',
     mayBeSavedWarning:
-      'Devreden alacak kaydedilmiş olabilir. Yeniden girmeden önce Banka takibi ekranında bankanın ' +
+      'Devreden alacak kaydedilmiş olabilir. Yeniden girmeden önce Bankalar ekranında bankanın ' +
       'bekleyen listesine bakın.',
     onSaved,
     onClose,

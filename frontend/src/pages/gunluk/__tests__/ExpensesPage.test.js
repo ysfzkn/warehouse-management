@@ -121,7 +121,7 @@ describe('dönem', () => {
   test('varsayılan, sunucunun gününe göre içinde bulunulan aydır', async () => {
     as({ today: '2031-02-03' });
     await show();
-    expect(heading()).toBe('Şubat giderleri: ₺40.000,00');
+    expect(heading()).toBe('Şubat giderleri: -₺40.000,00');
     const month = { from: '2031-02-01', to: '2031-02-03' };
     expect(lastOf('expenseSummary')).toEqual(month);
     expect(lastOf('entries')).toEqual({ type: 'EXPENSE', ...month, page: 0 });
@@ -130,9 +130,9 @@ describe('dönem', () => {
 
   test('dönem adreste durur, "Bu ay" varsayılana döner', async () => {
     await show('?from=2026-11-01&to=2026-11-30');
-    expect(heading()).toBe('Kasım giderleri: ₺40.000,00');
+    expect(heading()).toBe('Kasım giderleri: -₺40.000,00');
     await write('Bitiş', '2026-11-15');
-    expect(heading()).toBe('Seçilen dönemin giderleri: ₺40.000,00');
+    expect(heading()).toBe('Seçilen dönemin giderleri: -₺40.000,00');
     expect(screen.getByTestId('address')).toHaveTextContent('?from=2026-11-01&to=2026-11-15');
     await press('Bu ay');
     expect(lastOf('expenseSummary')).toEqual(MONTH);
@@ -227,7 +227,7 @@ describe('ödeme listesi', () => {
     await show();
     expect(region(PAID)).toHaveTextContent('35 kayıt');
     expect(within(region(PAID)).getAllByRole('listitem')[0]).toHaveTextContent(
-      '26 Ara Müşteri teslimatı Nakliye · Nakit, Merkez, Ana Kasa ₺2.200,00'
+      '26 Ara Müşteri teslimatı Nakliye · Nakit, Merkez, Ana Kasa -₺2.200,00'
     );
     await press('2');
     expect(lastOf('entries')).toMatchObject({ page: 1 });
@@ -252,7 +252,7 @@ describe('ödeme listesi', () => {
     expect(within(region(SPENT)).getByRole('alert')).toHaveTextContent('Sunucuya ulaşılamadı');
     expect(region(PAID)).toHaveTextContent('Müşteri teslimatı');
     await press(/Tekrar Dene/);
-    expect(heading()).toBe('Aralık giderleri: ₺40.000,00');
+    expect(heading()).toBe('Aralık giderleri: -₺40.000,00');
   });
 });
 

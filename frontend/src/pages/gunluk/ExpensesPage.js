@@ -18,7 +18,7 @@ import { useRefocus } from '../../hooks/useRefocus';
 import { isReversedRange, monthName, monthToDate } from '../../utils/date';
 import { ledgerApi } from '../../utils/ledgerApi';
 import { allRegisters, writableRegisters } from '../../utils/ledgerRegisters';
-import { formatTRY } from '../../utils/money';
+import { OUT_TONE, outgoingTRY } from '../../utils/ledgerTones';
 
 const askSummary = (query) => ledgerApi.expenseSummary(query);
 const askDay = (query) => ledgerApi.day(query);
@@ -141,7 +141,7 @@ function ExpensesScreen() {
           {reversed ? 'Giderler' : title}
           {!reversed && summary.data && !summary.stale && (
             <>
-              : <span className="gunluk-num">{formatTRY(summary.data.total)}</span>
+              : <span className={`gunluk-num ${OUT_TONE}`}>{outgoingTRY(summary.data.total)}</span>
             </>
           )}
         </h1>

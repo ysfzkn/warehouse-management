@@ -131,7 +131,7 @@ const later = () => {
 };
 const LOST = new Error('Network Error');
 const SALE_ROW = '20 Ara, Satış, Köşe koltuk, ₺14.900,00 kaydını aç';
-const RENT_ROW = '20 Ara, Gider · Yemek, Kahvaltı, ₺640,00 kaydını aç';
+const RENT_ROW = '20 Ara, Gider · Yemek, Kahvaltı, -₺640,00 kaydını aç';
 
 const scrollIntoView = jest.fn();
 
@@ -149,6 +149,7 @@ beforeEach(() => {
     'cancelEntry',
     'entryHistory',
     'settlement',
+    'checkEntries',
   ].forEach((name) => jest.spyOn(ledgerApi, name).mockResolvedValue([]));
   as();
   ledgerApi.setup.mockResolvedValue({
@@ -210,7 +211,7 @@ describe('liste', () => {
     [
       '47 hareket',
       'Satış ₺99.000,00',
-      'Gider ₺1.132,00 (₺492,00 banka kesintisi dahil)',
+      'Gider -₺1.132,00 (₺492,00 banka kesintisi dahil)',
       'Bankadan yatan ₺24.108,00',
     ].forEach((text) => expect(totals).toHaveTextContent(text));
   });
@@ -227,9 +228,9 @@ describe('liste', () => {
     const [valid, cancelled] = rows();
     expect(within(valid).queryByText('İptal')).not.toBeInTheDocument();
     expect(within(cancelled).getByText('İptal')).toBeInTheDocument();
-    // Toplama girmeyen tutar gelir renginde görünmesin.
-    expect(within(valid).getAllByRole('cell').at(-1)).toHaveClass('gunluk-in');
-    expect(within(cancelled).getAllByRole('cell').at(-1)).not.toHaveClass('gunluk-in');
+    // Toplama girmeyen tutar satış renginde görünmesin.
+    expect(within(valid).getAllByRole('cell').at(-1)).toHaveClass('gunluk-sale');
+    expect(within(cancelled).getAllByRole('cell').at(-1)).not.toHaveClass('gunluk-sale');
     expect(within(cancelled).getByText('Köşe koltuk', { selector: 's' })).toBeInTheDocument();
     expect(within(cancelled).getByText('₺14.900,00', { selector: 's' })).toBeInTheDocument();
     // İptal edilen kart satışı bankada beklemez.
@@ -501,4 +502,56 @@ test('tek mağaza gören kişiye mağaza seçimi çıkmaz', async () => {
   ledgerApi.setup.mockResolvedValue({ branches: [store(1, 'Merkez')], banks: [], categories: [] });
   await show();
   expect(screen.queryByLabelText('Mağaza')).not.toBeInTheDocument();
+});
+
+describe('kontrol işareti', () => {
+  test('satırın kutusu işaretlenir, kayıt açılmaz ve liste yerinde kalır', async () => {
+    ledgerApi.entries.mockResolvedValue(pageOf([{ ...SALE, checkable: true }, RENT]));
+    await show('?unchecked=true');
+    expect(queries()).toEqual([{ unchecked: true, page: 0 }]);
+    expect(field('Yalnızca kontrol edilmemişler')).toBeChecked();
+    ledgerApi.checkEntries.mockResolvedValue({
+      updated: [{ ...SALE, checkedAt: `${TODAY}T18:00:00`, checkedBy: 'ayse' }],
+      skipped: [],
+    });
+    const box = () =>
+      screen.getByRole('checkbox', { name: '20 Ara, Köşe koltuk, ₺14.900,00, kontrol edildi' });
+    await act(async () => void fireEvent.click(box()));
+    expect(ledgerApi.checkEntries).toHaveBeenCalledWith({ checked: true, entries: [{ id: 1, version: 3 }] });
+    expect(box()).toBeChecked();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(rows()).toHaveLength(2);
+  });
+
+  test('kutu ya da işaret yoksa sütunu da çizilmez, işaret varsa çizilir', async () => {
+    ledgerApi.entries.mockResolvedValue(pageOf([SALE, RENT]));
+    await show();
+    expect(screen.queryByRole('columnheader', { name: 'Kontrol' })).not.toBeInTheDocument();
+    expect(cells(rows()[0])).toHaveLength(7);
+  });
+
+  test('işaretleyemeyen kişi yapılmış işareti sütununda görür', async () => {
+    const checked = { ...SALE, checkedAt: `${TODAY}T18:00:00`, checkedBy: 'mehmet' };
+    ledgerApi.entries.mockResolvedValue(pageOf([checked, RENT]));
+    await show();
+    expect(screen.getByRole('columnheader', { name: 'Kontrol' })).toBeInTheDocument();
+    expect(cells(rows()[0])[0]).toBe('mehmet kontrol etti, 28.12.2026 18:00');
+    expect(cells(rows()[1])).toHaveLength(8);
+  });
+});
+
+test('kesintisi girilmiş kart satışının neti, taksitlinin müşterisi yazar', async () => {
+  ledgerApi.entries.mockResolvedValue(
+    pageOf([
+      { ...SALE, amount: 10000, expectedCommission: 200 },
+      entry(8, 'SALE', { method: 'INSTALMENT', customerName: 'Ali Kaya', description: 'Yatak' }),
+    ])
+  );
+  await show();
+  expect(rows()[0]).toHaveTextContent('Kesinti ₺200,00 · Net ₺9.800,00');
+  expect(cells(rows()[1]).slice(1, 4)).toEqual([
+    'Satış',
+    expect.stringMatching(/^Ali Kaya Yatak/),
+    'Taksitli',
+  ]);
 });

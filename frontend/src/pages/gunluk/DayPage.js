@@ -4,6 +4,7 @@ import ErrorState from '../../components/ErrorState';
 import CloseDayModal from '../../components/gunluk/CloseDayModal';
 import { Day } from '../../components/gunluk/DateRange';
 import DayBook from '../../components/gunluk/DayBook';
+import DueLink from '../../components/gunluk/DueLink';
 import LedgerLoading from '../../components/gunluk/LedgerLoading';
 import NoAddReason from '../../components/gunluk/NoAddReason';
 import NoRegister from '../../components/gunluk/NoRegister';
@@ -12,6 +13,7 @@ import RefreshProblem from '../../components/gunluk/RefreshProblem';
 import ReopenDayModal from '../../components/gunluk/ReopenDayModal';
 import StoreSelect from '../../components/gunluk/StoreSelect';
 import { useDayView } from '../../hooks/useDayView';
+import { useEntryChecks } from '../../hooks/useEntryChecks';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { useLedgerWindow } from '../../hooks/useLedgerWindow';
 import { useNewEntryWindow } from '../../hooks/useNewEntryWindow';
@@ -29,6 +31,27 @@ function RefreshingTag({ immediate }) {
   return (immediate || late) && <span className="gunluk-tag">Yenileniyor…</span>;
 }
 
+const LISTS = ['income', 'expenses', 'transfers', 'collections'];
+
+/** Henüz sunucudan yeniden okunmamış işaretlerle gün; sayısı da onlara uyar. */
+const withMarks = (day, apply) => {
+  let change = 0;
+  const lists = LISTS.map((name) => {
+    const entries = (day[name] ?? []).map((entry) => {
+      const shown = apply(entry);
+      change += Number(!!shown.checkedAt) - Number(!!entry.checkedAt);
+      return shown;
+    });
+    return [name, entries];
+  });
+  const { checks } = day;
+  return {
+    ...day,
+    ...Object.fromEntries(lists),
+    checks: checks && { ...checks, checked: checks.checked + change },
+  };
+};
+
 function DayScreen() {
   const { me, setup } = useLedgerSetup();
   const toast = useAdminToast();
@@ -40,6 +63,7 @@ function DayScreen() {
   const branchId = setup.branches.some(({ id }) => id === pickedBranch) ? pickedBranch : null;
 
   const { day, stale, refreshing, error, reload } = useDayView({ date, branchId });
+  const { apply, check } = useEntryChecks({ source: day, refreshing, reload });
   // Elde hâlâ önceki günün yanıtı varsa kilitleri bu güne ait değildir.
   const registers = (!stale && day?.registers) || [];
   const lockedIds = registers.filter(({ locked }) => locked).map(({ registerId }) => registerId);
@@ -120,13 +144,22 @@ function DayScreen() {
           <StoreSelect value={branchId} disabled={!!opening} onChange={setPickedBranch} />
           {canAdd && (
             <>
-              <OpenButton type="EXPENSE" className="btn-outline-secondary" opening={opening} onOpen={openNew}>
-                <i className="fas fa-plus me-2" aria-hidden="true" />
-                Gider ekle
-              </OpenButton>
               <OpenButton type="SALE" className="btn-primary" opening={opening} onOpen={openNew}>
                 <i className="fas fa-plus me-2" aria-hidden="true" />
                 Satış ekle
+              </OpenButton>
+              <OpenButton type="EXPENSE" className="btn-outline-secondary" opening={opening} onOpen={openNew}>
+                <i className="fas fa-minus me-2" aria-hidden="true" />
+                Gider ekle
+              </OpenButton>
+              <OpenButton
+                type="INSTALMENT_COLLECTION"
+                className="btn-outline-secondary gunluk-tool-wide"
+                opening={opening}
+                onOpen={openNew}
+              >
+                <i className="fas fa-calendar-check me-2" aria-hidden="true" />
+                Taksit tahsil et
               </OpenButton>
             </>
           )}
@@ -158,12 +191,15 @@ function DayScreen() {
             inert={stale ? '' : undefined}
             data-testid="day-body"
           >
+            {/* Vadeler bugüne göredir, geçmiş günün rakamı değildir. */}
+            {date === me.today && <DueLink due={day.dueInstalments} branchId={branchId} />}
             <DayBook
-              day={day}
+              day={withMarks(day, apply)}
               branchId={branchId}
               canAdd={canAdd}
               onOpen={openEntry}
               onOpenNew={openNew}
+              onCheck={check}
               opening={opening}
               registerPanel={{
                 writableIds: writable.map(({ id }) => id),

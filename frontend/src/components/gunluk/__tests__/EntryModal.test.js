@@ -166,6 +166,9 @@ describe('yeni kayıt', () => {
         bankId: null,
         categoryId: null,
         description: null,
+        expectedCommission: null,
+        customerName: null,
+        customerPhone: null,
       },
     ]);
     expect(onSaved).toHaveBeenCalledTimes(1);
@@ -476,6 +479,9 @@ describe('kayıtlı hareket', () => {
       bankId: 5,
       categoryId: null,
       description: 'Koltuk',
+      expectedCommission: null,
+      customerName: null,
+      customerPhone: null,
       version: 3,
     });
   });

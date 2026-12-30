@@ -19,6 +19,7 @@ const ALL = {
   categoryId: 8,
   createdBy: 'ayşe & co',
   q: 'ışık %50',
+  unchecked: true,
   includeCancelled: true,
 };
 
@@ -42,7 +43,7 @@ test.each([
   ['bozuk tarih', 'from=28.12.2026&to=2026-13-01'],
   ['takvimde olmayan gün', 'from=2026-02-30'],
   ['yarım yıl', 'from=0002-12-01'],
-  ['başka bir şey', 'includeCancelled=1&size=5000&page=2&x=y'],
+  ['başka bir şey', 'includeCancelled=1&unchecked=evet&size=5000&page=2&x=y'],
 ])('%s yok sayılır: %s', (_, query) => {
   expect(read(query)).toEqual({});
 });
@@ -56,9 +57,14 @@ test('seçili mağazada olmayan kasa düşer', () => {
   expect(read('registerId=21')).toEqual({ registerId: 21 });
 });
 
-test('devreden alacak yalnızca yöneticinin süzgecidir', () => {
-  expect(read('type=OPENING_RECEIVABLE')).toEqual({});
-  expect(read('type=OPENING_RECEIVABLE', { admin: true })).toEqual({ type: 'OPENING_RECEIVABLE' });
+test.each(['OPENING_RECEIVABLE', 'BANK_TRANSFER'])('%s yalnızca yöneticinin süzgecidir', (type) => {
+  expect(read(`type=${type}`)).toEqual({});
+  expect(read(`type=${type}`, { admin: true })).toEqual({ type });
+});
+
+test('taksitli satış ve tahsilat süzülebilir', () => {
+  expect(read('type=INSTALMENT_COLLECTION')).toEqual({ type: 'INSTALMENT_COLLECTION' });
+  expect(read('type=SALE&method=INSTALMENT')).toEqual({ type: 'SALE', method: 'INSTALMENT' });
 });
 
 test('uzun arama kısaltılır', () => {

@@ -16,7 +16,7 @@ function Results({ list, onOpen, disabled }) {
           <p className="gunluk-empty">
             {me.admin
               ? 'Bu tarihlerde bu bankadan işlenmiş ödeme yok.'
-              : 'Bu tarihlerde görebildiğiniz bir ödeme yok. İçinde görmediğiniz mağazaların satışı olan ' +
+              : 'Bu tarihlerde görebildiğiniz bir ödeme yok. İçinde görmediğiniz mağazaların kaydı olan ' +
                 'ödemeler burada listelenmez.'}
           </p>
         )

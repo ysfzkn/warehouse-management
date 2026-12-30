@@ -1,4 +1,13 @@
-import { canSettle, commissionText, settlementGross, sumAmounts } from '../ledgerSettlements';
+import {
+  canSettle,
+  commissionText,
+  countText,
+  deductionText,
+  expectedPayout,
+  saleTitle,
+  settlementGross,
+  sumAmounts,
+} from '../ledgerSettlements';
 
 test('tutarlar kuruşla toplanır, kayan nokta artığı kalmaz', () => {
   expect(sumAmounts([0.1, 0.2])).toBe(0.3);
@@ -10,6 +19,32 @@ test('tutarlar kuruşla toplanır, kayan nokta artığı kalmaz', () => {
 test('kesinti oranıyla yazılır', () => {
   expect(commissionText({ commission: 650.5, rate: 1.68 })).toBe('₺650,50 (%1,68)');
   expect(commissionText({ commission: 0, rate: 0 })).toBe('₺0,00');
+  expect(deductionText({ commission: 650.5, rate: 1.68 })).toBe('-₺650,50 (%1,68)');
+  expect(deductionText({ commission: 0, rate: 0 })).toBe('₺0,00');
+});
+
+test('beklenen: girilmemiş kesinti tam tutar sayılır, girilmiş sıfır girilmiştir', () => {
+  const [cut, none, zero] = [200, null, 0].map((expectedCommission) => ({
+    amount: 1000.1,
+    expectedCommission,
+  }));
+  expect(expectedPayout([cut, none])).toEqual({ net: 1800.2, missing: 1 });
+  expect(expectedPayout([zero])).toEqual({ net: 1000.1, missing: 0 });
+  expect(expectedPayout([none])).toBeNull();
+  expect(expectedPayout([])).toBeNull();
+});
+
+test('bekleyen kayıtların adı ve sayısı', () => {
+  const collection = { type: 'INSTALMENT_COLLECTION', customerName: 'Ayşe Yılmaz', description: 'Not' };
+  expect(saleTitle(collection)).toBe('Ayşe Yılmaz, taksit tahsilatı');
+  expect(saleTitle({ type: 'INSTALMENT_COLLECTION' })).toBe('Taksit tahsilatı');
+  expect(saleTitle({ type: 'SALE', description: 'Koltuk', customerName: 'Ali Kaya' })).toBe(
+    'Koltuk, Ali Kaya'
+  );
+  expect(saleTitle({ type: 'SALE' })).toBe('Satış');
+  expect(countText([])).toBe('0 satış');
+  expect(countText([{ type: 'SALE' }, collection])).toBe('1 satış ve 1 taksit tahsilatı');
+  expect(countText([collection])).toBe('1 taksit tahsilatı');
 });
 
 test.each([

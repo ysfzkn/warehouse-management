@@ -11,7 +11,6 @@ import com.warehouse.dto.ledger.RegisterDto;
 import com.warehouse.dto.ledger.RegisterRequest;
 import com.warehouse.entity.User;
 import com.warehouse.entity.UserRole;
-import com.warehouse.entity.ledger.Bank;
 import com.warehouse.entity.ledger.Branch;
 import com.warehouse.entity.ledger.BranchGrant;
 import com.warehouse.entity.ledger.CashRegister;
@@ -20,14 +19,12 @@ import com.warehouse.enums.ledger.LedgerLevel;
 import com.warehouse.exception.ErrorCode;
 import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.repository.UserRepository;
-import com.warehouse.repository.ledger.BankRepository;
 import com.warehouse.repository.ledger.BranchGrantRepository;
 import com.warehouse.repository.ledger.BranchRepository;
 import com.warehouse.repository.ledger.CashRegisterRepository;
 import com.warehouse.repository.ledger.DayClosingRepository;
 import com.warehouse.repository.ledger.ExpenseCategoryRepository;
 import com.warehouse.repository.ledger.LedgerEntryRepository;
-import com.warehouse.util.Locales;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -45,16 +42,17 @@ import java.util.stream.Stream;
 import static com.warehouse.service.ledger.LedgerChecks.found;
 import static com.warehouse.service.ledger.LedgerChecks.invalid;
 import static com.warehouse.service.ledger.LedgerChecks.required;
+import static com.warehouse.service.ledger.LedgerChecks.uniqueName;
 
 /**
- * Günlük'ün tanımları: mağaza, kasa, banka, gider türü ve kişi yetkileri. Hiçbiri silinmez,
+ * Günlük'ün tanımları: mağaza, kasa, gider türü ve kişi yetkileri; bankalar
+ * {@link BankService} içindedir. Hiçbiri silinmez,
  * pasife alınır. Test veritabanında V119'un kısıtları olmadığı için kurallar burada denetlenir.
  */
 @Service
 @Transactional(readOnly = true)
 public class LedgerSetupService {
 
-    private static final int MAX_NAME_LENGTH = 100;
     private static final Sort BY_ID = Sort.by("id");
 
     private final LedgerAccess access;
@@ -63,7 +61,7 @@ public class LedgerSetupService {
     private final CashBalanceService cashBalance;
     private final BranchRepository branchRepository;
     private final CashRegisterRepository registerRepository;
-    private final BankRepository bankRepository;
+    private final BankService bankService;
     private final ExpenseCategoryRepository categoryRepository;
     private final BranchGrantRepository grantRepository;
     private final DayClosingRepository closingRepository;
@@ -73,7 +71,7 @@ public class LedgerSetupService {
     public LedgerSetupService(LedgerAccess access, LedgerHistoryService history, LedgerClock clock,
                               CashBalanceService cashBalance,
                               BranchRepository branchRepository, CashRegisterRepository registerRepository,
-                              BankRepository bankRepository, ExpenseCategoryRepository categoryRepository,
+                              BankService bankService, ExpenseCategoryRepository categoryRepository,
                               BranchGrantRepository grantRepository, DayClosingRepository closingRepository,
                               LedgerEntryRepository entryRepository, UserRepository userRepository) {
         this.access = access;
@@ -82,7 +80,7 @@ public class LedgerSetupService {
         this.cashBalance = cashBalance;
         this.branchRepository = branchRepository;
         this.registerRepository = registerRepository;
-        this.bankRepository = bankRepository;
+        this.bankService = bankService;
         this.categoryRepository = categoryRepository;
         this.grantRepository = grantRepository;
         this.closingRepository = closingRepository;
@@ -110,7 +108,7 @@ public class LedgerSetupService {
                 .map(branch -> toDto(branch, levels.get(branch.getId()),
                         registers.getOrDefault(branch.getId(), List.of())))
                 .toList();
-        return new LedgerSetupDto(branches, banks().toList(), categories().toList());
+        return new LedgerSetupDto(branches, bankService.list(), categories().toList());
     }
 
     @Transactional
@@ -123,18 +121,6 @@ public class LedgerSetupService {
     public BranchDto updateBranch(Long id, NamedItemRequest request) {
         requireAdminFor(id);
         return save(found(branchRepository.findById(id)), request);
-    }
-
-    @Transactional
-    public NamedItemDto createBank(NamedItemRequest request) {
-        access.requireAdmin();
-        return save(new Bank(), request);
-    }
-
-    @Transactional
-    public NamedItemDto updateBank(Long id, NamedItemRequest request) {
-        access.requireAdmin();
-        return save(found(bankRepository.findById(id)), request);
     }
 
     @Transactional
@@ -257,12 +243,6 @@ public class LedgerSetupService {
         return toDto(branch, LedgerLevel.MANAGE, registers);
     }
 
-    private NamedItemDto save(Bank bank, NamedItemRequest request) {
-        bank.setName(uniqueName(request.name(), bank.getId(), banks()));
-        bank.setActive(activeOr(request.active(), bank.isActive()));
-        return toDto(bankRepository.save(bank));
-    }
-
     private NamedItemDto save(ExpenseCategory category, NamedItemRequest request) {
         category.setName(uniqueName(request.name(), category.getId(), categories()));
         category.setActive(activeOr(request.active(), category.isActive()));
@@ -310,26 +290,6 @@ public class LedgerSetupService {
         }
     }
 
-    /**
-     * Ad kırpılır; Türkçe büyük/küçük harf kuralıyla aynı olan iki ad mükerrer sayılır
-     * ("IŞIK" ile "ışık" aynıdır).
-     */
-    private static String uniqueName(String raw, Long selfId, Stream<NamedItemDto> existing) {
-        String name = required(raw, "Ad").strip();
-        if (name.isEmpty()) {
-            throw new WarehouseManagementException(ErrorCode.REQUIRED_FIELD_MISSING, "Ad");
-        }
-        if (name.length() > MAX_NAME_LENGTH) {
-            throw invalid("Ad en fazla " + MAX_NAME_LENGTH + " karakter olabilir.");
-        }
-        String key = name.toLowerCase(Locales.TR);
-        if (existing.anyMatch(other -> !other.id().equals(selfId)
-                && other.name().strip().toLowerCase(Locales.TR).equals(key))) {
-            throw new WarehouseManagementException(ErrorCode.DUPLICATE_KEY, "Bu ad zaten kullanılıyor: " + name);
-        }
-        return name;
-    }
-
     private static BigDecimal openingCash(BigDecimal amount) {
         required(amount, "Açılış nakdi");
         if (amount.signum() < 0 || !LedgerAmounts.isStorable(amount)) {
@@ -349,16 +309,8 @@ public class LedgerSetupService {
         return requested == null ? current : requested;
     }
 
-    private Stream<NamedItemDto> banks() {
-        return bankRepository.findAll(BY_ID).stream().map(LedgerSetupService::toDto);
-    }
-
     private Stream<NamedItemDto> categories() {
         return categoryRepository.findAll(BY_ID).stream().map(LedgerSetupService::toDto);
-    }
-
-    private static NamedItemDto toDto(Bank bank) {
-        return new NamedItemDto(bank.getId(), bank.getName(), bank.isActive());
     }
 
     private static NamedItemDto toDto(ExpenseCategory category) {

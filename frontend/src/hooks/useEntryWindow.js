@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useAdminToast } from '../components/AdminToast';
 import { formatDayTr, formatIsoDateTr } from '../utils/date';
 import { ledgerApi } from '../utils/ledgerApi';
@@ -10,8 +10,16 @@ const MAY_BE_SAVED =
   'Kaydın yapılıp yapılmadığı öğrenilemedi. Yapılmış olabilir; bu pencerede yeniden “Kaydet”e basmanız ' +
   'güvenlidir, ikinci kayıt oluşmaz.';
 
+/** Yalnızca istekte bulunur; kaydın kendisinde dönmez, onunla karşılaştırılamaz. */
+const PLAN_FIELDS = ['downPayment', 'instalments'];
+const planText = (body) => JSON.stringify(PLAN_FIELDS.map((field) => body[field] ?? null));
+
 const sameValues = (entry, body) =>
-  Object.keys(body).every((field) => (entry[field] ?? null) === (body[field] ?? null));
+  Object.keys(body)
+    .filter((field) => !PLAN_FIELDS.includes(field))
+    .every((field) => (entry[field] ?? null) === (body[field] ?? null));
+
+const hasPlan = ({ type, method }) => method === 'INSTALMENT' || type === 'OPENING_INSTALMENT';
 
 /**
  * Bir hareketin penceresi: ekleme, düzeltme, sebep yazarak iptal, yanıtı kaybolan ekleme, sürüm
@@ -24,6 +32,7 @@ const sameValues = (entry, body) =>
  * - loadEntry(id): kaydın güncel hâli, artık yoksa null; okunamadıysa hata atar
  * - addedMessage: eklendi bildirimi; mayBeSavedWarning: yanıtsız eklemeden sonra kapatılınca uyarı
  * - shownDate: sayfada gösterilen gün; kayıt başka güne yazıldıysa bildirim o günü söyler
+ * - onCreateRefused(errorCode): sunucu yeni kaydı açıkça reddedince; pencerenin dayandığı veri eskimiş olabilir
  * - onSaved: kayıttan ya da iptalden sonra; onReload: sayfadaki veri eskimiş olabilir
  */
 export function useEntryWindow({
@@ -35,6 +44,7 @@ export function useEntryWindow({
   addedMessage,
   mayBeSavedWarning,
   shownDate,
+  onCreateRefused,
   onSaved,
   onClose,
   onReload,
@@ -45,8 +55,11 @@ export function useEntryWindow({
   const [current, setCurrent] = useState(entry);
   const [form, setForm] = useState(() => (entry ? formOf(entry) : initialForm));
   const [tried, setTried] = useState(false);
+  const [attempts, setAttempts] = useState(0);
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState('');
+  // Kaydedilmiş olabilecek denemelerin planları; hangisinin yazıldığı yanıttan anlaşılmaz.
+  const sentPlans = useRef(new Set());
   const { body, problems } = read(form);
 
   const askCancel = (asking) => {
@@ -85,6 +98,24 @@ export function useEntryWindow({
 
   /** Sunucu aynı requestId için ilk kaydı döndürdü; ekrandaki değerler henüz deftere geçmedi. */
   const continueFromFirstAttempt = (saved) => {
+    // Tahsilatın planı düzeltilemez; ekrandaki tutar başka müşterinin kaydına yazılmasın.
+    if (body.planId && saved.planId !== body.planId) {
+      show(saved);
+      setError(
+        `İlk denemeniz ${saved.customerName ?? 'başka bir plan'} için ${formatTRY(saved.amount)} olarak ` +
+          'kaydedilmiş, aşağıda o kayıt duruyor. Son seçtiğiniz planın tahsilatı kaydedilmedi; bu pencereyi ' +
+          'kapatıp onu ayrıca girin.'
+      );
+      return;
+    }
+    if (hasPlan(saved) || hasPlan(body)) {
+      show(saved);
+      setError(
+        `İlk denemeniz ${formatTRY(saved.amount)} olarak kaydedilmiş, aşağıda o kayıt duruyor. Tutar ve plan ` +
+          'burada değiştirilemez, başka ödeme şekli de taksitliye çevrilemez. Yanlışsa kaydı iptal edip yeniden girin.'
+      );
+      return;
+    }
     if (saved.editable) setCurrent(saved);
     else show(saved);
     setError(
@@ -94,13 +125,20 @@ export function useEntryWindow({
   };
 
   const create = async () => {
+    const plan = planText(body);
+    sentPlans.current.add(plan);
     const saved = await save(() => ledgerApi.createEntry({ requestId, ...body }), {
       unansweredMessage: MAY_BE_SAVED,
       // Günü başkası kapatmış; öteki retlerde sayfadaki veri eskimiş değildir.
-      onRefused: (code) => code === 'LEDGER_001' && onReload(),
+      onRefused: (code) => {
+        sentPlans.current.delete(plan);
+        if (code === 'LEDGER_001') onReload();
+        onCreateRefused?.(code);
+      },
     });
     if (!saved) return;
-    if (mayBeSaved() && !sameValues(saved, body)) continueFromFirstAttempt(saved);
+    const samePlan = sentPlans.current.size === 1;
+    if (mayBeSaved() && !(samePlan && sameValues(saved, body))) continueFromFirstAttempt(saved);
     else finishOn(addedMessage, saved.date);
   };
 
@@ -115,6 +153,7 @@ export function useEntryWindow({
 
   const submit = () => {
     setTried(true);
+    setAttempts((count) => count + 1);
     if (Object.values(problems).some(Boolean)) return;
     if (current) update();
     else create();
@@ -144,6 +183,8 @@ export function useEntryWindow({
     change: (field) => (value) => setForm((old) => ({ ...old, [field]: value })),
     problems,
     tried,
+    /** Kaydetme denemelerinin sayısı; usePlansOpen her denemede bir kez bakar. */
+    attempts,
     locked: !!current && !current.editable,
     busy,
     error,

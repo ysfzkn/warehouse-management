@@ -25,8 +25,10 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 import static com.warehouse.enums.ledger.LedgerEntryType.BANK_DEPOSIT;
+import static com.warehouse.enums.ledger.LedgerEntryType.BANK_TRANSFER;
 import static com.warehouse.enums.ledger.LedgerEntryType.CASH_IN;
 import static com.warehouse.enums.ledger.LedgerEntryType.EXPENSE;
+import static com.warehouse.enums.ledger.LedgerEntryType.OPENING_INSTALMENT;
 import static com.warehouse.enums.ledger.LedgerEntryType.OPENING_RECEIVABLE;
 import static com.warehouse.enums.ledger.LedgerEntryType.REGISTER_TRANSFER;
 import static com.warehouse.enums.ledger.LedgerEntryType.SALE;
@@ -65,6 +67,7 @@ class LedgerEntryCreateTest extends LedgerTestBase {
     private CashRegister kasa;
     private CashRegister subeKasa;
     private Bank bank;
+    private Bank secondBank;
     private ExpenseCategory category;
 
     @BeforeEach
@@ -76,6 +79,9 @@ class LedgerEntryCreateTest extends LedgerTestBase {
         bank = new Bank();
         bank.setName("Deneme Bankası");
         bankRepository.save(bank);
+        secondBank = new Bank();
+        secondBank.setName("Öteki Banka");
+        bankRepository.save(secondBank);
         category = new ExpenseCategory();
         category.setName("Deneme gideri");
         categoryRepository.save(category);
@@ -103,7 +109,12 @@ class LedgerEntryCreateTest extends LedgerTestBase {
             "CASH_IN, register", "CASH_IN, description",
             "CASH_OUT, register", "CASH_OUT, description",
             "REGISTER_TRANSFER, register", "REGISTER_TRANSFER, counter",
-            "OPENING_RECEIVABLE, bank"
+            "OPENING_RECEIVABLE, bank",
+            "INSTALMENT_COLLECTION, register", "INSTALMENT_COLLECTION, method", "INSTALMENT_COLLECTION, plan",
+            "OPENING_INSTALMENT, register", "OPENING_INSTALMENT, customer",
+            "BANK_TRANSFER, bank", "BANK_TRANSFER, counterBank",
+            "BANK_IN, bank", "BANK_IN, register", "BANK_IN, description",
+            "BANK_OUT, bank", "BANK_OUT, register", "BANK_OUT, description"
     })
     void missingFieldsAreRejected(LedgerEntryType type, String field) {
         LedgerRequests request = valid(type);
@@ -123,7 +134,10 @@ class LedgerEntryCreateTest extends LedgerTestBase {
             "CASH_IN, method", "CASH_IN, bank", "CASH_IN, category",
             "CASH_OUT, bank", "CASH_OUT, counter",
             "REGISTER_TRANSFER, bank", "REGISTER_TRANSFER, method",
-            "OPENING_RECEIVABLE, register", "OPENING_RECEIVABLE, method", "OPENING_RECEIVABLE, category"
+            "OPENING_RECEIVABLE, register", "OPENING_RECEIVABLE, method", "OPENING_RECEIVABLE, category",
+            "OPENING_INSTALMENT, bank", "OPENING_INSTALMENT, method", "BANK_TRANSFER, register",
+            "BANK_TRANSFER, method", "BANK_IN, method", "BANK_OUT, category", "BANK_IN, customer",
+            "SALE, counterBank", "SALE, plan"
     })
     void extraFieldsAreRejected(LedgerEntryType type, String field) {
         LedgerRequests request = valid(type);
@@ -133,6 +147,9 @@ class LedgerEntryCreateTest extends LedgerTestBase {
             case "counter" -> request.counter(subeKasa.getId());
             case "method" -> request.method(CASH);
             case "register" -> request.register(kasa.getId());
+            case "customer" -> request.customer("Ayşe", null);
+            case "counterBank" -> request.counterBank(secondBank.getId());
+            case "plan" -> request.plan(1L);
             default -> throw new IllegalArgumentException(field);
         }
 
@@ -352,7 +369,7 @@ class LedgerEntryCreateTest extends LedgerTestBase {
 
     private LedgerRequests valid(LedgerEntryType type) {
         LedgerRequests request = LedgerRequests.of(type);
-        if (type != OPENING_RECEIVABLE) {
+        if (type != OPENING_RECEIVABLE && type != BANK_TRANSFER) {
             request.register(kasa.getId());
         }
         return switch (type) {
@@ -361,6 +378,11 @@ class LedgerEntryCreateTest extends LedgerTestBase {
             case BANK_DEPOSIT, OPENING_RECEIVABLE -> request.bank(bank.getId());
             case CASH_IN, CASH_OUT -> request.description("Para üstü");
             case REGISTER_TRANSFER -> request.counter(subeKasa.getId());
+            case INSTALMENT_COLLECTION -> request.method(CASH).plan(entryService.create(
+                    valid(OPENING_INSTALMENT).build()).id());
+            case OPENING_INSTALMENT -> request.customer("Eski Müşteri", null).due(LedgerTestBase.TODAY, "100");
+            case BANK_TRANSFER -> request.bank(bank.getId()).counterBank(secondBank.getId());
+            case BANK_IN, BANK_OUT -> request.bank(bank.getId()).description("Kart borcu");
             default -> request;
         };
     }
@@ -373,6 +395,9 @@ class LedgerEntryCreateTest extends LedgerTestBase {
             case "category" -> request.category(null);
             case "counter" -> request.counter(null);
             case "description" -> request.description("  ");
+            case "customer" -> request.customer(" ", null);
+            case "counterBank" -> request.counterBank(null);
+            case "plan" -> request.plan(null);
             default -> throw new IllegalArgumentException(field);
         }
     }

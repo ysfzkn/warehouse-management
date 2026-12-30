@@ -1,0 +1,159 @@
+/* Bankalar ekranı ve banka pencereleri. Ortak parçalar gunluk.css'tedir. */
+
+/* ── Banka kartları ── */
+.gunluk-accounts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  align-items: start;
+  gap: var(--sp-3);
+}
+
+.gunluk-account {
+  min-width: 0;
+  border: 2px solid var(--color-gray-200);
+  border-radius: 14px;
+  background: var(--surface-card);
+  overflow-wrap: anywhere;
+}
+
+.gunluk-account-on {
+  border-color: var(--color-primary-600);
+}
+
+.gunluk-account-pick {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: var(--sp-4);
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+
+.gunluk-account-pick:hover:not(:disabled) {
+  background: var(--color-gray-50);
+}
+
+.gunluk-account-pick[aria-pressed='true'] {
+  background: var(--color-primary-50);
+}
+
+.gunluk-account-pick:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.gunluk-account-pick strong {
+  font-size: 24px;
+  line-height: 1.25;
+}
+
+.gunluk-account-more {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-top: 1px solid var(--color-gray-200);
+}
+
+.gunluk-account-more > .gunluk-iban {
+  width: 100%;
+}
+
+.gunluk-account-more > .btn-link {
+  padding-inline: 0;
+  text-align: left;
+}
+
+.gunluk-account-balance {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--sp-3);
+  width: 100%;
+}
+
+/* ── Sekmeler ── */
+.gunluk-tabs {
+  display: flex;
+  gap: var(--sp-1);
+  border-bottom: 1px solid var(--color-gray-200);
+}
+
+.gunluk-tabs button {
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 15px;
+  font-weight: var(--font-semibold);
+}
+
+.gunluk-tabs button:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.gunluk-tabs button[aria-selected='true'] {
+  border-color: var(--color-primary-600);
+  color: var(--color-primary-600);
+}
+
+.gunluk-tabs button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ── "Ne için" sorusu ── */
+.gunluk .gunluk-kinds {
+  display: grid;
+  gap: var(--sp-2);
+}
+
+.gunluk-kind {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-height: 64px;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--color-gray-300);
+  border-radius: 10px;
+  background: var(--surface-card);
+  color: inherit;
+  text-align: left;
+}
+
+.gunluk-kind:hover {
+  border-color: var(--color-primary-600);
+  background: var(--color-primary-50);
+}
+
+.gunluk-kind:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ── Virman: iki banka ve aralarındaki yer değiştirme düğmesi ── */
+.gunluk-virman {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.gunluk-virman > .btn {
+  justify-self: start;
+}
+
+@media (max-width: 760px) {
+  .gunluk-tabs button {
+    flex: 1 1 0;
+    padding-inline: var(--sp-2);
+  }
+
+  /* Üç düğme iki sütuna sığar; tek kalan sonuncusu satırı doldurur. */
+  .gunluk-bank-tools .btn:nth-of-type(3) {
+    grid-column: 1 / -1;
+  }
+}

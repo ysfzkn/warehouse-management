@@ -3,7 +3,8 @@ import { freshlyLoaded, useLedgerSave } from '../../hooks/useLedgerSave';
 import { formatDayTr } from '../../utils/date';
 import { settlementPreview } from '../../utils/ledgerAmount';
 import { errorMessage, isMissing, ledgerApi } from '../../utils/ledgerApi';
-import { commissionText } from '../../utils/ledgerSettlements';
+import { countText, deductionText } from '../../utils/ledgerSettlements';
+import { IN_TONE, OUT_TONE, SALE_TONE } from '../../utils/ledgerTones';
 import { formatTRY } from '../../utils/money';
 import { useAdminToast } from '../AdminToast';
 import EntryHistory, { formatLedgerTime } from './EntryHistory';
@@ -14,16 +15,18 @@ import SalesTable from './SalesTable';
 const GONE = 'Bu ödeme geri alınmış ya da artık görme yetkiniz yok.';
 const UNDO = 'Ödemeyi geri al';
 
-function Figure({ label, children }) {
+function Figure({ label, tone = '', children }) {
   return (
     <li>
-      <span>{label}</span> <span className="gunluk-num">{children}</span>
+      <span>{label}</span> <span className={`gunluk-num ${tone}`.trim()}>{children}</span>
     </li>
   );
 }
 
 function Contents({ settlement: { entry, gross, sales, cancellable }, onUndo }) {
   const { amount, refundDeducted, cancelledAt, cancelledBy, cancelReason } = entry;
+  // Taksit tahsilatı ve devreden alacak satış değildir; içinde varsa toplam satış renginde yazılmaz.
+  const onlySales = sales.length > 0 && sales.every(({ type }) => type === 'SALE');
   return (
     <>
       {cancelledAt && (
@@ -33,12 +36,14 @@ function Contents({ settlement: { entry, gross, sales, cancellable }, onUndo }) 
       )}
       <p>Yattığı gün: {formatDayTr(entry.date)}</p>
       <ul className="gunluk-lines">
-        <Figure label="Satış toplamı">{formatTRY(gross)}</Figure>
-        <Figure label="Banka kesintisi">
-          {commissionText(settlementPreview(gross, amount, refundDeducted))}
+        <Figure label="Kart tutarı" tone={onlySales ? SALE_TONE : ''}>
+          {formatTRY(gross)}
+        </Figure>
+        <Figure label="Banka kesintisi" tone={OUT_TONE}>
+          {deductionText(settlementPreview(gross, amount, refundDeducted))}
         </Figure>
         {refundDeducted > 0 && <Figure label="Düşülen iade">{formatTRY(refundDeducted)}</Figure>}
-        <Figure label="Hesaba geçen">
+        <Figure label="Hesaba geçen" tone={IN_TONE}>
           <b>{formatTRY(amount)}</b>
         </Figure>
       </ul>
@@ -71,7 +76,7 @@ function LoadProblem({ problem, onRetry }) {
 }
 
 /**
- * Bir banka ödemesinin içi: rakamlar, kapattığı satışlar, geçmiş ve sebep yazarak geri alma.
+ * Bir banka ödemesinin içi: rakamlar, kapattığı kayıtlar, geçmiş ve sebep yazarak geri alma.
  * entry: ödemenin BANK_SETTLEMENT satırı. Geri alma yetkisini sunucunun cancellable alanı söyler.
  * Yönetici olmayan, geri alınmış ödemeyi okuyamaz (404); bu yüzden başarıdan sonra yeniden okunmaz.
  */
@@ -132,7 +137,7 @@ export default function SettlementDetail({ entry, onSaved, onClose, onReload }) 
       recheck,
     });
     if (!undone) return;
-    toast.success(`Ödeme geri alındı. ${undone.sales.length} satış yeniden bankada bekliyor.`);
+    toast.success(`Ödeme geri alındı. ${countText(undone.sales)} yeniden bankada bekliyor.`);
     onSaved();
   };
 
@@ -157,7 +162,7 @@ export default function SettlementDetail({ entry, onSaved, onClose, onReload }) 
       {undoing && (
         <>
           <p>
-            {settlement.sales.length} satış yeniden bankada bekliyor olacak.
+            {countText(settlement.sales)} yeniden bankada bekliyor olacak.
             {settlement.entry.commission > 0 &&
               ` ${formatTRY(settlement.entry.commission)} banka kesintisi giderden çıkar.`}{' '}
             Ödeme silinmez, geri alındığı geçmişte görünür.

@@ -2,32 +2,66 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import EmptyState from '../../components/EmptyState';
 import ErrorState from '../../components/ErrorState';
+import BankCards from '../../components/gunluk/BankCards';
+import BankInWindow from '../../components/gunluk/BankInWindow';
+import BankModal from '../../components/gunluk/BankModal';
+import BankMoveModal from '../../components/gunluk/BankMoveModal';
+import BankMovements from '../../components/gunluk/BankMovements';
+import BankOutWindow from '../../components/gunluk/BankOutWindow';
+import BankTabs from '../../components/gunluk/BankTabs';
 import LedgerLoading from '../../components/gunluk/LedgerLoading';
+import NoAddReason from '../../components/gunluk/NoAddReason';
+import OpenButton from '../../components/gunluk/OpenButton';
 import PastSettlements from '../../components/gunluk/PastSettlements';
 import RefreshProblem from '../../components/gunluk/RefreshProblem';
 import SettlementModal from '../../components/gunluk/SettlementModal';
 import WaitingSales from '../../components/gunluk/WaitingSales';
+import { useAdminToast } from '../../components/AdminToast';
+import { useBankMovements } from '../../hooks/useBankMovements';
 import { useEntryList } from '../../hooks/useEntryList';
 import { useLedgerRead } from '../../hooks/useLedgerRead';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { useLedgerWindow } from '../../hooks/useLedgerWindow';
 import { useRefocus } from '../../hooks/useRefocus';
 import { useServerDay } from '../../hooks/useServerDay';
-import { isReversedRange, shiftIsoDate } from '../../utils/date';
+import { isReversedRange, monthToDate, shiftIsoDate } from '../../utils/date';
 import { ledgerApi } from '../../utils/ledgerApi';
-import { activeFirst, itemName } from '../../utils/ledgerItems';
+import { activeFirst } from '../../utils/ledgerItems';
+import { whyCannotAdd, writableRegisters } from '../../utils/ledgerRegisters';
 import { sumAmounts } from '../../utils/ledgerSettlements';
 import { formatTRY } from '../../utils/money';
+import './gunluk-banka.css';
 
 const NOTHING = { total: 0, entries: [] };
+const TABS = [
+  { id: 'waiting', name: 'Bekleyen kart parası' },
+  { id: 'movements', name: 'Hesap hareketleri' },
+];
+
 const askPending = () => ledgerApi.pending();
+const askDayView = (query) => ledgerApi.day(query);
+
+/** Bakiyeyi yalnızca hareketler ucu verir. Okunamayan banka null kalır, ötekiler yine görünür. */
+const askBalances = async ({ bankIds }) =>
+  Object.fromEntries(
+    await Promise.all(
+      bankIds.map(async (id) => {
+        try {
+          const { metadata } = await ledgerApi.bankMovements(id, { size: 1 });
+          return [id, metadata.totals.balance ?? null];
+        } catch {
+          return [id, null];
+        }
+      })
+    )
+  );
 
 function NoBank() {
   const { me } = useLedgerSetup();
   const navigate = useNavigate();
   return (
     <>
-      <h1>Banka takibi</h1>
+      <h1>Bankalar</h1>
       <div className="gunluk-card">
         <EmptyState
           icon="fas fa-university"
@@ -45,53 +79,118 @@ function NoBank() {
   );
 }
 
-function BankCards({ banks, waitingIn, selectedId, disabled, onSelect }) {
+/** Kayıt düğmeleri; basılamayanın sebebi altında yazar. */
+function BankActions({ canAdd, opening, onOpen }) {
+  const { me, setup } = useLedgerSetup();
+  const canTransfer = setup.banks.filter(({ active }) => active).length > 1;
+  const explained = whyCannotAdd({ me, setup, date: me.today });
   return (
-    <section className="gunluk-banks" aria-label="Bankalar">
-      {banks.map((bank) => {
-        const { total, entries } = waitingIn(bank);
-        return (
-          <button
-            key={bank.id}
-            type="button"
-            className="gunluk-bank"
-            aria-pressed={bank.id === selectedId}
-            disabled={disabled}
-            onClick={() => onSelect(bank)}
-          >
-            <b>{itemName(bank)}</b>
-            <strong className="gunluk-num">{formatTRY(total)}</strong>
-            <span className="gunluk-muted">{entries.length} satış bekliyor</span>
-          </button>
-        );
-      })}
-    </section>
+    <>
+      {(canAdd || me.admin) && (
+        <div className="gunluk-bar gunluk-day-tools gunluk-bank-tools">
+          {canAdd && (
+            <>
+              <OpenButton type="BANK_IN" className="btn-primary" opening={opening} onOpen={onOpen}>
+                Havale geldi
+              </OpenButton>
+              <OpenButton type="BANK_OUT" className="btn-outline-secondary" opening={opening} onOpen={onOpen}>
+                Ödeme yap
+              </OpenButton>
+            </>
+          )}
+          {me.admin && (
+            <OpenButton
+              type="BANK_TRANSFER"
+              className="btn-outline-secondary"
+              opening={opening}
+              disabled={!canTransfer}
+              onOpen={onOpen}
+            >
+              Virman
+            </OpenButton>
+          )}
+        </div>
+      )}
+      {!canAdd && (
+        <div className="gunluk-line">
+          {explained ? (
+            <NoAddReason date={me.today} />
+          ) : (
+            <p className="gunluk-muted">
+              Havale ve ödeme girmek için bir mağazada “Kayıt girer” yetkisi gerekir.
+            </p>
+          )}
+        </div>
+      )}
+      {me.admin && !canTransfer && (
+        <p className="gunluk-muted gunluk-line">Virman için en az iki etkin banka gerekir.</p>
+      )}
+    </>
   );
 }
 
 /** banks: tanımlı bankalar, en az bir tane; bekleyeni olmayan da geçmiş ödemeleri için durur. */
 function BankScreen({ banks }) {
-  const { me } = useLedgerSetup();
+  const { me, setup, reload: reloadSetup } = useLedgerSetup();
+  const toast = useAdminToast();
   // Baştan tutulur: tanımlar yenilenip sıra değişince sayfa kendiliğinden başka bankaya geçmesin.
   const [pickedBank, setPickedBank] = useState(() => banks[0].id);
   const bank = banks.find(({ id }) => id === pickedBank) ?? banks[0];
+  const [tab, setTab] = useState('waiting');
   const [picked, setPicked] = useState([]);
-  // null: varsayılan son 30 gün; gün değişince dönem de kayar.
+  // null: varsayılan son 30 gün, hareketlerde bu ay; gün değişince dönem de kayar.
   const [pickedRange, setPickedRange] = useState(null);
+  const [pickedPeriod, setPickedPeriod] = useState(null);
   const range = pickedRange ?? { from: shiftIsoDate(me.today, -29), to: me.today };
+  const period = pickedPeriod ?? monthToDate(me.today);
+  const pickPeriod = (next) => {
+    const { from, to } = monthToDate(me.today);
+    setPickedPeriod(next.from === from && next.to === to ? null : next);
+  };
 
   const { data: pending, error, reload: reloadPending } = useLedgerRead(askPending);
+  // Görünmeyen sekmenin listesi istenmez; açılınca okunur.
   const settlements = useEntryList(
-    isReversedRange(range) ? null : { type: 'BANK_SETTLEMENT', bankId: bank.id, ...range }
+    tab !== 'waiting' || isReversedRange(range)
+      ? null
+      : { type: 'BANK_SETTLEMENT', bankId: bank.id, ...range }
   );
+  const movements = useBankMovements(
+    tab !== 'movements' || isReversedRange(period) ? null : { bankId: bank.id, ...period }
+  );
+  const withOpening = banks.filter(
+    ({ openingBalance }) => openingBalance !== null && openingBalance !== undefined
+  );
+  const balances = useLedgerRead(
+    askBalances,
+    me.admin && withOpening.length > 0 ? { bankIds: withOpening.map(({ id }) => id) } : null
+  );
+  // Yalnızca bugün hangi kasaların kapandığı için; okunamazsa eklemeyi sunucu denetler.
+  const day = useLedgerRead(askDayView, { date: me.today });
+  const lockedIds = ((!day.stale && day.data?.registers) || [])
+    .filter(({ locked }) => locked)
+    .map(({ registerId }) => registerId);
+
   const waitingTitle = useRef(null);
+  const movementsTitle = useRef(null);
   const allBox = useRef(null);
-  const refocus = useRefocus(() => allBox.current ?? waitingTitle.current);
+  const refocus = useRefocus(() => allBox.current ?? waitingTitle.current ?? movementsTitle.current);
   const reload = async () => {
-    await Promise.all([reloadPending(), settlements.reload()]);
+    await Promise.all([
+      reloadPending(),
+      settlements.reload(),
+      movements.reload(),
+      balances.reload(),
+      day.reload(),
+    ]);
     refocus();
   };
-  const { show, openEntry, isOpen, element: openWindow } = useLedgerWindow(reload);
+  const {
+    show,
+    openEntry,
+    isOpen,
+    element: openWindow,
+  } = useLedgerWindow(reload, { closedDay: { date: me.today, registerIds: lockedIds } });
   const { opening, askDay } = useServerDay({ pageKey: bank.id, isOpen });
 
   // Ödemesi işlenen satış, ödeme geri alınınca kendiliğinden seçili gelmesin.
@@ -110,28 +209,54 @@ function BankScreen({ banks }) {
   const settle = (sales) =>
     askDay('BANK_SETTLEMENT', (fresh) => show(SettlementModal, { bank, sales, date: fresh.me.today }));
 
+  const openMove = (type) =>
+    askDay(type, (fresh) => {
+      const date = fresh.me.today;
+      if (type === 'BANK_TRANSFER') {
+        show(BankMoveModal, { type, date, preset: { bankId: bank.id } });
+        return;
+      }
+      if (!writableRegisters({ ...fresh, date }).length) {
+        toast.warning('Bugüne kayıt ekleyebileceğiniz bir kasa kalmadı.');
+        return;
+      }
+      show(type === 'BANK_IN' ? BankInWindow : BankOutWindow, { bank, date, branchId: null });
+    });
+  const editBank = (item) =>
+    show(BankModal, { item }, async () => {
+      if (!(await reloadSetup())) toast.warning('Kaydedildi ama liste yenilenemedi. Sayfayı yenileyin.');
+    });
+  // Yöneten kişi, bugün kapalı kasaya pencerede geçmiş bir gün seçerek de yazabilir.
+  const canAdd = writableRegisters({ me, setup, date: me.today }).some(
+    ({ id, level }) => level === 'MANAGE' || !lockedIds.includes(id)
+  );
+  const totalNet = pending && sumAmounts(pending.map(({ total, expectedNet }) => expectedNet ?? total));
+  const total = pending && sumAmounts(pending.map((waiting) => waiting.total));
+
   return (
     <>
-      <div>
-        <h1>
-          Bankalarda bekleyen
-          {pending && (
+      <div className="gunluk-bar">
+        <h1>Bankalar</h1>
+        <BankActions canAdd={canAdd} opening={opening} onOpen={openMove} />
+      </div>
+      {pending && (
+        <p className="gunluk-muted">
+          Bankalarda bekleyen <b className="gunluk-num">{formatTRY(total)}</b>
+          {totalNet < total && (
             <>
-              : <span className="gunluk-num">{formatTRY(sumAmounts(pending.map(({ total }) => total)))}</span>
+              , hesaba geçecek <b className="gunluk-num">{formatTRY(totalNet)}</b>
             </>
           )}
-        </h1>
-        <p className="gunluk-muted">
-          Kartla satılan ama henüz hesaba geçmeyen para, {me.admin ? 'bütün' : 'gördüğünüz'} mağazalar
+          . Kartla alınan ama henüz hesaba geçmeyen para, {me.admin ? 'bütün' : 'gördüğünüz'} mağazalar.
         </p>
-      </div>
+      )}
       <p className="visually-hidden" role="status">
         {opening && 'Pencere açılıyor…'}
       </p>
       {error && pending && <RefreshProblem error={error} onRetry={reloadPending} />}
       {error && !pending && (
         <div className="gunluk-card">
-          <ErrorState title="Bekleyen satışlar yüklenemedi" description={error} onRetry={reloadPending} />
+          <ErrorState title="Bekleyen kart parası yüklenemedi" description={error} onRetry={reloadPending} />
         </div>
       )}
       {!error && !pending && <LedgerLoading />}
@@ -140,29 +265,48 @@ function BankScreen({ banks }) {
           <BankCards
             banks={banks}
             waitingIn={waitingIn}
+            admin={me.admin}
+            balances={balances.data}
             selectedId={bank.id}
             disabled={!!opening}
             onSelect={selectBank}
+            onEdit={editBank}
           />
-          <WaitingSales
-            bankName={bank.name}
-            sales={waitingIn(bank).entries}
-            picked={picked}
-            onPick={setPicked}
-            opening={opening}
-            onOpen={openEntry}
-            onSettle={settle}
-            titleRef={waitingTitle}
-            allRef={allBox}
-          />
-          <PastSettlements
-            bankName={bank.name}
-            range={range}
-            onRange={setPickedRange}
-            list={settlements}
-            onOpen={openEntry}
-            disabled={!!opening}
-          />
+          <BankTabs label={bank.name} tabs={TABS} value={tab} onChange={setTab} disabled={!!opening}>
+            {tab === 'waiting' ? (
+              <>
+                <WaitingSales
+                  bankName={bank.name}
+                  sales={waitingIn(bank).entries}
+                  picked={picked}
+                  onPick={setPicked}
+                  opening={opening}
+                  onOpen={openEntry}
+                  onSettle={settle}
+                  titleRef={waitingTitle}
+                  allRef={allBox}
+                />
+                <PastSettlements
+                  bankName={bank.name}
+                  range={range}
+                  onRange={setPickedRange}
+                  list={settlements}
+                  onOpen={openEntry}
+                  disabled={!!opening}
+                />
+              </>
+            ) : (
+              <BankMovements
+                bankName={bank.name}
+                range={period}
+                onRange={pickPeriod}
+                list={movements}
+                onOpen={openEntry}
+                disabled={!!opening}
+                titleRef={movementsTitle}
+              />
+            )}
+          </BankTabs>
         </>
       )}
       {openWindow}
@@ -170,7 +314,7 @@ function BankScreen({ banks }) {
   );
 }
 
-/** Banka takibi: kart satışlarının hangi bankada beklediği ve bankaların yatırdığı toplu ödemeler. */
+/** Bankalar: bekleyen kart parası, toplu ödemeler ve hesaplara giren çıkan para. */
 export default function BankPage() {
   const { setup } = useLedgerSetup();
   return setup.banks.length > 0 ? <BankScreen banks={activeFirst(setup.banks)} /> : <NoBank />;

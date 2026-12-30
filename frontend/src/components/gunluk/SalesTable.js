@@ -1,7 +1,9 @@
 import React from 'react';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { formatShortDayTr } from '../../utils/date';
+import { netOf } from '../../utils/ledgerCommission';
 import { saleTitle } from '../../utils/ledgerSettlements';
+import { IN_TONE, OUT_TONE, toneOf } from '../../utils/ledgerTones';
 import { formatTRY } from '../../utils/money';
 
 const storeOf = ({ branchName }) => branchName ?? 'Devreden alacak';
@@ -20,14 +22,21 @@ function PickBox({ label, inputRef, ...input }) {
   );
 }
 
+/** Girilmeyen kesinti sıfır değildir; kaydın neti o zaman tutarın kendisi sayılır. */
+const cutText = ({ expectedCommission }) => {
+  if (expectedCommission === null || expectedCommission === undefined) return '—';
+  return formatTRY(expectedCommission > 0 ? -expectedCommission : 0);
+};
+
 /**
- * Bankadan geçen satışlar ve devreden alacaklar: ödeme bekleyenler ya da bir ödemenin içindekiler.
+ * Bankadan geçen kart satışları, kartla taksit tahsilatları ve devreden alacaklar: ödeme bekleyenler ya da bir ödemenin içindekiler.
  *
  * - onOpen(sale): satışın adına basınca; verilmezse ad düz yazıdır
  * - picking: seçim kutuları, { pickable, selected, onPick(ids), allRef }. pickable ve selected
  *   satış listesidir, onPick seçili kalacak id'leri alır. Seçilemeyen satırda kutu çıkmaz
+ * - withNet: beklenen kesinti ve hesaba geçecek tutar da yazılır
  */
-export default function SalesTable({ sales, onOpen, picking, disabled = false }) {
+export default function SalesTable({ sales, onOpen, picking, withNet = false, disabled = false }) {
   const { me } = useLedgerSetup();
   const pickable = picking?.pickable.map(({ id }) => id) ?? [];
   const selected = picking?.selected.map(({ id }) => id) ?? [];
@@ -55,9 +64,15 @@ export default function SalesTable({ sales, onOpen, picking, disabled = false })
               </th>
             )}
             <th>Gün</th>
-            <th>Satış</th>
+            <th>Kayıt</th>
             <th className="gunluk-wide">Mağaza</th>
             <th className="gunluk-right">Tutar</th>
+            {withNet && (
+              <>
+                <th className="gunluk-right gunluk-wide">Kesinti</th>
+                <th className="gunluk-right gunluk-wide">Net</th>
+              </>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -90,11 +105,29 @@ export default function SalesTable({ sales, onOpen, picking, disabled = false })
                 ) : (
                   saleTitle(sale)
                 )}
-                {/* Telefonda mağaza sütunu yerine satışın altında durur. */}
+                {/* Telefonda mağaza sütunu yerine kaydın altında durur. */}
                 <span className="gunluk-narrow gunluk-muted">{storeOf(sale)}</span>
               </td>
               <td className="gunluk-wide">{storeOf(sale)}</td>
-              <td className="gunluk-num gunluk-right">{formatTRY(sale.amount)}</td>
+              <td className="gunluk-num gunluk-right">
+                <span className={toneOf(sale.type)}>{formatTRY(sale.amount)}</span>
+                {/* Telefonda kesinti ve net sütunlarının yerine tutarın altında durur. */}
+                {withNet && netOf(sale) < sale.amount && (
+                  <span className="gunluk-narrow gunluk-muted">net {formatTRY(netOf(sale))}</span>
+                )}
+              </td>
+              {withNet && (
+                <>
+                  <td className="gunluk-num gunluk-right gunluk-wide">
+                    <span className={sale.expectedCommission > 0 ? OUT_TONE : undefined}>
+                      {cutText(sale)}
+                    </span>
+                  </td>
+                  <td className={`gunluk-num gunluk-right gunluk-wide ${IN_TONE}`}>
+                    {formatTRY(netOf(sale))}
+                  </td>
+                </>
+              )}
             </tr>
           ))}
         </tbody>

@@ -2,7 +2,8 @@ import React from 'react';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { formatShortDayTr } from '../../utils/date';
 import { settlementPreview } from '../../utils/ledgerAmount';
-import { commissionText, settlementGross } from '../../utils/ledgerSettlements';
+import { deductionText, settlementGross } from '../../utils/ledgerSettlements';
+import { IN_TONE, OUT_TONE } from '../../utils/ledgerTones';
 import { formatTRY } from '../../utils/money';
 
 /** Bankanın yatan ödemeleri (BANK_SETTLEMENT satırları). onOpen(settlement) ödemenin içini açar. */
@@ -14,7 +15,7 @@ export default function SettlementTable({ settlements, onOpen, disabled = false 
         <thead>
           <tr>
             <th>Yattığı gün</th>
-            <th className="gunluk-right">Satış tutarı</th>
+            <th className="gunluk-right">Kart tutarı</th>
             <th className="gunluk-right">Banka kesintisi</th>
             <th className="gunluk-right gunluk-wide">Düşülen iade</th>
             <th className="gunluk-right">Hesaba geçen</th>
@@ -40,8 +41,8 @@ export default function SettlementTable({ settlements, onOpen, disabled = false 
                 </td>
                 <td className="gunluk-num gunluk-right">{formatTRY(gross)}</td>
                 <td className="gunluk-num gunluk-right">
-                  <span className="gunluk-out">
-                    {commissionText(settlementPreview(gross, amount, refundDeducted))}
+                  <span className={OUT_TONE}>
+                    {deductionText(settlementPreview(gross, amount, refundDeducted))}
                   </span>
                   {/* Telefonda iade sütunu yerine kesintinin altında durur. */}
                   {refundDeducted > 0 && (
@@ -53,7 +54,7 @@ export default function SettlementTable({ settlements, onOpen, disabled = false 
                 <td className="gunluk-num gunluk-right gunluk-wide">
                   {refundDeducted > 0 ? formatTRY(refundDeducted) : '—'}
                 </td>
-                <td className="gunluk-num gunluk-right">
+                <td className={`gunluk-num gunluk-right ${IN_TONE}`}>
                   <b>{formatTRY(amount)}</b>
                 </td>
               </tr>

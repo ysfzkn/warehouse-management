@@ -7,6 +7,7 @@ import com.warehouse.enums.ledger.LedgerPaymentMethod;
 import com.warehouse.util.TurkishText;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Path;
@@ -17,6 +18,8 @@ import org.springframework.data.jpa.domain.Specification;
 
 import java.time.LocalDate;
 import java.util.Collection;
+import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 
 import static org.springframework.util.StringUtils.hasText;
@@ -30,6 +33,22 @@ public final class LedgerSpecifications {
     private static final String COUNTER_REGISTER = "counterRegister";
     private static final String SETTLEMENT = "settlement";
     private static final String CANCELLED_AT = "cancelledAt";
+    private static final String METHOD = "method";
+    private static final String BANK = "bank";
+    private static final String COUNTER_BANK = "counterBank";
+    private static final String SEARCH_TEXT = "searchText";
+    private static final String CUSTOMER_NAME = "customerName";
+    private static final Set<LedgerEntryType> ACCOUNT_IN = EnumSet.of(LedgerEntryType.BANK_SETTLEMENT,
+            LedgerEntryType.BANK_DEPOSIT, LedgerEntryType.BANK_IN);
+    private static final Set<LedgerEntryType> ACCOUNT_OUT = EnumSet.of(LedgerEntryType.BANK_OUT,
+            LedgerEntryType.BANK_TRANSFER);
+    /** {@link TurkishText#normalize} ile aynı karşılıklar, sırayla. */
+    private static final String TURKISH_LETTERS = "IİıÎîŞşĞğÜüÛûÖöÇçÂâ";
+    private static final String PLAIN_LETTERS = "iiiiissgguuuuooccaa";
+    private static final List<String> PHONE_SEPARATORS = List.of(" ", "(", ")", "+", "-", ".", "/");
+    private static final int MIN_PHONE_DIGITS = 3;
+    /** {@link TurkishText#normalizeForSearch} bu kadar rakamı olan metnin yalnız rakamlarını da yazar. */
+    private static final int MIN_COMPACT_DIGITS = 7;
     /** Koşul eklemez. */
     private static final Specification<LedgerEntry> UNRESTRICTED = (entry, query, cb) -> null;
 
@@ -66,19 +85,24 @@ public final class LedgerSpecifications {
     /**
      * Süzgece uyan satırlar; kimin gördüğüne bakmaz, {@link #visibleTo} ile birlikte kullanılır.
      * Mağaza ve kasa, aktarımın iki yanında da aranır: para giren kasa da hareketi görmelidir.
+     *
+     * @param branchIds isteyen kişinin gördüğü mağazalar; metin araması, tahsilatı yalnızca bu
+     *                  mağazalardaki planların müşterisiyle eşleştirir
      */
-    public static Specification<LedgerEntry> matching(LedgerFilter filter) {
+    public static Specification<LedgerEntry> matching(LedgerFilter filter, Set<Long> branchIds) {
         return Specification.allOf(
                 between(filter.from(), filter.to()),
                 filter.branchId() == null ? UNRESTRICTED : ofBranch(filter.branchId()),
                 filter.registerId() == null ? UNRESTRICTED : is(filter.registerId(), REGISTER, "id")
                         .or(is(filter.registerId(), COUNTER_REGISTER, "id")),
                 is(filter.type(), TYPE),
-                is(filter.method(), "method"),
-                is(filter.bankId(), "bank", "id"),
+                is(filter.method(), METHOD),
+                filter.bankId() == null ? UNRESTRICTED : is(filter.bankId(), BANK, "id")
+                        .or(is(filter.bankId(), COUNTER_BANK, "id")),
                 is(filter.categoryId(), "category", "id"),
                 is(hasText(filter.createdBy()) ? filter.createdBy() : null, "createdBy"),
-                hasText(filter.q()) ? containing(filter.q()) : UNRESTRICTED,
+                hasText(filter.q()) ? containing(filter.q(), branchIds) : UNRESTRICTED,
+                filter.unchecked() ? notCancelled().and(unchecked()) : UNRESTRICTED,
                 filter.includeCancelled() ? UNRESTRICTED : notCancelled());
     }
 
@@ -109,20 +133,110 @@ public final class LedgerSpecifications {
     /**
      * Aranan metin de sütun gibi yalnızca a-z, 0-9 ve boşluğa indirilir; joker karakter kalmaz.
      * Geriye bir şey kalmıyorsa ("%") hiçbir kayıtta yoktur.
+     *
+     * <p>Tahsilatın müşterisi kendi satırında değil planındadır. Planı görünmeyen tahsilat onunla
+     * bulunmaz; yoksa arama, satırda gizlenen adı ele verirdi.</p>
      */
-    private static Specification<LedgerEntry> containing(String text) {
-        String pattern = TurkishText.searchPattern(text);
-        return (entry, query, cb) -> pattern == null ? cb.disjunction() : cb.like(entry.get("searchText"), pattern);
+    private static Specification<LedgerEntry> containing(String text, Set<Long> branchIds) {
+        List<String> patterns = searchPatterns(text);
+        return (entry, query, cb) -> {
+            Predicate own = matchesAny(entry, patterns, cb);
+            if (branchIds.isEmpty()) {
+                return own;
+            }
+            Subquery<Long> plans = query.subquery(Long.class);
+            Root<LedgerEntry> plan = plans.from(LedgerEntry.class);
+            plans.select(plan.get("id")).where(matchesAny(plan, patterns, cb),
+                    branchOf(plan, REGISTER).in(branchIds));
+            return cb.or(own, entry.get("plan").get("id").in(plans));
+        };
     }
 
-    /** Parası henüz hesaba geçmemiş kart satışları ve devreden alacaklar. */
+    /** Desen yoksa hiçbir kayda uymaz. */
+    private static Predicate matchesAny(Root<LedgerEntry> entry, List<String> patterns, CriteriaBuilder cb) {
+        return cb.or(patterns.stream().map(pattern -> cb.like(entry.get(SEARCH_TEXT), pattern))
+                .toArray(Predicate[]::new));
+    }
+
+    /**
+     * Arama metninde aranacak desenler; aranacak bir şey yoksa boş. Telefon, kaydedildiğinden başka
+     * aralıklarla ya da ülke koduyla yazılmış olabilir; yalnız rakamlarıyla da aranır.
+     */
+    static List<String> searchPatterns(String text) {
+        String pattern = TurkishText.searchPattern(text);
+        if (pattern == null) {
+            return List.of();
+        }
+        String normalized = TurkishText.normalize(text);
+        String digits = phoneDigits(text);
+        boolean isPhone = normalized.matches("[0-9 ]+") && digits.length() >= MIN_PHONE_DIGITS
+                && normalized.replace(" ", "").length() >= MIN_COMPACT_DIGITS;
+        return isPhone ? List.of(pattern, "%" + digits + "%") : List.of(pattern);
+    }
+
+    /** "0532", "+90 532" ve "532" aynı numaradır; baştaki sıfır ve ülke kodu atılır. */
+    private static String phoneDigits(String text) {
+        String digits = text.replaceAll("\\D", "").replaceFirst("^0+", "");
+        String national = digits.replaceFirst("^900*", "");
+        return national.length() < MIN_PHONE_DIGITS ? digits : national;
+    }
+
+    private static Expression<String> digitsOf(Expression<String> phone, CriteriaBuilder cb) {
+        Expression<String> digits = phone;
+        for (String separator : PHONE_SEPARATORS) {
+            digits = cb.function("replace", String.class, digits, cb.literal(separator), cb.literal(""));
+        }
+        return digits;
+    }
+
+    private static Specification<LedgerEntry> unchecked() {
+        return (entry, query, cb) -> cb.isNull(entry.get("checkedAt"));
+    }
+
+    /** Hesaba giren para. Kartla satış burada değildir; parası banka ödemesiyle girer. */
+    public static Specification<LedgerEntry> intoAccount(Long bankId) {
+        return (entry, query, cb) -> cb.and(cb.isNull(entry.get(CANCELLED_AT)), cb.or(
+                cb.and(cb.equal(entry.get(BANK).get("id"), bankId), cb.or(
+                        entry.get(TYPE).in(ACCOUNT_IN),
+                        cb.and(entry.get(TYPE).in(LedgerEntryType.SALE, LedgerEntryType.INSTALMENT_COLLECTION),
+                                cb.equal(entry.get(METHOD), LedgerPaymentMethod.TRANSFER)))),
+                cb.equal(entry.get(COUNTER_BANK).get("id"), bankId)));
+    }
+
+    /** Hesaptan çıkan para. Kartla gider burada değildir; kart borcu ödenince çıkar. */
+    public static Specification<LedgerEntry> outOfAccount(Long bankId) {
+        return (entry, query, cb) -> cb.and(cb.isNull(entry.get(CANCELLED_AT)),
+                cb.equal(entry.get(BANK).get("id"), bankId), cb.or(
+                        entry.get(TYPE).in(ACCOUNT_OUT),
+                        cb.and(cb.equal(entry.get(TYPE), LedgerEntryType.EXPENSE),
+                                cb.equal(entry.get(METHOD), LedgerPaymentMethod.TRANSFER))));
+    }
+
+    /**
+     * Müşterisinin adı ya da telefonu aranan metni içeren satırlar. Kaydın arama metnine bakılmaz;
+     * orada açıklama ve giren kişi de vardır.
+     */
+    public static Specification<LedgerEntry> customerContaining(String text) {
+        String name = TurkishText.searchPattern(text);
+        String digits = phoneDigits(text);
+        return (entry, query, cb) -> {
+            Predicate byName = name == null ? cb.disjunction()
+                    : cb.like(cb.lower(cb.function("translate", String.class, entry.get(CUSTOMER_NAME),
+                            cb.literal(TURKISH_LETTERS), cb.literal(PLAIN_LETTERS))), name);
+            Predicate byPhone = digits.length() < MIN_PHONE_DIGITS ? cb.disjunction()
+                    : cb.like(digitsOf(entry.get("customerPhone"), cb), "%" + digits + "%");
+            return cb.and(cb.isNotNull(entry.get(CUSTOMER_NAME)), cb.or(byName, byPhone));
+        };
+    }
+
+    /** Parası henüz hesaba geçmemiş kart satışları, kartla tahsilatlar ve devreden alacaklar. */
     public static Specification<LedgerEntry> pendingInBank() {
         return (entry, query, cb) -> cb.and(
                 cb.isNull(entry.get(CANCELLED_AT)),
                 cb.isNull(entry.get(SETTLEMENT)),
                 cb.or(cb.equal(entry.get(TYPE), LedgerEntryType.OPENING_RECEIVABLE),
-                        cb.and(cb.equal(entry.get(TYPE), LedgerEntryType.SALE),
-                                cb.equal(entry.get("method"), LedgerPaymentMethod.CARD))));
+                        cb.and(entry.get(TYPE).in(LedgerEntryType.SALE, LedgerEntryType.INSTALMENT_COLLECTION),
+                                cb.equal(entry.get(METHOD), LedgerPaymentMethod.CARD))));
     }
 
     private static Predicate isFullyVisibleSettlement(Root<LedgerEntry> entry, CriteriaQuery<?> query,

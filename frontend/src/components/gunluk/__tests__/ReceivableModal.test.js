@@ -222,7 +222,7 @@ describe('yanıtı kaybolan ekleme', () => {
     await press('Vazgeç');
     expect(
       screen.getByText(
-        'Devreden alacak kaydedilmiş olabilir. Yeniden girmeden önce Banka takibi ekranında bankanın bekleyen listesine bakın.'
+        'Devreden alacak kaydedilmiş olabilir. Yeniden girmeden önce Bankalar ekranında bankanın bekleyen listesine bakın.'
       )
     ).toBeInTheDocument();
     expect(onClose).toHaveBeenCalledTimes(1);

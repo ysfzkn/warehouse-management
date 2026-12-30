@@ -100,7 +100,8 @@ public class SettlementService {
                 .collect(Collectors.groupingBy(LedgerEntryDto::bankId, TreeMap::new, Collectors.toList()));
         return byBank.entrySet().stream()
                 .map(bank -> new PendingBankDto(bank.getKey(), bank.getValue().get(0).bankName(),
-                        sum(bank.getValue().stream().map(LedgerEntryDto::amount)), bank.getValue()))
+                        sum(bank.getValue().stream().map(LedgerEntryDto::amount)), bank.getValue(),
+                        sum(bank.getValue().stream().map(SettlementService::expectedNet))))
                 .toList();
     }
 
@@ -258,7 +259,7 @@ public class SettlementService {
 
     private static void requireWaiting(List<LedgerEntry> sales, Long bankId) {
         if (!sales.stream().allMatch(SettlementService::isPaidThroughBank)) {
-            throw invalid("Banka ödemesine yalnızca kartla satışlar ve devreden banka alacakları girer. "
+            throw invalid("Banka ödemesine yalnızca kartla satışlar, kartla tahsilatlar ve devreden banka alacakları girer. "
                     + "Diğerlerini seçimden çıkarın.");
         }
         // Bankanın etkin olup olmadığına bakılmaz: pasif bankadaki para da yatar.
@@ -274,8 +275,16 @@ public class SettlementService {
     }
 
     private static boolean isPaidThroughBank(LedgerEntry entry) {
-        return entry.getType() == LedgerEntryType.OPENING_RECEIVABLE
-                || entry.getType() == LedgerEntryType.SALE && entry.getMethod() == LedgerPaymentMethod.CARD;
+        return switch (entry.getType()) {
+            case OPENING_RECEIVABLE -> true;
+            case SALE, INSTALMENT_COLLECTION -> entry.getMethod() == LedgerPaymentMethod.CARD;
+            default -> false;
+        };
+    }
+
+    private static BigDecimal expectedNet(LedgerEntryDto entry) {
+        return entry.expectedCommission() == null ? entry.amount()
+                : entry.amount().subtract(entry.expectedCommission());
     }
 
     private void requireValidDate(LocalDate date, List<LedgerEntry> sales) {

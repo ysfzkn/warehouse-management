@@ -2,12 +2,14 @@ package com.warehouse.controller.ledger;
 
 import com.warehouse.constants.ApiPaths;
 import com.warehouse.dto.PagedResponse;
+import com.warehouse.dto.ledger.CustomerDto;
 import com.warehouse.dto.ledger.DayViewDto;
 import com.warehouse.dto.ledger.ExpenseSummaryDto;
 import com.warehouse.dto.ledger.LedgerEntryDto;
 import com.warehouse.dto.ledger.LedgerFilter;
 import com.warehouse.exception.ErrorCode;
 import com.warehouse.exception.WarehouseManagementException;
+import com.warehouse.service.ledger.CustomerSuggestionService;
 import com.warehouse.service.ledger.LedgerQueryService;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -31,9 +33,11 @@ public class LedgerQueryController {
     private static final String BAD_PARAMETER = "İstek geçersiz. Lütfen gönderilen parametreleri kontrol edin.";
 
     private final LedgerQueryService queryService;
+    private final CustomerSuggestionService customerService;
 
-    public LedgerQueryController(LedgerQueryService queryService) {
+    public LedgerQueryController(LedgerQueryService queryService, CustomerSuggestionService customerService) {
         this.queryService = queryService;
+        this.customerService = customerService;
     }
 
     @GetMapping("/day")
@@ -57,6 +61,11 @@ public class LedgerQueryController {
     @GetMapping("/entries/creators")
     public List<String> creators() {
         return queryService.creators();
+    }
+
+    @GetMapping("/customers")
+    public List<CustomerDto> customers(@RequestParam(required = false) String q) {
+        return customerService.suggest(q);
     }
 
     @GetMapping("/expenses/summary")

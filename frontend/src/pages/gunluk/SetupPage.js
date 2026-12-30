@@ -1,6 +1,7 @@
 import React from 'react';
 import { useAdminToast } from '../../components/AdminToast';
 import EmptyState from '../../components/EmptyState';
+import BankModal from '../../components/gunluk/BankModal';
 import BranchCard from '../../components/gunluk/BranchCard';
 import GrantTable from '../../components/gunluk/GrantTable';
 import NamedButton from '../../components/gunluk/NamedButton';
@@ -11,6 +12,7 @@ import RegisterModal from '../../components/gunluk/RegisterModal';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { useLedgerWindow } from '../../hooks/useLedgerWindow';
 import { useTodayCash } from '../../hooks/useTodayCash';
+import { formatIban } from '../../utils/iban';
 import { activeFirst } from '../../utils/ledgerItems';
 
 /**
@@ -33,6 +35,7 @@ export default function SetupPage() {
     if (!(await reload())) toast.warning('Kaydedildi ama liste yenilenemedi. Sayfayı yenileyin.');
   };
   const openName = (kind) => (item) => show(NameModal, { kind, item }, refresh);
+  const openBank = (item) => show(BankModal, { item }, refresh);
   const openRegister = (branch) => (register) => show(RegisterModal, { branch, register }, refresh);
   // Devreden alacak bu sayfada listelenmez; kayıttan sonra yenilenecek bir şey yoktur.
   const openReceivable = (bank) => show(ReceivableModal, { bankId: bank.id }, () => {});
@@ -91,8 +94,9 @@ export default function SetupPage() {
               items={setup.banks}
               emptyText="Henüz banka yok. Kartla ya da havaleyle satış girmek için bir banka ekleyin."
               addLabel="Banka ekle"
-              onAdd={() => openName('bank')()}
-              onEdit={openName('bank')}
+              onAdd={() => openBank()}
+              onEdit={openBank}
+              detailOf={({ iban }) => iban && formatIban(iban)}
               extraAction={(bank) =>
                 bank.active && (
                   <NamedButton

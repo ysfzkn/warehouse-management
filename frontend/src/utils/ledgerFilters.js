@@ -1,6 +1,6 @@
 import { isRealDay } from './date';
 import { TYPE_NAMES } from './ledgerEntryTexts';
-import { METHODS } from './ledgerMethods';
+import { SALE_METHODS } from './ledgerMethods';
 
 /**
  * Hareket süzgeçleri ile adres çubuğu arasındaki çeviri. Süzgeç nesnesi GET /entries adlarını
@@ -10,9 +10,12 @@ import { METHODS } from './ledgerMethods';
 
 export const SEARCH_LIMIT = 100;
 
-/** Kişinin süzebileceği türler; devreden alacağı yalnızca yönetici görür. */
+/** Mağazası olmayan, yalnızca yöneticinin gördüğü türler. */
+const ADMIN_TYPES = ['OPENING_RECEIVABLE', 'BANK_TRANSFER'];
+
+/** Kişinin süzebileceği türler. */
 export const typesFor = (me) =>
-  Object.keys(TYPE_NAMES).filter((type) => me.admin || type !== 'OPENING_RECEIVABLE');
+  Object.keys(TYPE_NAMES).filter((type) => me.admin || !ADMIN_TYPES.includes(type));
 
 const idIn = (items, text) =>
   /^\d+$/.test(text) ? items.find(({ id }) => id === Number(text))?.id : undefined;
@@ -31,11 +34,12 @@ export const readFilters = (params, { me, setup }) => {
     branchId,
     registerId: idIn(registers, read('registerId')),
     type: oneOf(typesFor(me), read('type')),
-    method: oneOf(Object.keys(METHODS), read('method')),
+    method: oneOf(Object.keys(SALE_METHODS), read('method')),
     bankId: idIn(setup.banks, read('bankId')),
     categoryId: idIn(setup.categories, read('categoryId')),
     createdBy: read('createdBy'),
     q: read('q').trim().slice(0, SEARCH_LIMIT),
+    unchecked: read('unchecked') === 'true',
     includeCancelled: read('includeCancelled') === 'true',
   };
   return Object.fromEntries(Object.entries(filters).filter(([, value]) => value));

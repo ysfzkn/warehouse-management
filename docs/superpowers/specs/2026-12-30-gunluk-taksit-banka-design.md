@@ -29,7 +29,7 @@ Durum: uygulanıyor. Tarih: 30 Aralık 2026. Temel tasarım: [2026-12-28-gunluk-
 6. Tahsilat, satışın mağazasını görebilen ve parayı alan kasada "Kayıt girer" yetkisi olan kişice girilir. Tarihi planın tarihinden önce olamaz.
 7. Taksitli satışın tutarı, ödeme şekli düzeltilemez; başka ödeme şekli de taksitliye çevrilemez (iptal edilip yeniden girilir). Müşteri, açıklama, kasa ve tarih düzeltilebilir; tarih ilk tahsilattan ve ilk vadeden sonra olamaz.
 8. Tahsilatı olan plan iptal edilemez; önce tahsilatlar iptal edilir. Tek istisna: yalnızca satışla birlikte yazılan peşinat varsa (sale ile aynı `created_at` ve kişi) satışla birlikte aynı sebeple iptal edilir. Peşinatın kendi kilidi varsa (gün kapalı, yattı) iptal reddedilir.
-9. **Vade değiştirme:** ödenmemiş kısmın vadeleri ve tutarları değiştirilebilir, toplam aynı kalır. Gün kapalıyken de yapılır, çünkü para değişmez. Mağazada "Yönetir" gerekir. Geçmişe yazılır.
+9. **Vade değiştirme:** ödenmemiş kısmın vadeleri ve tutarları değiştirilebilir, toplam aynı kalır. Gün kapalıyken de yapılır, çünkü para değişmez. Mağazada "Yönetir" gerekir. Geçmişe yazılır. Peşinat tahsilatı sonradan azaltılmış ya da iptal edilmişse peşinat satırı alınan paraya iner (hiç kalmadıysa silinir), eksik kısım taksitlere dağıtılır.
 10. **Devreden taksit** (`OPENING_INSTALMENT`, Karar): modülden önceki taksitli satıştan kalan alacak. Satış sayılmaz; planı vardır, vadeleri geçmişte olabilir. Kasası (mağazası) vardır, "Yönetir" gerekir. Peşinatı yoktur.
 
 ### Kart kesintisi
@@ -48,7 +48,7 @@ Durum: uygulanıyor. Tarih: 30 Aralık 2026. Temel tasarım: [2026-12-28-gunluk-
 
 ### Kontrol işareti
 1. Her iptal edilmemiş hareket işaretlenebilir; kim ve ne zaman işaretlediği görünür. Mağazanın (aktarımda iki mağazanın da) "Yönetir" yetkilisi işaretler ve kaldırır; mağazasız satırları yönetici, banka ödemesini içindeki bütün mağazaları yöneten.
-2. Kapalı günde de işaretlenir. Kayıt sonradan düzeltilirse işaret kalkar.
+2. Kapalı günde de işaretlenir. Kayıt sonradan düzeltilirse ya da planın vadeleri veya tutarları değiştirilirse işaret kalkar.
 3. İşaretleme kaydın sürümünü değiştirmez; istekteki sürüm eskiyse o satır işaretlenmez ("siz bakarken değişti").
 
 ### Müşteri bilgisi
@@ -92,7 +92,7 @@ Tutarlar sayı, tarihler `YYYY-MM-DD`. Yeni alanlar var olan DTO'lara eklenir, e
 - `PlanRowDto {planId, type, date, customerName, customerPhone, description, branchId, branchName, total, collected, remaining, instalmentCount, paidCount, nextDueDate, nextDueAmount (o satırın kalanı), overdueAmount, overdueDays}`
 
 `GET /plans/{id}` → `PlanDetailDto {entry: LedgerEntryDto, row: PlanRowDto, instalments: [{seq, dueDate, amount, paid, state: PAID|PARTIAL|OVERDUE|WAITING}], collections: [LedgerEntryDto], collectable, reschedulable}` (kısmi ve vadesi geçmişse `OVERDUE`; `collections` kişinin görmediği mağazadan olanı da toplama katar ama satırını vermez).
-`PUT /plans/{id}/instalments` `{version, instalments: [{dueDate, amount}]}`: tam planı (peşinat satırı hariç) gönderir, toplam = plan toplamı − peşinat satırı. Tamamen ödenmiş satırlar değiştirilemez (aynı sıra, vade ve tutarla gelmelidir); kısmi ödenmiş satır, ödenen kısımdan küçük olamaz. Yanıt `PlanDetailDto`. Kaydın sürümü artar.
+`PUT /plans/{id}/instalments` `{version, instalments: [{dueDate, amount}]}`: tam planı (peşinat satırı hariç) gönderir, toplam = plan toplamı − min(peşinat satırı, tahsil edilen); sunucu peşinat satırını bu tutara indirir, 0 ise siler. Tamamen ödenmiş satırlar değiştirilemez (aynı sıra, vade ve tutarla gelmelidir); kısmi ödenmiş satır, ödenen kısımdan küçük olamaz. Yanıt `PlanDetailDto`. Kaydın sürümü artar.
 
 **Banka hareketleri:** `GET /banks/{id}/movements?from=&to=&page=&size=` → `PagedResponse<{entry: LedgerEntryDto, direction: IN|OUT}>`, `metadata.totals = {in, out, balance, openingDate}`; `balance` bugünkü bakiyedir, yönetici değilse ya da başlangıç yoksa null. Kişinin görebildiği satırlar.
 
@@ -107,6 +107,8 @@ Kasalar (id sırası) → plan satırı → diğer hareketler (id sırası; plan
 3. **Taksitler** (`/gunluk/taksitler`): üstte Toplam alacak, Gecikmiş, Bu ay beklenen; süzgeçler Gecikenler, Yaklaşanlar, Açık, Kapanan; arama. Satırda "Tahsil et". Satır açılınca plan, tahsilatlar, "WhatsApp'tan hatırlat" (telefon varsa; mesajı kişi kendisi gönderir), "Vadeleri değiştir".
 4. **Banka** (menü adı "Bankalar"): banka kartında bekleyen ve (yöneticiye) bakiye, IBAN; sekmeler "Bekleyen kart parası" ve "Hesap hareketleri"; düğmeler "Havale geldi", "Ödeme yap", "Virman".
 5. **Mağazalar ve yetkiler:** bankanın penceresinde yeni alanlar.
+
+**Renk (müşteri isteği):** satış mavi (`gunluk-sale`), giren para yeşil (`gunluk-in`), çıkan para kırmızı (`gunluk-out`); `utils/ledgerTones.js` tek kaynaktır. Temel tasarımdaki "yalnızca gelir ve gider" kuralının yerine geçer. Yer değiştiren para renksizdir. Hesap hareketlerinde renk yöne göredir (IN yeşil, OUT kırmızı). Çıkan tutar eksiyle yazılır; renk tek başına anlam taşımaz.
 
 Görünüm kuralları temel tasarımdaki gibidir: açık tema, tasarım değişkenleri, dört hâl, 390 px'te yana kaymama, dokunma alanı en az 44 px (telefonda), metinler "siz".
 

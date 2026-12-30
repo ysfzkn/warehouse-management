@@ -1,11 +1,15 @@
 package com.warehouse.ledger;
 
+import com.warehouse.dto.ledger.InstalmentRequest;
 import com.warehouse.dto.ledger.LedgerEntryRequest;
+import com.warehouse.dto.ledger.LedgerEntryRequest.DownPayment;
 import com.warehouse.enums.ledger.LedgerEntryType;
 import com.warehouse.enums.ledger.LedgerPaymentMethod;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 /** Test isteği kurucu: her alan boş başlar, test yalnızca konusu olan alanı yazar. */
@@ -22,6 +26,13 @@ final class LedgerRequests {
     private Long categoryId;
     private String description;
     private Long version;
+    private Long counterBankId;
+    private String customerName;
+    private String customerPhone;
+    private BigDecimal expectedCommission;
+    private Long planId;
+    private DownPayment downPayment;
+    private List<InstalmentRequest> instalments;
 
     private LedgerRequests(LedgerEntryType type) {
         this.type = type;
@@ -81,8 +92,47 @@ final class LedgerRequests {
         return this;
     }
 
+    LedgerRequests counterBank(Long value) {
+        counterBankId = value;
+        return this;
+    }
+
+    LedgerRequests customer(String name, String phone) {
+        customerName = name;
+        customerPhone = phone;
+        return this;
+    }
+
+    LedgerRequests commission(String value) {
+        expectedCommission = value == null ? null : new BigDecimal(value);
+        return this;
+    }
+
+    LedgerRequests plan(Long value) {
+        planId = value;
+        return this;
+    }
+
+    LedgerRequests down(String value, LedgerPaymentMethod how, Long bank) {
+        downPayment = new DownPayment(new BigDecimal(value), how, bank, null);
+        return this;
+    }
+
+    LedgerRequests noPlanFields() {
+        downPayment = null;
+        instalments = null;
+        return this;
+    }
+
+    LedgerRequests due(LocalDate dueDate, String value) {
+        instalments = instalments == null ? new ArrayList<>() : instalments;
+        instalments.add(new InstalmentRequest(dueDate, new BigDecimal(value)));
+        return this;
+    }
+
     LedgerEntryRequest build() {
         return new LedgerEntryRequest(requestId, type, date, amount, method, registerId, counterRegisterId,
-                bankId, categoryId, description, version);
+                bankId, categoryId, description, version, counterBankId, customerName, customerPhone,
+                expectedCommission, planId, downPayment, instalments);
     }
 }

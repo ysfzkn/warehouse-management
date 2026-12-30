@@ -20,6 +20,7 @@ final class LedgerFilters {
     private String createdBy;
     private String q;
     private boolean includeCancelled;
+    private boolean unchecked;
 
     private LedgerFilters() {
     }
@@ -83,8 +84,13 @@ final class LedgerFilters {
         return this;
     }
 
+    LedgerFilters unchecked() {
+        unchecked = true;
+        return this;
+    }
+
     LedgerFilter build() {
         return new LedgerFilter(from, to, branchId, registerId, type, method, bankId, categoryId, createdBy, q,
-                includeCancelled);
+                includeCancelled, unchecked);
     }
 }

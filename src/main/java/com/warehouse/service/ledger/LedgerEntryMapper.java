@@ -39,6 +39,10 @@ public class LedgerEntryMapper {
         Branch branch = register == null ? null : register.getBranch();
         CashRegister counter = entry.getCounterRegister();
         Bank bank = entry.getBank();
+        Bank counterBank = entry.getCounterBank();
+        // Tahsilatın müşterisi planındadır; görünmeyen planınki verilmez.
+        LedgerEntry customerOf = entry.getPlan() == null ? entry
+                : LedgerEntryLocks.seesPlanOf(entry, facts) ? entry.getPlan() : null;
         ExpenseCategory category = entry.getCategory();
         LedgerEntry settlement = entry.getSettlement();
         boolean hidden = branch != null && !facts.levels().containsKey(branch.getId());
@@ -58,7 +62,15 @@ public class LedgerEntryMapper {
                 entry.getCommission().setScale(LedgerAmounts.DECIMALS),
                 entry.getRefundDeducted().setScale(LedgerAmounts.DECIMALS),
                 entry.getCreatedBy(), entry.getCancelledAt(), entry.getCancelledBy(), entry.getCancelReason(),
-                lockReason.isEmpty(), lockReason.orElse(null), entry.getVersion());
+                lockReason.isEmpty(), lockReason.orElse(null), entry.getVersion(),
+                counterBank == null ? null : counterBank.getId(),
+                counterBank == null ? null : counterBank.getName(),
+                customerOf == null ? null : customerOf.getCustomerName(),
+                customerOf == null ? null : customerOf.getCustomerPhone(),
+                entry.getExpectedCommission() == null ? null : LedgerAmounts.scaled(entry.getExpectedCommission()),
+                customerOf != null && customerOf.isInstalmentPlan() ? customerOf.getId() : null,
+                entry.getCheckedAt(), entry.getCheckedBy(),
+                entry.getCancelledAt() == null && locks.managesEveryBranch(entry, facts));
     }
 
     private static String nameOrHidden(String name, boolean hidden) {

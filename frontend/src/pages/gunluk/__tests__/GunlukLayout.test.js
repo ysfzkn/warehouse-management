@@ -33,7 +33,8 @@ const menu = async () =>
 
 const COMMON = [
   'Bugün /gunluk',
-  'Banka takibi /gunluk/bankalar',
+  'Taksitler /gunluk/taksitler',
+  'Bankalar /gunluk/bankalar',
   'Giderler /gunluk/giderler',
   'Tüm hareketler /gunluk/hareketler',
 ];
@@ -74,7 +75,7 @@ test('açık sayfanın sekmesi, açılışta ve sayfa değişince şeridin ortas
   const scrollPage = jest.spyOn(window, 'scrollTo').mockImplementation(() => {});
   show('/gunluk/hareketler');
   const nav = await screen.findByRole('navigation');
-  expect(nav.scrollLeft).toBe(280);
+  await waitFor(() => expect(nav.scrollLeft).toBe(280));
   fireEvent.click(screen.getByRole('link', { name: 'Bugün' }));
   expect(nav.scrollLeft).toBeLessThanOrEqual(0);
   expect(scrollPage).not.toHaveBeenCalled();

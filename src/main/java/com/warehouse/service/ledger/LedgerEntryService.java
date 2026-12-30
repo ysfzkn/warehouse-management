@@ -4,21 +4,14 @@ import com.warehouse.dto.ledger.CancelRequest;
 import com.warehouse.dto.ledger.LedgerEntryDto;
 import com.warehouse.dto.ledger.LedgerEntryRequest;
 import com.warehouse.dto.ledger.LedgerHistoryDto;
-import com.warehouse.entity.ledger.Bank;
 import com.warehouse.entity.ledger.CashRegister;
-import com.warehouse.entity.ledger.ExpenseCategory;
 import com.warehouse.entity.ledger.LedgerEntry;
 import com.warehouse.enums.ledger.LedgerEntryType;
-import com.warehouse.enums.ledger.LedgerLevel;
-import com.warehouse.enums.ledger.LedgerPaymentMethod;
 import com.warehouse.exception.ErrorCode;
 import com.warehouse.exception.WarehouseManagementException;
-import com.warehouse.repository.ledger.BankRepository;
-import com.warehouse.repository.ledger.CashRegisterRepository;
-import com.warehouse.repository.ledger.ExpenseCategoryRepository;
 import com.warehouse.repository.ledger.LedgerEntryRepository;
+import com.warehouse.service.ledger.InstalmentService.NewPlan;
 import com.warehouse.util.CurrentUser;
-import com.warehouse.util.TurkishText;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -29,8 +22,8 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -39,8 +32,6 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import static com.warehouse.service.ledger.LedgerChecks.MAX_TEXT_LENGTH;
-import static com.warehouse.service.ledger.LedgerChecks.found;
 import static com.warehouse.service.ledger.LedgerChecks.invalid;
 import static com.warehouse.service.ledger.LedgerChecks.requestIdTaken;
 import static com.warehouse.service.ledger.LedgerChecks.required;
@@ -48,15 +39,16 @@ import static com.warehouse.service.ledger.LedgerChecks.validReason;
 import static com.warehouse.service.ledger.LedgerEntryLocks.registersOf;
 
 /**
- * Deftere hareket ekler, düzeltir ve iptal eder; hiçbir satır silinmez. Test veritabanında
- * V119'un kısıtları olmadığı için kurallar burada denetlenir.
+ * Deftere hareket ekler, düzeltir ve iptal eder; hiçbir satır silinmez. Alan kuralları
+ * {@link LedgerEntryDrafts}, taksit kuralları {@link InstalmentService} içindedir.
  *
  * <p>Sıra önemlidir: yetki, kasa kilidi, istek kimliği, gün kilidi, kayıt, eksiye düşme
  * denetimi. İşlem {@code @Transactional} yerine elle açılır: tekil kısıta takılan işlem yalnızca
  * geri alınabilir, ilk kayıt ancak yeni bir işlemde okunur.</p>
  *
  * <p>Düzeltme ve iptalde sıra: görünürlük, eski ve yeni kasaların kilidi, kaydın kilitlenip
- * yeniden okunması, sonra bütün denetimler. Kilitten önce okunan kayda güvenilmez.</p>
+ * yeniden okunması (tahsilatta planı da), sonra bütün denetimler. Kilitten önce okunan kayda
+ * güvenilmez.</p>
  */
 @Service
 public class LedgerEntryService {
@@ -67,9 +59,8 @@ public class LedgerEntryService {
     private final CashBalanceService cashBalance;
     private final LedgerClock clock;
     private final LedgerEntryRepository entryRepository;
-    private final CashRegisterRepository registerRepository;
-    private final BankRepository bankRepository;
-    private final ExpenseCategoryRepository categoryRepository;
+    private final LedgerEntryDrafts drafts;
+    private final InstalmentService instalments;
     private final LedgerHistoryService history;
     private final LedgerEntryLocks locks;
     private final LedgerEntryMapper mapper;
@@ -77,8 +68,8 @@ public class LedgerEntryService {
     private final TransactionTemplate transaction;
 
     public LedgerEntryService(LedgerAccess access, CashBalanceService cashBalance, LedgerClock clock,
-                              LedgerEntryRepository entryRepository, CashRegisterRepository registerRepository,
-                              BankRepository bankRepository, ExpenseCategoryRepository categoryRepository,
+                              LedgerEntryRepository entryRepository, LedgerEntryDrafts drafts,
+                              InstalmentService instalments,
                               LedgerHistoryService history, LedgerEntryLocks locks, LedgerEntryMapper mapper,
                               EntityManager entityManager,
                               PlatformTransactionManager transactionManager) {
@@ -86,9 +77,8 @@ public class LedgerEntryService {
         this.cashBalance = cashBalance;
         this.clock = clock;
         this.entryRepository = entryRepository;
-        this.registerRepository = registerRepository;
-        this.bankRepository = bankRepository;
-        this.categoryRepository = categoryRepository;
+        this.drafts = drafts;
+        this.instalments = instalments;
         this.history = history;
         this.locks = locks;
         this.mapper = mapper;
@@ -120,15 +110,20 @@ public class LedgerEntryService {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public LedgerEntryDto update(Long id, LedgerEntryRequest request) {
-        LedgerEntry entry = lockForChange(id, request.version(), request.registerId(), request.counterRegisterId());
+        LedgerEntry entry = lockForChange(id, request.version(), false,
+                request.registerId(), request.counterRegisterId());
         if (required(request.type(), "Tür") != entry.getType()) {
             throw invalid("Kaydın türü değiştirilemez. Kaydı iptal edip yenisini girin.");
         }
-        requireFieldsOf(entry.getType(), request);
-        CashRegister register = request.registerId() == null ? null : writableRegister(request.registerId());
+        InstalmentService.requireSamePlanKind(entry, request.method());
+        LedgerEntryDrafts.requireFieldsOf(entry.getType(), request);
+        LedgerEntryDrafts.requireNoPlanFields(request);
+        CashRegister register = request.registerId() == null ? null
+                : drafts.writableRegister(entry.getType(), request.registerId());
         CashRegister counter = request.counterRegisterId() == null ? null
-                : writableRegister(request.counterRegisterId());
-        LedgerEntry draft = draft(entry.getType(), request, register, counter, entry);
+                : drafts.writableRegister(entry.getType(), request.counterRegisterId());
+        LedgerEntry draft = drafts.draft(entry.getType(), request, register, counter, entry);
+        instalments.requireConsistent(entry, draft);
         registersOf(draft).forEach(r -> cashBalance.assertUnlocked(r.getId(), draft.getEntryDate()));
 
         LedgerEntrySnapshot before = LedgerEntrySnapshot.of(entry);
@@ -139,8 +134,12 @@ public class LedgerEntryService {
         copy(draft, entry);
         LedgerEntrySnapshot after = LedgerEntrySnapshot.of(entry);
         if (!before.equals(after)) {
-            entry.setSearchText(searchText(entry));
+            entry.setSearchText(LedgerEntryDrafts.searchText(entry));
             entry.setUpdatedAt(clock.now());
+            // İşaret kaydın eski hâli içindi.
+            entry.setCheckedAt(null);
+            entry.setCheckedBy(null);
+            instalments.followDate(entry);
             entryRepository.saveAndFlush(entry);
             assertNeverNegative(touched, from);
             history.record(LedgerHistoryService.ENTRY, id, LedgerHistoryService.UPDATE, null, before, after);
@@ -148,19 +147,31 @@ public class LedgerEntryService {
         return mapper.toDto(entry);
     }
 
-    /** Kayıt silinmez; toplamlardan ve kasadan çıkar, sebebiyle birlikte durur. */
+    /**
+     * Kayıt silinmez; toplamlardan ve kasadan çıkar, sebebiyle birlikte durur. Taksitli satışla
+     * birlikte yazılan peşinat da onunla iptal edilir.
+     */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public LedgerEntryDto cancel(Long id, CancelRequest request) {
         String reason = validReason(request.reason());
-        LedgerEntry entry = lockForChange(id, request.version());
+        LedgerEntry entry = lockForChange(id, request.version(), true);
+        Optional<LedgerEntry> downPayment = instalments.downPaymentToCancel(entry);
+        downPayment.ifPresent(collection -> {
+            requireUnlocked(collection, "Satışın peşinatı iptal edilemiyor. ");
+            cancel(collection, reason);
+        });
+        cancel(entry, reason);
+        return mapper.toDto(entry);
+    }
+
+    private void cancel(LedgerEntry entry, String reason) {
         LedgerEntrySnapshot before = LedgerEntrySnapshot.of(entry);
         entry.setCancelledAt(clock.now());
         entry.setCancelledBy(CurrentUser.usernameOrSystem());
         entry.setCancelReason(reason);
         entryRepository.saveAndFlush(entry);
         assertNeverNegative(registersOf(entry), entry.getEntryDate());
-        history.record(LedgerHistoryService.ENTRY, id, LedgerHistoryService.CANCEL, reason, before, null);
-        return mapper.toDto(entry);
+        history.record(LedgerHistoryService.ENTRY, entry.getId(), LedgerHistoryService.CANCEL, reason, before, null);
     }
 
     /** Eskiden yeniye. Görünmeyen mağazanın kasa adı geçmişte de verilmez. */
@@ -181,27 +192,51 @@ public class LedgerEntryService {
      * kendisi. Kayıtta olmayan kasalara yetki kilitten önce de sorulur; kilitten sonra
      * {@link #update} hepsine yeniden sorar. Kayıt yeniden okunur; kilit beklenirken iptal
      * edilmiş, bankaya bağlanmış ya da başka kasaya taşınmış olabilir.
+     *
+     * <p>Tahsilatın planı da kilitlenir, kalanı değişebilir. Plan kilitliyken tahsilatları
+     * eklenemez ve değişemez.</p>
+     *
+     * @param withCollections planın tahsilatları da kilitlensin: iptal, peşinatı da iptal edebilir
      */
-    private LedgerEntry lockForChange(Long id, Long version, Long... requestedRegisterIds) {
+    private LedgerEntry lockForChange(Long id, Long version, boolean withCollections,
+                                      Long... requestedRegisterIds) {
         LedgerEntry entry = access.visibleEntry(id);
-        Set<Long> current = registersOf(entry).stream().map(CashRegister::getId).collect(Collectors.toSet());
+        List<LedgerEntry> changing = Stream.concat(Stream.of(entry),
+                withCollections ? instalments.collectionsOf(entry).stream() : Stream.empty()).toList();
+        Set<Long> current = registerIdsOf(changing);
         Set<Long> requested = Stream.of(requestedRegisterIds).filter(Objects::nonNull).collect(Collectors.toSet());
         // Sürümden önce: görünmeyen kasa, olmayan kasayla aynı cevabı vermeli. Kayıtta zaten duran
         // kasa sorulmaz; aktarımın görünmeyen yanını geri gönderen, kaydın kilit sebebini almalı.
-        requested.stream().filter(registerId -> !current.contains(registerId)).forEach(this::writableRegister);
+        requested.stream().filter(registerId -> !current.contains(registerId))
+                .forEach(registerId -> drafts.writableRegister(entry.getType(), registerId));
         Set<Long> locked = Stream.concat(current.stream(), requested.stream()).collect(Collectors.toSet());
         cashBalance.lock(locked.toArray(Long[]::new));
-        entityManager.refresh(entry, LockModeType.PESSIMISTIC_WRITE);
-        if (!registersOf(entry).stream().map(CashRegister::getId).allMatch(locked::contains)) {
+        // Yüklenmemiş plan tazelenmez ve kilitlenmezdi; önce okunur.
+        Stream<LedgerEntry> plan = entry.getPlan() == null ? Stream.empty()
+                : entryRepository.findById(entry.getPlan().getId()).stream();
+        Stream.concat(plan, changing.stream()).sorted(Comparator.comparing(LedgerEntry::getId))
+                .forEach(row -> entityManager.refresh(row, LockModeType.PESSIMISTIC_WRITE));
+        // Plan kilitlenirken tahsilatları değişmiş olabilir; yeni tahsilatın kasası kilitli değildir.
+        if (!locked.containsAll(registerIdsOf(changing))
+                || withCollections && !changing.containsAll(instalments.collectionsOf(entry))) {
             throw stale();
         }
-        locks.lockOf(entry, locks.factsFor(List.of(entry))).ifPresent(lock -> {
-            throw new WarehouseManagementException(lock.code(), lock.message());
-        });
+        requireUnlocked(entry, "");
         if (!entry.getVersion().equals(version)) {
             throw stale();
         }
         return entry;
+    }
+
+    private static Set<Long> registerIdsOf(List<LedgerEntry> entries) {
+        return entries.stream().flatMap(entry -> registersOf(entry).stream()).map(CashRegister::getId)
+                .collect(Collectors.toSet());
+    }
+
+    private void requireUnlocked(LedgerEntry entry, String messagePrefix) {
+        locks.lockOf(entry, locks.factsFor(List.of(entry))).ifPresent(lock -> {
+            throw new WarehouseManagementException(lock.code(), messagePrefix + lock.message());
+        });
     }
 
     /** Aktarımın girdiği kasa da azalabildiği için dokunulan her kasaya bakılır. */
@@ -223,17 +258,21 @@ public class LedgerEntryService {
 
     private LedgerEntryDto insert(LedgerEntryRequest request) {
         LedgerEntryType type = required(request.type(), "Tür");
-        requireFieldsOf(type, request);
+        LedgerEntryDrafts.requireFieldsOf(type, request);
+        LedgerEntryDrafts.requirePlanFieldsOf(type, request);
 
         CashRegister register = null;
         CashRegister counter = null;
-        if (type == LedgerEntryType.OPENING_RECEIVABLE) {
-            access.requireAdmin();
-        } else {
-            register = writableRegister(request.registerId());
+        if (LedgerEntryDrafts.hasRegister(type)) {
+            register = drafts.writableRegister(type, request.registerId());
             if (type == LedgerEntryType.REGISTER_TRANSFER) {
-                counter = writableRegister(request.counterRegisterId());
+                counter = drafts.writableRegister(type, request.counterRegisterId());
             }
+        } else {
+            access.requireAdmin();
+        }
+        if (request.planId() != null) {
+            instalments.visiblePlan(request.planId());
         }
         cashBalance.lock(request.registerId(), request.counterRegisterId());
         // Kilidi beklerken aynı istek kaydedilmiş olabilir.
@@ -242,42 +281,26 @@ public class LedgerEntryService {
             return saved.get();
         }
 
-        LedgerEntry entry = draft(type, request, register, counter, null);
+        LedgerEntry plan = request.planId() == null ? null : instalments.lockVisiblePlan(request.planId());
+        LedgerEntry entry = drafts.draft(type, request, register, counter, null);
+        if (plan != null) {
+            instalments.requireCollectable(plan, entry, null);
+            entry.setPlan(plan);
+        }
         entry.setRequestId(request.requestId());
         entry.setCreatedBy(CurrentUser.usernameOrSystem());
         entry.setCreatedAt(clock.now());
-        entry.setSearchText(searchText(entry));
+        entry.setSearchText(LedgerEntryDrafts.searchText(entry));
         registersOf(entry).forEach(r -> cashBalance.assertUnlocked(r.getId(), entry.getEntryDate()));
+        Optional<NewPlan> newPlan = entry.isInstalmentPlan() ? Optional.of(instalments.newPlan(entry, request))
+                : Optional.empty();
         entryRepository.saveAndFlush(entry);
+        newPlan.ifPresent(details -> instalments.save(entry, details));
         if (register != null) {
             // Aktarımın girdiği kasa yalnızca artar; denetlenecek olan çıkış kasasıdır.
             cashBalance.assertNeverNegative(register.getId(), entry.getEntryDate());
         }
         return mapper.toDto(entry);
-    }
-
-    /**
-     * İsteğin denetlenmiş hâli; kaydedilmez. Bütün denetimler geçmeden var olan kayda dokunulmaz.
-     *
-     * @param current düzeltilen kayıt, girişte {@code null}; onda zaten duran pasif kasa, mağaza,
-     *                banka ve gider türü kalabilir, başka bir pasife geçilemez
-     */
-    private LedgerEntry draft(LedgerEntryType type, LedgerEntryRequest request,
-                              CashRegister register, CashRegister counter, LedgerEntry current) {
-        LedgerEntry entry = new LedgerEntry();
-        entry.setRegister(register);
-        entry.setCounterRegister(counter);
-        entry.setEntryDate(validDate(request.date(), registersOf(entry)));
-        requireActive(register, current == null ? null : current.getRegister());
-        requireActive(counter, current == null ? null : current.getCounterRegister());
-
-        entry.setType(type);
-        entry.setMethod(request.method());
-        entry.setAmount(validAmount(request.amount()));
-        entry.setBank(bankFor(request.bankId(), current == null ? null : current.getBank()));
-        entry.setCategory(categoryFor(request.categoryId(), current == null ? null : current.getCategory()));
-        entry.setDescription(validDescription(type, request.description()));
-        return entry;
     }
 
     /** Taslaktaki değiştirilebilir alanları kayda geçirir. */
@@ -290,120 +313,10 @@ public class LedgerEntryService {
         entry.setBank(draft.getBank());
         entry.setCategory(draft.getCategory());
         entry.setDescription(draft.getDescription());
-    }
-
-    private static String searchText(LedgerEntry entry) {
-        return TurkishText.normalizeForSearch(entry.getDescription(),
-                entry.getCategory() == null ? null : entry.getCategory().getName(), entry.getCreatedBy());
-    }
-
-    /** Türün istediği alan boş, istemediği alan dolu olamaz. */
-    private static void requireFieldsOf(LedgerEntryType type, LedgerEntryRequest request) {
-        boolean hasMethod = type == LedgerEntryType.SALE || type == LedgerEntryType.EXPENSE;
-        boolean needsBank = switch (type) {
-            case SALE, EXPENSE -> request.method() != null && request.method() != LedgerPaymentMethod.CASH;
-            case BANK_DEPOSIT, OPENING_RECEIVABLE -> true;
-            case CASH_IN, CASH_OUT, REGISTER_TRANSFER -> false;
-            case BANK_SETTLEMENT, COUNT_SURPLUS, COUNT_SHORTAGE ->
-                    throw invalid("Bu hareket türü buradan girilemez.");
-        };
-        requireField(request.registerId(), type != LedgerEntryType.OPENING_RECEIVABLE, "Kasa");
-        requireField(request.method(), hasMethod, "Ödeme şekli");
-        requireField(request.bankId(), needsBank, "Banka");
-        requireField(request.categoryId(), type == LedgerEntryType.EXPENSE, "Gider türü");
-        requireField(request.counterRegisterId(), type == LedgerEntryType.REGISTER_TRANSFER, "Hedef kasa");
-        if (type == LedgerEntryType.REGISTER_TRANSFER && request.registerId().equals(request.counterRegisterId())) {
-            throw invalid("Aktarım aynı kasaya yapılamaz. Farklı bir hedef kasa seçin.");
-        }
-    }
-
-    private static void requireField(Object value, boolean expected, String name) {
-        if (expected) {
-            required(value, name);
-        } else if (value != null) {
-            throw invalid("Bu hareket türünde " + name + " alanı kullanılmaz. Alanı boş bırakın.");
-        }
-    }
-
-    private CashRegister writableRegister(Long id) {
-        CashRegister register = found(registerRepository.findById(id));
-        access.require(register.getBranch().getId(), LedgerLevel.RECORD);
-        return register;
-    }
-
-    private LocalDate validDate(LocalDate requested, List<CashRegister> registers) {
-        LocalDate date = required(requested, "Tarih");
-        LocalDate today = clock.today();
-        if (date.isAfter(today)) {
-            throw invalid("İleri tarihli kayıt girilemez. Bugünü ya da geçmiş bir günü seçin.");
-        }
-        if (registers.stream().anyMatch(register -> date.isBefore(register.getOpeningDate()))) {
-            throw invalid("Kasanın açılış tarihinden önceye kayıt girilemez. Daha yeni bir tarih seçin.");
-        }
-        if (date.isBefore(today) && !registers.stream().allMatch(this::isManaged)) {
-            throw new WarehouseManagementException(ErrorCode.UNAUTHORIZED_ACTION,
-                    "Geçmiş güne yalnızca yönetme yetkisi olan kişi kayıt girebilir.");
-        }
-        return date;
-    }
-
-    private boolean isManaged(CashRegister register) {
-        return access.levelFor(register.getBranch().getId())
-                .filter(level -> level.covers(LedgerLevel.MANAGE))
-                .isPresent();
-    }
-
-    /** Kayıtta zaten duran kasa olduğu gibi kalır; mağaza değişmiyorsa onun pasifliği engel değildir. */
-    private static void requireActive(CashRegister register, CashRegister current) {
-        if (register == null || current != null && register.getId().equals(current.getId())) {
-            return;
-        }
-        boolean sameBranch = current != null
-                && register.getBranch().getId().equals(current.getBranch().getId());
-        if (!register.isActive() || !sameBranch && !register.getBranch().isActive()) {
-            throw invalid("Pasif kasaya ya da mağazaya kayıt girilemez. Etkin bir kasa seçin.");
-        }
-    }
-
-    private Bank bankFor(Long id, Bank current) {
-        if (id == null) {
-            return null;
-        }
-        Bank bank = found(bankRepository.findById(id));
-        if (!bank.isActive() && (current == null || !current.getId().equals(id))) {
-            throw invalid("Pasif banka seçilemez. Etkin bir banka seçin.");
-        }
-        return bank;
-    }
-
-    private ExpenseCategory categoryFor(Long id, ExpenseCategory current) {
-        if (id == null) {
-            return null;
-        }
-        ExpenseCategory category = found(categoryRepository.findById(id));
-        if (!category.isActive() && (current == null || !current.getId().equals(id))) {
-            throw invalid("Pasif gider türü seçilemez. Etkin bir gider türü seçin.");
-        }
-        return category;
-    }
-
-    private static BigDecimal validAmount(BigDecimal amount) {
-        required(amount, "Tutar");
-        if (amount.signum() <= 0 || !LedgerAmounts.isStorable(amount)) {
-            throw invalid("Tutar sıfırdan büyük ve en fazla iki ondalıklı olmalıdır. Tutarı düzeltin.");
-        }
-        return amount.setScale(LedgerAmounts.DECIMALS);
-    }
-
-    private static String validDescription(LedgerEntryType type, String raw) {
-        String description = raw == null || raw.isBlank() ? null : raw.strip();
-        if (type == LedgerEntryType.CASH_IN || type == LedgerEntryType.CASH_OUT) {
-            required(description, "Açıklama");
-        }
-        if (description != null && description.length() > MAX_TEXT_LENGTH) {
-            throw invalid("Açıklama en fazla " + MAX_TEXT_LENGTH + " karakter olabilir. Kısaltın.");
-        }
-        return description;
+        entry.setCounterBank(draft.getCounterBank());
+        entry.setExpectedCommission(draft.getExpectedCommission());
+        entry.setCustomerName(draft.getCustomerName());
+        entry.setCustomerPhone(draft.getCustomerPhone());
     }
 
     private static WarehouseManagementException stale() {

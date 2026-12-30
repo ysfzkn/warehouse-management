@@ -1,9 +1,12 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { idText, idValue, useRegisterEntry } from '../../hooks/useRegisterEntry';
-import { METHODS } from '../../utils/ledgerMethods';
+import { parseAmount } from '../../utils/ledgerAmount';
+import { METHODS, SALE_METHODS } from '../../utils/ledgerMethods';
 import { rememberRegister } from '../../utils/ledgerRegisters';
 import { formatTRY } from '../../utils/money';
 import ChoiceField from './ChoiceField';
+import { customerBody, CustomerFields, customerForm, customerProblem } from './CustomerFields';
 import {
   AmountField,
   BankField,
@@ -13,6 +16,14 @@ import {
   RegisterField,
 } from './EntryFields';
 import EntryWindow, { titleOf } from './EntryWindow';
+import { InstalmentFields, NEW_PLAN, readInstalments } from './InstalmentFields';
+import {
+  commissionBody,
+  CommissionField,
+  commissionForm,
+  commissionProblem,
+  IbanLine,
+} from './PaymentFields';
 
 const NO_CHANGE = 'Kasadaki nakit değişmez.';
 const KINDS = {
@@ -23,13 +34,19 @@ const KINDS = {
     cancelTitle: 'Satışı iptal et',
     added: 'Satış eklendi.',
     methodLabel: 'Nasıl ödendi',
-    methods: METHODS,
+    methods: SALE_METHODS,
     hints: {
       CASH: 'Seçtiğiniz kasadaki nakde eklenir.',
       CARD: 'Banka ödeyene kadar “Bankada bekliyor” görünür.',
       TRANSFER: 'Seçtiğiniz bankadaki hesaba geçmiş sayılır.',
+      INSTALMENT:
+        'Tutarın tamamı satış gününün satışına yazılır. Taksitler geldikçe “Taksit tahsil et” ile girilir.',
     },
-    cancelled: { CASH: 'satış toplamından ve kasadaki nakitten düşer.', OTHER: 'satış toplamından düşer.' },
+    cancelled: {
+      CASH: 'satış toplamından ve kasadaki nakitten düşer.',
+      INSTALMENT: 'satış toplamından düşer. Taksit planı ve satışla birlikte yazılan peşinat da iptal olur.',
+      OTHER: 'satış toplamından düşer.',
+    },
   },
   EXPENSE: {
     addTitle: 'Gider ekle',
@@ -47,41 +64,117 @@ const KINDS = {
   },
 };
 
-const formOf = ({ method, bankId, categoryId }) => ({
-  method,
-  bankId: idText(bankId),
-  categoryId: idText(categoryId),
+/** planned: kayıtlı taksitli satış; ödeme şekli ve planı değişmez. */
+const formOf = (entry) => ({
+  method: entry.method,
+  bankId: idText(entry.bankId),
+  categoryId: idText(entry.categoryId),
+  planned: entry.method === 'INSTALMENT',
+  ...commissionForm(entry),
+  ...customerForm(entry),
 });
 
+const newForm = ({ method = 'CASH', bankId } = {}) => ({
+  method,
+  bankId: idText(bankId),
+  categoryId: '',
+  planned: false,
+  commission: '',
+  commissionMode: 'RATE',
+  ...customerForm(),
+  ...NEW_PLAN,
+});
+
+const needsBank = ({ method }) => method === 'CARD' || method === 'TRANSFER';
+
 /** Ekranda olmayan alanın önceki seçimi gönderilmez; sunucu kullanılmayan alanı reddeder. */
-const reader = (isExpense) => (form) => {
-  const needsBank = form.method !== 'CASH';
+const readPayment = (form) => ({
+  body: { method: form.method, bankId: needsBank(form) ? idValue(form.bankId) : null },
+  problems: { bankId: needsBank(form) && !form.bankId ? 'Bankayı seçin.' : '' },
+});
+
+const readExpense = (form) => {
+  const { body, problems } = readPayment(form);
+  return {
+    body: { ...body, categoryId: idValue(form.categoryId) },
+    problems: { ...problems, categoryId: form.categoryId ? '' : 'Giderin ne için olduğunu seçin.' },
+  };
+};
+
+const readSale = (form) => {
+  const { body, problems } = readPayment(form);
+  const amount = parseAmount(form.amount);
+  const instalment = form.method === 'INSTALMENT';
+  const plan = instalment && !form.planned ? readInstalments(form) : null;
   return {
     body: {
-      method: form.method,
-      bankId: needsBank ? idValue(form.bankId) : null,
-      categoryId: isExpense ? idValue(form.categoryId) : null,
+      ...body,
+      categoryId: null,
+      expectedCommission: commissionBody(form, amount),
+      ...customerBody(form),
+      ...plan?.body,
     },
     problems: {
-      bankId: needsBank && !form.bankId ? 'Bankayı seçin.' : '',
-      categoryId: isExpense && !form.categoryId ? 'Giderin ne için olduğunu seçin.' : '',
+      ...problems,
+      commission: commissionProblem(form, amount),
+      customerName: instalment ? customerProblem(form) : '',
+      ...plan?.problems,
     },
   };
 };
+
+/** Kayıtlı taksitli satışın neden düzeltilemediği ve planının yeri. */
+function PlanNote({ planId, onLeave }) {
+  return (
+    <p className="gunluk-note">
+      Taksitler bu tutara göre yazıldığı için taksitli satışın tutarı ve ödeme şekli değiştirilemez. Yanlışsa
+      kaydı iptal edip yeniden girin.{' '}
+      <Link to={`/gunluk/taksitler?plan=${planId}`} onClick={onLeave}>
+        Taksit planını açın
+      </Link>
+    </p>
+  );
+}
+
+function PaymentChoice({ entryWindow, kind, isExpense }) {
+  const { current, form, change, locked } = entryWindow;
+  // Kayıtlı satış taksitliye çevrilemez.
+  const methods = current && !isExpense ? METHODS : kind.methods;
+  const options = Object.entries(methods).map(([id, name]) => ({ id, name }));
+  return (
+    <>
+      <ChoiceField
+        label={kind.methodLabel}
+        columns={options.length}
+        options={options}
+        value={form.method}
+        onChange={change('method')}
+        disabled={locked}
+      />
+      {needsBank(form) && <BankField entryWindow={entryWindow} label="Hangi banka" />}
+      {!isExpense && form.method === 'CARD' && <CommissionField entryWindow={entryWindow} />}
+      {!isExpense && form.method === 'TRANSFER' && <IbanLine bankId={form.bankId} />}
+      {form.method === 'INSTALMENT' && <InstalmentFields entryWindow={entryWindow} />}
+    </>
+  );
+}
 
 /**
  * Satış (SALE) ya da gider (EXPENSE): entry yoksa date gününe yeni kayıt, varsa o kaydın
  * düzeltmesi, iptali ve geçmişi. branchId yeni kaydın kasalarını o mağazayla sınırlar.
  * closedDay ve shownDate sayfadaki günü anlatır (useRegisterEntry, useEntryWindow). onReload,
  * sayfadaki veri eskimiş olabileceğinde çağrılır; hata atmamalı ve pencereyi sökmemelidir.
+ * preset: yeni kaydın ilk ödeme şekli ve bankası, { method, bankId }.
  */
 export default function EntryModal({
   type: newType,
   entry,
   date,
   branchId,
+  registerId,
   closedDay,
   shownDate,
+  preset,
   onSaved,
   onClose,
   onReload,
@@ -94,11 +187,12 @@ export default function EntryModal({
     entry,
     date,
     branchId,
+    registerId,
     closedDay,
     shownDate,
-    extraForm: { method: 'CASH', bankId: '', categoryId: '' },
+    extraForm: newForm(preset),
     formOf,
-    read: reader(isExpense),
+    read: isExpense ? readExpense : readSale,
     addedMessage: kind.added,
     mayBeSavedWarning: 'Kayıt yapılmış olabilir. Yeniden girmeden önce günün listesine bakın.',
     onSaved: () => {
@@ -108,7 +202,7 @@ export default function EntryModal({
     onClose,
     onReload,
   });
-  const { current, form, change, locked } = entryWindow;
+  const { current, form, locked } = entryWindow;
 
   return (
     <EntryWindow
@@ -119,21 +213,19 @@ export default function EntryModal({
         current && `${formatTRY(current.amount)} ${kind.cancelled[current.method] ?? kind.cancelled.OTHER}`
       }
     >
-      <AmountField entryWindow={entryWindow} />
+      <AmountField entryWindow={form.planned ? { ...entryWindow, locked: true } : entryWindow} />
       {isExpense && <CategoryField entryWindow={entryWindow} label="Ne için" />}
-      <ChoiceField
-        label={kind.methodLabel}
-        options={Object.entries(kind.methods).map(([id, name]) => ({ id, name }))}
-        value={form.method}
-        onChange={change('method')}
-        disabled={locked}
-      />
-      {form.method !== 'CASH' && <BankField entryWindow={entryWindow} label="Hangi banka" />}
-      {!locked && (
+      {form.planned ? (
+        <PlanNote planId={current.id} onLeave={entryWindow.close} />
+      ) : (
+        <PaymentChoice entryWindow={entryWindow} kind={kind} isExpense={isExpense} />
+      )}
+      {!locked && !form.planned && (
         <p className="gunluk-note" aria-live="polite">
           {kind.hints[form.method]}
         </p>
       )}
+      {!isExpense && <CustomerFields entryWindow={entryWindow} required={form.method === 'INSTALMENT'} />}
       <RegisterField entryWindow={entryWindow} label="Mağaza ve kasa" branchId={branchId} />
       <DescriptionField entryWindow={entryWindow} />
       <DateField entryWindow={entryWindow} />

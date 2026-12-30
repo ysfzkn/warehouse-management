@@ -8,7 +8,7 @@ import java.util.List;
  * Bir günün defteri; satırlar yeniden eskiye, iptaller hariç.
  *
  * @param transfers satış ya da gider olmayanlar: banka ödemesi, bankaya yatırma, para koyma ve
- *                  alma, aktarım, kasa farkı
+ *                  alma, aktarım, kasa farkı, virman ve hesaba giren ya da çıkan diğer para
  */
 public record DayViewDto(
         LocalDate date,
@@ -16,7 +16,19 @@ public record DayViewDto(
         List<LedgerEntryDto> income,
         List<LedgerEntryDto> expenses,
         List<LedgerEntryDto> transfers,
-        List<RegisterDayDto> registers) {
+        List<RegisterDayDto> registers,
+        List<LedgerEntryDto> collections,
+        ChecksDto checks,
+        DueInstalmentsDto dueInstalments) {
+
+    /** O gün gösterilen kayıtların kaçının kontrol edildiği. */
+    public record ChecksDto(int total, int checked) {
+    }
+
+    /** Bugüne göre vadesi geçen ve bugün dolan taksitler; sayılar plan sayısıdır. */
+    public record DueInstalmentsDto(long overdueCount, BigDecimal overdueAmount, long todayCount,
+                                    BigDecimal todayAmount) {
+    }
 
     /**
      * Bir kasanın o günü.

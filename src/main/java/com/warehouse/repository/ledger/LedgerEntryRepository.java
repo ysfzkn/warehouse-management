@@ -3,6 +3,7 @@ package com.warehouse.repository.ledger;
 import com.warehouse.entity.ledger.LedgerEntry;
 import com.warehouse.enums.ledger.LedgerEntryType;
 import com.warehouse.enums.ledger.LedgerPaymentMethod;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -10,6 +11,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -32,16 +34,18 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long>,
 
     /** Ekrana giden adlar aynı sorguda gelir; satır başına sorgu atılmaz. */
     @Override
-    @EntityGraph(attributePaths = {"register.branch", "counterRegister.branch", "bank", "category"})
+    @EntityGraph(attributePaths = {"register.branch", "counterRegister.branch", "bank", "counterBank",
+            "category", "plan.register"})
     List<LedgerEntry> findAll(Specification<LedgerEntry> specification, Sort sort);
 
     /** {@link #findAll(Specification, Sort)} gibi, adlarıyla birlikte. */
     @Override
-    @EntityGraph(attributePaths = {"register.branch", "counterRegister.branch", "bank", "category"})
+    @EntityGraph(attributePaths = {"register.branch", "counterRegister.branch", "bank", "counterBank",
+            "category", "plan.register"})
     Page<LedgerEntry> findAll(Specification<LedgerEntry> specification, Pageable pageable);
 
     /** Banka ödemesinin kapattığı satışlar, eskiden yeniye. */
-    @EntityGraph(attributePaths = {"register.branch", "bank"})
+    @EntityGraph(attributePaths = {"register.branch", "bank", "plan.register"})
     List<LedgerEntry> findBySettlementIdOrderByEntryDateAscIdAsc(Long settlementId);
 
     /** İptaller dahil: hiçbir satır kasanın açılışından önceye düşmemeli. */
@@ -83,6 +87,37 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long>,
     List<LedgerEntry> findCashOuts(@Param("registerId") Long registerId, @Param("date") LocalDate date,
                                    @Param("outflows") Collection<LedgerEntryType> outflows,
                                    @Param("cash") LedgerPaymentMethod cash, Pageable pageable);
+
+    /** Planın iptal edilmemiş tahsilatları, eskiden yeniye. */
+    @EntityGraph(attributePaths = {"register.branch", "bank", "plan.register"})
+    List<LedgerEntry> findByPlanIdAndCancelledAtIsNullOrderByEntryDateAscIdAsc(Long planId);
+
+    /** Planların tahsil edilen toplamı; tahsilatı olmayan plan dönmez. */
+    @Query("SELECT c.plan.id AS planId, SUM(c.amount) AS amount FROM LedgerEntry c "
+            + "WHERE c.plan.id IN :planIds AND c.cancelledAt IS NULL GROUP BY c.plan.id")
+    List<PlanCollected> findCollected(@Param("planIds") Collection<Long> planIds);
+
+    /** Satırları id sırasıyla kilitler; çakışan iki istek birbirini kilitleyemez. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT e FROM LedgerEntry e WHERE e.id IN :ids ORDER BY e.id")
+    List<LedgerEntry> lockByIds(@Param("ids") Collection<Long> ids);
+
+    /** Banka ödemelerinin kapattığı kayıtların mağazaları; mağazası olmayan kayıtta mağaza boştur. */
+    @Query("SELECT DISTINCT e.settlement.id AS settlementId, r.branch.id AS branchId "
+            + "FROM LedgerEntry e LEFT JOIN e.register r WHERE e.settlement.id IN :settlementIds")
+    List<SettlementBranch> findSettlementBranches(@Param("settlementIds") Collection<Long> settlementIds);
+
+    interface PlanCollected {
+        Long getPlanId();
+
+        BigDecimal getAmount();
+    }
+
+    interface SettlementBranch {
+        Long getSettlementId();
+
+        Long getBranchId();
+    }
 
     interface RegisterBalance {
         Long getRegisterId();

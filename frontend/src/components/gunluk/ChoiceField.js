@@ -2,7 +2,7 @@ import React, { useId } from 'react';
 
 /**
  * Seçeneklerin hepsi görünen tek seçim. options: { id, name }[]; value ve onChange metinle çalışır.
- * Seçenek yoksa emptyText ne yapılacağını söyler.
+ * Seçenek yoksa emptyText ne yapılacağını söyler. columns: geniş ekranda yan yana duran seçenek sayısı.
  */
 export default function ChoiceField({
   label,
@@ -13,6 +13,7 @@ export default function ChoiceField({
   problem,
   showProblem = false,
   emptyText,
+  columns = 3,
 }) {
   const id = useId();
   const shown = showProblem && problem ? problem : null;
@@ -29,7 +30,7 @@ export default function ChoiceField({
         {label}
       </span>
       {options.length > 0 ? (
-        <div className="gunluk-choices">
+        <div className={`gunluk-choices gunluk-choices-${columns}`}>
           {options.map((option) => (
             <label key={option.id}>
               <input

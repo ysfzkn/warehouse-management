@@ -5,6 +5,7 @@ import com.warehouse.enums.ledger.LedgerPaymentMethod;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -12,6 +13,8 @@ import java.util.UUID;
  *
  * @param requestId istemcinin ürettiği kimlik; aynı kimlikle ikinci gönderim yeni kayıt açmaz
  * @param version   yalnızca düzeltmede kullanılır
+ * @param planId      yalnızca taksit tahsilatında: paranın sayılacağı plan
+ * @param instalments peşinat dışındaki taksitler, vade sırasıyla; yalnızca plan girilirken
  */
 public record LedgerEntryRequest(
         UUID requestId,
@@ -24,5 +27,17 @@ public record LedgerEntryRequest(
         Long bankId,
         Long categoryId,
         String description,
-        Long version) {
+        Long version,
+        Long counterBankId,
+        String customerName,
+        String customerPhone,
+        BigDecimal expectedCommission,
+        Long planId,
+        DownPayment downPayment,
+        List<InstalmentRequest> instalments) {
+
+    /** Taksitli satışla birlikte alınan para; satışın kasasına ve gününe yazılır. */
+    public record DownPayment(BigDecimal amount, LedgerPaymentMethod method, Long bankId,
+                              BigDecimal expectedCommission) {
+    }
 }

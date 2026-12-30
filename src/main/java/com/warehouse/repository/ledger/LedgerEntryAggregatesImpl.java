@@ -58,4 +58,28 @@ class LedgerEntryAggregatesImpl implements LedgerEntryAggregates {
                 .orderBy(cb.asc(createdBy));
         return entityManager.createQuery(query).getResultList();
     }
+
+    @Override
+    public BigDecimal sumAmount(Specification<LedgerEntry> specification) {
+        CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+        CriteriaQuery<BigDecimal> query = cb.createQuery(BigDecimal.class);
+        Root<LedgerEntry> entry = query.from(LedgerEntry.class);
+        query.select(cb.sum(entry.<BigDecimal>get("amount"))).where(specification.toPredicate(entry, query, cb));
+        BigDecimal sum = entityManager.createQuery(query).getSingleResult();
+        return sum == null ? BigDecimal.ZERO : sum;
+    }
+
+    @Override
+    public List<Customer> findCustomers(Specification<LedgerEntry> specification, int limit) {
+        CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+        CriteriaQuery<Customer> query = cb.createQuery(Customer.class);
+        Root<LedgerEntry> entry = query.from(LedgerEntry.class);
+        Path<String> name = entry.get("customerName");
+        Path<String> phone = entry.get("customerPhone");
+        query.select(cb.construct(Customer.class, name, phone))
+                .where(specification.toPredicate(entry, query, cb))
+                .groupBy(name, phone)
+                .orderBy(cb.desc(cb.max(entry.<Long>get("id"))));
+        return entityManager.createQuery(query).setMaxResults(limit).getResultList();
+    }
 }

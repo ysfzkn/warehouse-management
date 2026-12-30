@@ -219,6 +219,85 @@ class LedgerHttpTest extends LedgerTestBase {
                 .andExpect(status().isBadRequest());
     }
 
+    @Test
+    void anInstalmentSaleIsCollectedRescheduledAndRead() throws Exception {
+        String base = "/api/admin/gunluk";
+        String create = """
+                {"requestId":"6f1c1f0e-3a52-4b8e-9d57-2f6b7a1c0d12","type":"SALE","method":"INSTALMENT",
+                 "date":"2026-12-28","amount":1000,"registerId":%d,"customerName":"Ayşe Yılmaz",
+                 "customerPhone":"0532 111 22 33","downPayment":{"amount":200,"method":"CASH"},
+                 "instalments":[{"dueDate":"2027-01-31","amount":400},{"dueDate":"2027-02-28","amount":400}]}
+                """.formatted(kasa.getId());
+        String body = send("FINANCE", "kayitci", post(LIST), create)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.customerName").value("Ayşe Yılmaz"))
+                .andExpect(jsonPath("$.checkable").value(false))
+                .andReturn().getResponse().getContentAsString();
+        long planId = objectMapper.readTree(body).get("planId").asLong();
+        long version = objectMapper.readTree(body).get("version").asLong();
+        String plan = base + "/plans/" + planId;
+
+        send("FINANCE", "kayitci", get(base + "/plans").param("state", "OPEN").param("q", "yılmaz"), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].remaining").value(800.0))
+                .andExpect(jsonPath("$.metadata.totals.receivable").value(800.0))
+                .andExpect(jsonPath("$.metadata.totals.openCount").value(1));
+        send("ADMIN", "admin", get(base + "/plans").param("state", "YOK"), null).andExpect(status().isBadRequest());
+        send("FINANCE", "kayitci", get(plan), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.instalments[0].state").value("PAID"))
+                .andExpect(jsonPath("$.collections[0].amount").value(200.0))
+                .andExpect(jsonPath("$.collectable").value(true));
+        send("FINANCE", "yabanci", get(plan), null).andExpect(status().isNotFound());
+        String reschedule = "{\"version\":%d,\"instalments\":[{\"dueDate\":\"2027-03-31\",\"amount\":800}]}"
+                .formatted(version);
+        send("FINANCE", "yabanci", put(plan + "/instalments"), reschedule).andExpect(status().isNotFound());
+        send("FINANCE", "kayitci", put(plan + "/instalments"), reschedule).andExpect(status().isForbidden());
+        send("ADMIN", "admin", put(plan + "/instalments"), reschedule)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.row.nextDueDate").value("2027-03-31"))
+                .andExpect(jsonPath("$.entry.version").value(version + 1));
+        send("ADMIN", "admin", put(plan + "/instalments"), reschedule).andExpect(status().isConflict());
+        send("FINANCE", "kayitci", get(base + "/customers").param("q", "yil"), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].phone").value("0532 111 22 33"));
+    }
+
+    @Test
+    void entriesAreCheckedAndABankIsRead() throws Exception {
+        String base = "/api/admin/gunluk";
+        String check = "{\"checked\":true,\"entries\":[{\"id\":%d,\"version\":%d}]}"
+                .formatted(sale.id(), sale.version());
+        send("FINANCE", "kayitci", post(LIST + "/check"), check).andExpect(status().isForbidden());
+        send("FINANCE", "yabanci", post(LIST + "/check"), check).andExpect(status().isNotFound());
+        send("ADMIN", "admin", post(LIST + "/check"), check)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.updated[0].checkedBy").value("admin"))
+                .andExpect(jsonPath("$.skipped").isEmpty());
+        send("ADMIN", "admin", get(LIST).param("unchecked", "true"), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isEmpty());
+
+        String bank = """
+                {"name":"Deneme Bankası","iban":"TR33 0006 1005 1978 6457 8413 26","commissionRate":1.99,
+                 "openingBalance":500,"openingDate":"2026-12-01"}
+                """;
+        send("FINANCE", "kayitci", post(base + "/banks"), bank).andExpect(status().isForbidden());
+        String body = send("ADMIN", "admin", post(base + "/banks"), bank)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.iban").value("TR330006100519786457841326"))
+                .andReturn().getResponse().getContentAsString();
+        String movements = base + "/banks/" + objectMapper.readTree(body).get("id").asLong() + "/movements";
+        send("ADMIN", "admin", get(movements).param("from", "2026-12-01"), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.metadata.totals.in").value(0.0))
+                .andExpect(jsonPath("$.metadata.totals.balance").value(500.0));
+        send("FINANCE", "kayitci", get(movements), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.metadata.totals.balance").isEmpty());
+        send("FINANCE", "yabanci", get(movements), null).andExpect(status().isNotFound());
+    }
+
     private ResultActions send(String role, String username, MockHttpServletRequestBuilder request, String body)
             throws Exception {
         request.header(HttpHeaders.AUTHORIZATION, "Bearer " + jwtService.generateToken(username, role));

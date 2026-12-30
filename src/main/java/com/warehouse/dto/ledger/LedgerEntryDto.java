@@ -12,6 +12,11 @@ import java.time.LocalDateTime;
  *
  * @param editable   isteyen kişi bu kaydı düzeltebilir ve iptal edebilir
  * @param lockReason düzeltemiyorsa sebebi; düzeltebiliyorsa boş
+ *
+ * @param customerName       tahsilatta planın müşterisi; plan isteyen kişiye görünmüyorsa boş
+ * @param expectedCommission kartta beklenen kesinti; girilmediyse boş
+ * @param planId             tahsilatta planın, planda kendi kimliği; yoksa ya da plan görünmüyorsa boş
+ * @param checkable          isteyen kişi kontrol işaretini koyabilir ve kaldırabilir
  */
 public record LedgerEntryDto(
         Long id,
@@ -41,5 +46,14 @@ public record LedgerEntryDto(
         String cancelReason,
         boolean editable,
         String lockReason,
-        Long version) {
+        Long version,
+        Long counterBankId,
+        String counterBankName,
+        String customerName,
+        String customerPhone,
+        BigDecimal expectedCommission,
+        Long planId,
+        LocalDateTime checkedAt,
+        String checkedBy,
+        boolean checkable) {
 }

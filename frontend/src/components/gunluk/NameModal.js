@@ -13,12 +13,6 @@ const KINDS = {
     save: (item) => ledgerApi.saveBranch(item),
     inactiveNote: 'Kasalarına yeni kayıt girilemez.',
   },
-  bank: {
-    label: 'Banka',
-    editTitle: 'Bankayı düzelt',
-    save: (item) => ledgerApi.saveBank(item),
-    inactiveNote: 'Yeni kayıtlarda seçilemez.',
-  },
   category: {
     label: 'Gider türü',
     editTitle: 'Gider türünü düzelt',
@@ -27,7 +21,7 @@ const KINDS = {
   },
 };
 
-/** Yalnızca adı olan tanımlar: kind 'branch', 'bank' ya da 'category'; item yoksa ekler. */
+/** Yalnızca adı olan tanımlar: kind 'branch' ya da 'category'; item yoksa ekler. */
 export default function NameModal({ kind, item, onSaved, onClose }) {
   const { label, editTitle, save: send, inactiveNote } = KINDS[kind];
   const { reload } = useLedgerSetup();

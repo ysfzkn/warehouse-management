@@ -1,5 +1,7 @@
 package com.warehouse.ledger;
 
+import com.warehouse.dto.ledger.BankDto;
+import com.warehouse.dto.ledger.BankRequest;
 import com.warehouse.dto.ledger.BranchDto;
 import com.warehouse.dto.ledger.GrantDto;
 import com.warehouse.dto.ledger.GrantRequest;
@@ -22,6 +24,7 @@ import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.repository.ledger.DayClosingRepository;
 import com.warehouse.repository.ledger.LedgerEntryRepository;
 import com.warehouse.service.ledger.LedgerHistoryService;
+import com.warehouse.service.ledger.BankService;
 import com.warehouse.service.ledger.LedgerSetupService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,6 +58,8 @@ class LedgerSetupServiceTest extends LedgerTestBase {
 
     @Autowired
     private LedgerSetupService setupService;
+    @Autowired
+    private BankService bankService;
     @Autowired
     private LedgerHistoryService historyService;
     @Autowired
@@ -124,7 +129,7 @@ class LedgerSetupServiceTest extends LedgerTestBase {
         NamedItemRequest item = new NamedItemRequest("Yeni", true);
 
         assertRejected(() -> setupService.updateBranch(-1L, item), RESOURCE_NOT_FOUND);
-        assertRejected(() -> setupService.updateBank(-1L, item), RESOURCE_NOT_FOUND);
+        assertRejected(() -> bankService.update(-1L, bank("Yeni", true)), RESOURCE_NOT_FOUND);
         assertRejected(() -> setupService.updateCategory(-1L, item), RESOURCE_NOT_FOUND);
         assertRejected(() -> setupService.createRegister(
                 new RegisterRequest(-1L, "Kasa", BigDecimal.ZERO, TODAY, null, null)), RESOURCE_NOT_FOUND);
@@ -141,7 +146,7 @@ class LedgerSetupServiceTest extends LedgerTestBase {
         NamedItemRequest item = new NamedItemRequest("Yeni", true);
 
         assertRejected(() -> setupService.createBranch(item), UNAUTHORIZED_ACTION);
-        assertRejected(() -> setupService.createBank(item), UNAUTHORIZED_ACTION);
+        assertRejected(() -> bankService.create(bank("Yeni", true)), UNAUTHORIZED_ACTION);
         assertRejected(() -> setupService.createCategory(item), UNAUTHORIZED_ACTION);
         assertRejected(() -> setupService.saveGrant(new GrantRequest(userId, merkez.getId(), VIEW)),
                 UNAUTHORIZED_ACTION);
@@ -153,10 +158,10 @@ class LedgerSetupServiceTest extends LedgerTestBase {
         login("admin", "ADMIN");
 
         BranchDto depo = setupService.createBranch(new NamedItemRequest("  Çarşı ", null));
-        NamedItemDto bank = setupService.createBank(new NamedItemRequest("Deneme Bankası", null));
+        BankDto bank = bankService.create(bank("Deneme Bankası", null));
         NamedItemDto category = setupService.createCategory(new NamedItemRequest("Temizlik", null));
         setupService.updateBranch(depo.id(), new NamedItemRequest("Çarşı", false));
-        setupService.updateBank(bank.id(), new NamedItemRequest("Deneme Bankası", false));
+        bankService.update(bank.id(), bank("Deneme Bankası", false));
         setupService.updateCategory(category.id(), new NamedItemRequest("Temizlik", false));
 
         assertThat(depo.name()).isEqualTo("Çarşı");
@@ -164,7 +169,7 @@ class LedgerSetupServiceTest extends LedgerTestBase {
         LedgerSetupDto setup = setupService.setup();
         assertThat(setup.branches()).filteredOn(b -> b.id().equals(depo.id()))
                 .extracting(BranchDto::active).containsExactly(false);
-        assertThat(setup.banks()).contains(new NamedItemDto(bank.id(), "Deneme Bankası", false));
+        assertThat(setup.banks()).contains(new BankDto(bank.id(), "Deneme Bankası", false, null, null, null, null));
         assertThat(setup.categories()).contains(new NamedItemDto(category.id(), "Temizlik", false));
     }
 
@@ -181,10 +186,10 @@ class LedgerSetupServiceTest extends LedgerTestBase {
     @Test
     void namesAreComparedWithTurkishCaseRules() {
         login("admin", "ADMIN");
-        setupService.createBank(new NamedItemRequest("IŞIK", true));
+        bankService.create(bank("IŞIK", true));
         setupService.createCategory(new NamedItemRequest("İkram", true));
 
-        assertRejected(() -> setupService.createBank(new NamedItemRequest("ışık", true)), DUPLICATE_KEY);
+        assertRejected(() -> bankService.create(bank("ışık", true)), DUPLICATE_KEY);
         assertRejected(() -> setupService.createCategory(new NamedItemRequest("ikram", true)), DUPLICATE_KEY);
     }
 
@@ -201,9 +206,9 @@ class LedgerSetupServiceTest extends LedgerTestBase {
     void blankOrTooLongNameIsRejected() {
         login("admin", "ADMIN");
 
-        assertRejected(() -> setupService.createBank(new NamedItemRequest("   ", true)),
+        assertRejected(() -> bankService.create(bank("   ", true)),
                 ErrorCode.REQUIRED_FIELD_MISSING);
-        assertRejected(() -> setupService.createBank(new NamedItemRequest("a".repeat(101), true)), INVALID_VALUE);
+        assertRejected(() -> bankService.create(bank("a".repeat(101), true)), INVALID_VALUE);
     }
 
     @Test
@@ -345,14 +350,14 @@ class LedgerSetupServiceTest extends LedgerTestBase {
     @Test
     void branchManagerCannotEditBranchBankOrCategory() {
         login("admin", "ADMIN");
-        Long bankId = setupService.createBank(new NamedItemRequest("Deneme Bankası", true)).id();
+        Long bankId = bankService.create(bank("Deneme Bankası", true)).id();
         Long categoryId = setupService.createCategory(new NamedItemRequest("Temizlik", true)).id();
         grant("ayse", merkez, MANAGE);
         login("ayse", "FINANCE");
         NamedItemRequest item = new NamedItemRequest("Yeni", false);
 
         assertRejected(() -> setupService.updateBranch(merkez.getId(), item), UNAUTHORIZED_ACTION);
-        assertRejected(() -> setupService.updateBank(bankId, item), UNAUTHORIZED_ACTION);
+        assertRejected(() -> bankService.update(bankId, bank("Yeni", true)), UNAUTHORIZED_ACTION);
         assertRejected(() -> setupService.updateCategory(categoryId, item), UNAUTHORIZED_ACTION);
     }
 
@@ -451,5 +456,9 @@ class LedgerSetupServiceTest extends LedgerTestBase {
         entry.setCreatedBy("ayse");
         entry.setCreatedAt(date.atStartOfDay());
         ledgerEntryRepository.save(entry);
+    }
+
+    private static BankRequest bank(String name, Boolean active) {
+        return new BankRequest(name, active, null, null, null, null);
     }
 }

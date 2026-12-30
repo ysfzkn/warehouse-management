@@ -51,7 +51,8 @@ import java.util.stream.Stream;
 public class CashBalanceService {
 
     private static final Set<LedgerEntryType> INFLOWS = EnumSet.of(
-            LedgerEntryType.SALE, LedgerEntryType.CASH_IN, LedgerEntryType.COUNT_SURPLUS);
+            LedgerEntryType.SALE, LedgerEntryType.INSTALMENT_COLLECTION, LedgerEntryType.CASH_IN,
+            LedgerEntryType.COUNT_SURPLUS);
     /** Kasalar arası aktarım burada çıkış kasası içindir; giren kasa karşı kasa alanından bulunur. */
     private static final Set<LedgerEntryType> OUTFLOWS = EnumSet.of(
             LedgerEntryType.EXPENSE, LedgerEntryType.BANK_DEPOSIT, LedgerEntryType.CASH_OUT,

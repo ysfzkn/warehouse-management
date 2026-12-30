@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { formatIsoDateTr } from '../utils/date';
 import { amountProblem, amountText, parseAmount } from '../utils/ledgerAmount';
-import { ledgerApi } from '../utils/ledgerApi';
+import { isMissing, ledgerApi } from '../utils/ledgerApi';
 import { allRegisters, isClosedOn, startingRegister, writableRegisters } from '../utils/ledgerRegisters';
 import { useEntryWindow } from './useEntryWindow';
 import { useLedgerSetup } from './useLedgerSetup';
@@ -10,10 +10,21 @@ import { useLedgerSetup } from './useLedgerSetup';
 export const idText = (id) => (id === null || id === undefined ? '' : String(id));
 export const idValue = (text) => (text ? Number(text) : null);
 
+/** Devreden taksit hiçbir günde görünmez, planından okunur. */
+const loadPlanEntry = async (planId) => {
+  try {
+    return (await ledgerApi.plan(planId)).entry;
+  } catch (err) {
+    if (isMissing(err)) return null;
+    throw err;
+  }
+};
+
 /** Tek kaydı okuyan uç yok. Gün yanıtı sayfasızdır, kayıt kendi gününde aranır. */
-const loadEntryOf = async (date, entryId) => {
-  const { income, expenses, transfers } = await ledgerApi.day({ date });
-  return [...income, ...expenses, ...transfers].find(({ id }) => id === entryId) ?? null;
+const loadEntryOf = async ({ type, date }, entryId) => {
+  if (type === 'OPENING_INSTALMENT') return loadPlanEntry(entryId);
+  const { income, expenses, transfers, collections = [] } = await ledgerApi.day({ date });
+  return [...income, ...expenses, ...transfers, ...collections].find(({ id }) => id === entryId) ?? null;
 };
 
 const dateProblem = (date, today, registers) => {
@@ -98,7 +109,7 @@ export function useRegisterEntry({
         },
       };
     },
-    loadEntry: (id) => loadEntryOf(entryWindow.current.date, id),
+    loadEntry: (id) => loadEntryOf(entryWindow.current, id),
   });
   return { ...entryWindow, closedDay };
 }

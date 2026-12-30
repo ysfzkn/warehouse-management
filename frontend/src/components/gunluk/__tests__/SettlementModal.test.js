@@ -91,7 +91,7 @@ describe('kesinti önizlemesi', () => {
     await show();
     write(NET, '39.000');
     expect(dialog()).toHaveTextContent(
-      'Yatan tutar seçilen satışlardan fazla. Eksik satış seçmiş olabilirsiniz.'
+      'Yatan tutar seçilen kayıtlardan fazla. Eksik kayıt seçmiş olabilirsiniz.'
     );
     expect(result()).toHaveTextContent('Seçilen toplamdan ₺349,50 fazla.');
     expect(dialog()).not.toHaveTextContent('Banka kesintisi');
@@ -118,7 +118,7 @@ describe('kesinti önizlemesi', () => {
     await show();
     write(NET, '38.000');
     write(REFUND, '1.000');
-    expect(dialog()).toHaveTextContent('Yatan tutar ile iadenin toplamı seçilen satışlardan fazla.');
+    expect(dialog()).toHaveTextContent('Yatan tutar ile iadenin toplamı seçilen kayıtlardan fazla.');
     await press('Kaydet');
     expect(ledgerApi.settle).not.toHaveBeenCalled();
   });
@@ -147,7 +147,7 @@ describe('kesinti önizlemesi', () => {
     [REFUND, 'yok', 'İadeyi sayı olarak yazın, örneğin 250,00. İade yoksa boş bırakın.'],
     [DATE, '', 'Bugünü ya da geçmiş bir günü seçin.'],
     [DATE, '2026-12-29', 'Bugünü ya da geçmiş bir günü seçin.'],
-    [DATE, '2026-12-26', 'Seçtiğiniz en yeni satış 27.12.2026 tarihli. O günü ya da sonrasını seçin.'],
+    [DATE, '2026-12-26', 'Seçtiğiniz en yeni kayıt 27.12.2026 tarihli. O günü ya da sonrasını seçin.'],
   ])('%s alanı "%s" iken gönderilmez, sebebi yazar', async (label, value, reason) => {
     await show();
     write(NET, '38.000');
@@ -157,6 +157,72 @@ describe('kesinti önizlemesi', () => {
     await press('Kaydet');
     expect(dialog()).toHaveTextContent(reason);
     expect(ledgerApi.settle).not.toHaveBeenCalled();
+  });
+});
+
+describe('beklenen kesinti girilmişse', () => {
+  const cut = (id, amount, expectedCommission) => ({ ...sale(id, amount), expectedCommission });
+
+  // Kart 10.000, kesinti 200 → pencere 9.800 önerir.
+  test('hesaba geçen, seçilenlerin netiyle dolu gelir ve tahmin olduğu yazar', async () => {
+    await show({ sales: [cut(1, 10000, 200)] });
+    expect(field(NET)).toHaveValue('9.800,00');
+    expect(field(NET)).toHaveAccessibleDescription(
+      'Tahmini tutar, girilmiş kesintilerle hesaplandı. Banka hareketinde görünen tutarla karşılaştırın, ' +
+        'farklıysa düzeltin.'
+    );
+    expect(result()).toHaveTextContent('Banka kesintisi ₺200,00 (%2), gidere yazılır.');
+    await press('Kaydet');
+    expect(sent()).toMatchObject({ netAmount: 9800, expectedGross: 10000 });
+  });
+
+  test('gerçek tutar yazılınca tahmin notu kalkar ve yazılan gider', async () => {
+    await show({ sales: [cut(1, 10000, 200)] });
+    write(NET, '9.750');
+    expect(dialog()).not.toHaveTextContent('Tahmini tutar');
+    await press('Kaydet');
+    expect(sent().netAmount).toBe(9750);
+  });
+
+  test('silinen tahmin kendiliğinden geri gelmez', async () => {
+    await show({ sales: [cut(1, 10000, 200)] });
+    write(NET, '');
+    expect(field(NET)).toHaveValue('');
+    await press('Kaydet');
+    expect(ledgerApi.settle).not.toHaveBeenCalled();
+  });
+
+  test('kesintisi girilmemiş kayıt tam sayılır ve bu söylenir; hiçbirinde yoksa alan boştur', async () => {
+    await show({ sales: [cut(1, 10000, 200), cut(2, 500, null)] });
+    expect(field(NET)).toHaveValue('10.300,00');
+    expect(dialog()).toHaveTextContent('1 kaydın kesintisi girilmediği için tutarı tam sayıldı.');
+  });
+
+  test('kesinti hiç girilmemişse tahmin uydurulmaz', async () => {
+    await show({ sales: [cut(1, 10000, null)] });
+    expect(field(NET)).toHaveValue('');
+    expect(dialog()).not.toHaveTextContent('Tahmini tutar');
+  });
+
+  test('düşülen iade yazılınca tahmin de o kadar azalır', async () => {
+    await show({ sales: [cut(1, 10000, 200)] });
+    write(REFUND, '1.000');
+    expect(field(NET)).toHaveValue('8.800,00');
+    expect(result()).toHaveTextContent('Banka kesintisi ₺200,00 (%2)');
+  });
+
+  test('satışlar değişince dokunulmamış tahmin yeni seçime uyar', async () => {
+    const SOLD = [cut(1, 10000, 200), cut(2, 5000, 100)];
+    ledgerApi.settle.mockRejectedValueOnce(refused('LEDGER_003'));
+    ledgerApi.pending.mockResolvedValue(waiting([SOLD[1]]));
+    await show({ sales: SOLD });
+    await press('Kaydet');
+    expect(field(NET)).toHaveValue('4.900,00');
+  });
+
+  test('taksit tahsilatı satış diye sayılmaz', async () => {
+    await show({ sales: [SALES[0], { ...sale(9, 300), type: 'INSTALMENT_COLLECTION' }] });
+    expect(dialog()).toHaveTextContent('1 satış ve 1 taksit tahsilatı, toplam ₺18.700,10');
   });
 });
 
@@ -174,7 +240,7 @@ describe('gönderim', () => {
       expectedGross: 38650.5,
       entryIds: [1, 2, 3],
     });
-    expect(screen.getByText('Ödeme işlendi, satışlar “Yattı” oldu.')).toBeInTheDocument();
+    expect(screen.getByText('Ödeme işlendi, kayıtlar “Yattı” oldu.')).toBeInTheDocument();
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
@@ -187,7 +253,7 @@ describe('gönderim', () => {
     await press('Kaydet');
     expect(sent().date).toBe('2026-12-27');
     expect(
-      screen.getByText('Ödeme işlendi, satışlar “Yattı” oldu. 27 Aralık Pazar gününe yazıldı.')
+      screen.getByText('Ödeme işlendi, kayıtlar “Yattı” oldu. 27 Aralık Pazar gününe yazıldı.')
     ).toBeInTheDocument();
   });
 });
@@ -212,7 +278,7 @@ describe('satışlar bu arada değiştiyse', () => {
     await press('Kaydet');
     expect(dialog()).toHaveTextContent('3 satış, toplam ₺39.650,50');
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'Seçtiğiniz satışlar siz bakarken değişti. Yeni toplam ₺39.650,50. Kontrol edip yeniden kaydedin.'
+      'Seçtiğiniz kayıtlar siz bakarken değişti. Yeni toplam ₺39.650,50. Kontrol edip yeniden kaydedin.'
     );
     expectTyped();
     expect(ledgerApi.settle).toHaveBeenCalledTimes(1);
@@ -231,7 +297,7 @@ describe('satışlar bu arada değiştiyse', () => {
     await fill();
     await press('Kaydet');
     expect(dialog()).toHaveTextContent('2 satış, toplam ₺20.250,40');
-    expect(screen.getByRole('alert')).toHaveTextContent('1 satış artık beklemiyor.');
+    expect(screen.getByRole('alert')).toHaveTextContent('1 kayıt artık beklemiyor.');
     expectTyped();
     await press('Kaydet');
     expect(sent(1)).toMatchObject({ expectedGross: 20250.4, entryIds: [2, 3] });
@@ -260,7 +326,7 @@ describe('satışlar bu arada değiştiyse', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onSaved).not.toHaveBeenCalled();
     expect(
-      screen.getByText('Seçtiğiniz satışlar artık bu bankada beklemiyor. Ödeme işlenmedi.')
+      screen.getByText('Seçtiğiniz kayıtlar artık bu bankada beklemiyor. Ödeme işlenmedi.')
     ).toBeInTheDocument();
   });
 
@@ -327,7 +393,7 @@ describe('yanıtı kaybolan gönderim', () => {
     ledgerApi.settle.mockRejectedValue(refused('RESOURCE_001', 'Kayıt bulunamadı', 404));
     await press('Kaydet');
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'İlk denemeniz kaydedilip geri alınmış olabilir. Pencereyi kapatıp satışları yeniden seçin.'
+      'İlk denemeniz kaydedilip geri alınmış olabilir. Pencereyi kapatıp kayıtları yeniden seçin.'
     );
   });
 

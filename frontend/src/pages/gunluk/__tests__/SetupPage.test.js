@@ -38,7 +38,15 @@ const SETUP = {
   branches: [MERKEZ, CARSI],
   banks: [
     { id: 5, name: 'Eski Banka', active: false },
-    { id: 6, name: 'Ziraat Bankası', active: true },
+    {
+      id: 6,
+      name: 'Ziraat Bankası',
+      active: true,
+      iban: 'TR330006100519786457841326',
+      commissionRate: 1.99,
+      openingBalance: -1250.5,
+      openingDate: '2026-12-01',
+    },
   ],
   categories: [{ id: 8, name: 'Kira', active: true }],
 };
@@ -92,7 +100,7 @@ describe('yönetici', () => {
         .map((li) => li.textContent);
     expect(lines('Merkez')).toEqual(['Ana KasaBugünkü nakit: ₺12.000,00Düzenle', 'Eski Kasa (pasif)Düzenle']);
     expect(lines('Bankalar')).toEqual([
-      'Ziraat BankasıDevreden alacak ekleDüzenle',
+      'Ziraat BankasıTR33 0006 1005 1978 6457 8413 26Devreden alacak ekleDüzenle',
       'Eski Banka (pasif)Düzenle',
     ]);
     expect(lines('Gider türleri')).toEqual(['KiraDüzenle']);
@@ -170,14 +178,127 @@ describe('yönetici', () => {
     expect(field('Banka adı')).toHaveValue('Ziraat Bankası');
     await press('Pasife al');
     await press('Pasife al');
-    expect(ledgerApi.saveBank).toHaveBeenCalledWith({ id: 6, name: 'Ziraat Bankası', active: false });
+    expect(ledgerApi.saveBank).toHaveBeenCalledWith({
+      id: 6,
+      name: 'Ziraat Bankası',
+      active: false,
+      iban: 'TR330006100519786457841326',
+      commissionRate: 1.99,
+      openingBalance: -1250.5,
+      openingDate: '2026-12-01',
+    });
   });
 
   test('pasif olan yeniden etkinleştirilir', async () => {
     await show();
     await press('Düzenle: Eski Banka');
     await press('Yeniden etkinleştir');
-    expect(ledgerApi.saveBank).toHaveBeenCalledWith({ id: 5, name: 'Eski Banka', active: true });
+    expect(ledgerApi.saveBank).toHaveBeenCalledWith({
+      id: 5,
+      name: 'Eski Banka',
+      active: true,
+      iban: null,
+      commissionRate: null,
+      openingBalance: null,
+      openingDate: null,
+    });
+  });
+
+  describe('banka penceresi', () => {
+    const IBAN = 'IBAN (isteğe bağlı)';
+    const RATE = 'Kart kesintisi oranı (%, isteğe bağlı)';
+    const BALANCE = 'Başlangıç bakiyesi (₺, isteğe bağlı)';
+    const DAY = 'Bakiyenin tarihi';
+    const sent = () => ledgerApi.saveBank.mock.calls.at(-1)[0];
+    const open = async (name = 'Düzenle: Ziraat Bankası') => {
+      await show();
+      await press(name);
+    };
+
+    // PUT bütün alanları yazar: gönderilmeyen alan silinirdi.
+    test('yalnızca adı değişse de öteki alanlar aynen gider', async () => {
+      await open();
+      expect([IBAN, RATE, BALANCE, DAY].map((label) => field(label).value)).toEqual([
+        'TR33 0006 1005 1978 6457 8413 26',
+        '1,99',
+        '-1.250,50',
+        '2026-12-01',
+      ]);
+      write('Banka adı', 'Ziraat');
+      await press('Kaydet');
+      expect(sent()).toEqual({
+        id: 6,
+        name: 'Ziraat',
+        iban: 'TR330006100519786457841326',
+        commissionRate: 1.99,
+        openingBalance: -1250.5,
+        openingDate: '2026-12-01',
+      });
+    });
+
+    test('boş bırakılan alanlar null gider', async () => {
+      await open('Banka ekle');
+      write('Banka adı', 'Garanti');
+      await press('Kaydet');
+      expect(sent()).toEqual({
+        name: 'Garanti',
+        iban: null,
+        commissionRate: null,
+        openingBalance: null,
+        openingDate: null,
+      });
+    });
+
+    test('IBAN yazılırken gruplanır, yanlışı alandan çıkınca söylenir', async () => {
+      await open('Banka ekle');
+      write(IBAN, 'tr3300061');
+      expect(field(IBAN)).toHaveValue('TR33 0006 1');
+      expect(field(IBAN)).toBeValid();
+      fireEvent.blur(field(IBAN));
+      expect(
+        screen.getByText('IBAN, TR ile birlikte 26 karakterdir; 9 karakter yazdınız.')
+      ).toBeInTheDocument();
+      write(IBAN, 'TR330006100519786457841327');
+      expect(screen.getByText(/bir hanesi yanlış olabilir/)).toBeInTheDocument();
+      write(IBAN, 'TR330006100519786457841326');
+      expect(field(IBAN)).not.toHaveAttribute('aria-invalid');
+    });
+
+    test('IBAN ortadan düzeltilirken imleç yerinde kalır', async () => {
+      await open();
+      const input = field(IBAN);
+      input.focus();
+      // "0006" grubundaki ilk rakam silindi, imleç silinen yerde.
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setValue.call(input, 'TR33 006 1005 1978 6457 8413 26');
+      input.setSelectionRange(6, 6);
+      fireEvent.input(input);
+      expect(input).toHaveValue('TR33 0061 0051 9786 4578 4132 6');
+      expect(input.selectionStart).toBe(6);
+    });
+
+    test.each([
+      [RATE, '51', /Oranı 0 ile 50 arasında yazın/],
+      [RATE, 'iki', /Oranı 0 ile 50 arasında yazın/],
+      [BALANCE, '1.25,5', 'Bakiyeyi sayı olarak yazın, örneğin 1.250,50.'],
+      [BALANCE, '', 'Bakiyeyi yazın ya da tarihini silin.'],
+      [DAY, '', 'Bakiyenin hangi güne ait olduğunu seçin.'],
+      [DAY, '2026-12-29', 'Bugünü ya da geçmiş bir günü seçin.'],
+    ])('%s "%s" iken kaydedilmez, sebebi yazar', async (label, value, reason) => {
+      await open();
+      write(label, value);
+      await press('Kaydet');
+      expect(screen.getByText(reason)).toBeInTheDocument();
+      expect(ledgerApi.saveBank).not.toHaveBeenCalled();
+    });
+
+    test('bakiye ve tarihi birlikte silinebilir', async () => {
+      await open();
+      write(BALANCE, '');
+      write(DAY, '');
+      await press('Kaydet');
+      expect(sent()).toMatchObject({ openingBalance: null, openingDate: null, commissionRate: 1.99 });
+    });
   });
 
   test('pasif mağazaya kasa eklenmez', async () => {

@@ -2,6 +2,7 @@ package com.warehouse.service.ledger;
 
 import com.warehouse.dto.PagedResponse;
 import com.warehouse.dto.ledger.DayViewDto;
+import com.warehouse.dto.ledger.DayViewDto.ChecksDto;
 import com.warehouse.dto.ledger.ExpenseSummaryDto;
 import com.warehouse.dto.ledger.LedgerEntryDto;
 import com.warehouse.dto.ledger.LedgerFilter;
@@ -36,7 +37,7 @@ import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import static com.warehouse.service.ledger.LedgerChecks.found;
-import static com.warehouse.service.ledger.LedgerChecks.invalid;
+import static com.warehouse.service.ledger.LedgerChecks.requireOrdered;
 import static com.warehouse.service.ledger.LedgerChecks.required;
 
 /**
@@ -53,15 +54,16 @@ import static com.warehouse.service.ledger.LedgerChecks.required;
 public class LedgerQueryService {
 
     /** {@link PagedResponse#getMetadata} içinde toplamların adı. */
-    private static final String TOTALS = "totals";
+    static final String TOTALS = "totals";
     private static final String COMMISSION_NAME = "Banka kesintisi";
     /** Aynı günde çok kayıt olur; id olmadan sıra sayfadan sayfaya değişebilirdi. */
-    private static final Sort NEWEST_FIRST = Sort.by(Sort.Direction.DESC, "entryDate", "id");
-    /** Satış ya da gider olmayan, günde ayrı gösterilenler. Devreden alacak bir gün hareketi değildir. */
+    static final Sort NEWEST_FIRST = Sort.by(Sort.Direction.DESC, "entryDate", "id");
+    /** Satış, gider ya da tahsilat olmayanlar. Devreden alacak ve taksit bir gün hareketi değildir. */
     private static final Set<LedgerEntryType> TRANSFERS = EnumSet.of(
             LedgerEntryType.BANK_SETTLEMENT, LedgerEntryType.BANK_DEPOSIT, LedgerEntryType.CASH_IN,
             LedgerEntryType.CASH_OUT, LedgerEntryType.REGISTER_TRANSFER, LedgerEntryType.COUNT_SURPLUS,
-            LedgerEntryType.COUNT_SHORTAGE);
+            LedgerEntryType.COUNT_SHORTAGE, LedgerEntryType.BANK_TRANSFER, LedgerEntryType.BANK_IN,
+            LedgerEntryType.BANK_OUT);
 
     private final LedgerAccess access;
     private final LedgerEntryRepository entryRepository;
@@ -69,16 +71,19 @@ public class LedgerQueryService {
     private final CashRegisterRepository registerRepository;
     private final LedgerEntryMapper mapper;
     private final RegisterDayReader registerDays;
+    private final InstalmentQueryService instalments;
 
     public LedgerQueryService(LedgerAccess access, LedgerEntryRepository entryRepository,
                               BranchRepository branchRepository, CashRegisterRepository registerRepository,
-                              LedgerEntryMapper mapper, RegisterDayReader registerDays) {
+                              LedgerEntryMapper mapper, RegisterDayReader registerDays,
+                              InstalmentQueryService instalments) {
         this.access = access;
         this.entryRepository = entryRepository;
         this.branchRepository = branchRepository;
         this.registerRepository = registerRepository;
         this.mapper = mapper;
         this.registerDays = registerDays;
+        this.instalments = instalments;
     }
 
     /** {@code branchId} boşsa kişinin gördüğü bütün mağazalar. */
@@ -87,11 +92,19 @@ public class LedgerQueryService {
         Specification<LedgerEntry> entries = visibleMatching(LedgerFilter.period(date, date, branchId));
         List<LedgerEntryDto> rows = mapper.toDtos(entryRepository.findAll(entries, NEWEST_FIRST));
         Set<Long> branchIds = branchId == null ? access.visibleBranchIds() : Set.of(branchId);
-        return new DayViewDto(date, totals(entries),
-                ofType(rows, LedgerEntryType.SALE::equals),
-                ofType(rows, LedgerEntryType.EXPENSE::equals),
-                ofType(rows, TRANSFERS::contains),
-                registerDays.read(branchIds, date));
+        List<LedgerEntryDto> income = ofType(rows, LedgerEntryType.SALE::equals);
+        List<LedgerEntryDto> expenses = ofType(rows, LedgerEntryType.EXPENSE::equals);
+        List<LedgerEntryDto> transfers = ofType(rows, TRANSFERS::contains);
+        List<LedgerEntryDto> collections = ofType(rows, LedgerEntryType.INSTALMENT_COLLECTION::equals);
+        return new DayViewDto(date, totals(entries), income, expenses, transfers,
+                registerDays.read(branchIds, date), collections,
+                checks(List.of(income, expenses, transfers, collections)), instalments.due(branchIds));
+    }
+
+    /** Günde gösterilmeyen satır sayılmaz; yoksa "hepsini işaretle" hiç bitmezdi. */
+    private static ChecksDto checks(List<List<LedgerEntryDto>> shown) {
+        List<LedgerEntryDto> rows = shown.stream().flatMap(List::stream).toList();
+        return new ChecksDto(rows.size(), (int) rows.stream().filter(row -> row.checkedAt() != null).count());
     }
 
     /** Yeniden eskiye. Toplamlar sayfanın değil, süzgece uyan bütün hareketlerindir. */
@@ -126,9 +139,7 @@ public class LedgerQueryService {
     }
 
     private Specification<LedgerEntry> visibleMatching(LedgerFilter filter) {
-        if (filter.from() != null && filter.to() != null && filter.from().isAfter(filter.to())) {
-            throw invalid("Başlangıç tarihi bitiş tarihinden sonra olamaz. Tarihleri düzeltin.");
-        }
+        requireOrdered(filter.from(), filter.to());
         if (filter.branchId() != null) {
             // Yönetici için yetki sorusu olmayan mağazada da geçer; önce kayıt aranır.
             requireVisible(found(branchRepository.findById(filter.branchId())).getId());
@@ -136,7 +147,7 @@ public class LedgerQueryService {
         if (filter.registerId() != null) {
             requireVisible(found(registerRepository.findById(filter.registerId())).getBranch().getId());
         }
-        return access.visibleEntries().and(LedgerSpecifications.matching(filter));
+        return access.visibleEntries().and(LedgerSpecifications.matching(filter, access.visibleBranchIds()));
     }
 
     private void requireVisible(Long branchId) {
@@ -150,13 +161,14 @@ public class LedgerQueryService {
 
     /**
      * Bankadan yatan para satışta zaten sayılmıştır, satışa eklenmez; ödemeden yalnızca kesinti
-     * gidere girer. Yatırma, aktarım, para koyma ve alma, kasa farkı ve devreden alacak ne satış
+     * gidere girer. Taksitli satış satış gününde sayılır, tahsilatları satışa eklenmez. Yatırma, aktarım, para koyma ve alma, kasa farkı ve devreden alacak ne satış
      * ne giderdir.
      */
     private LedgerTotalsDto totals(Specification<LedgerEntry> entries) {
         List<TypeSum> sums = entryRepository.sumByTypeAndMethod(counted(entries));
         Predicate<TypeSum> sale = sum -> sum.type() == LedgerEntryType.SALE;
         Predicate<TypeSum> settlement = sum -> sum.type() == LedgerEntryType.BANK_SETTLEMENT;
+        Predicate<TypeSum> collection = sum -> sum.type() == LedgerEntryType.INSTALMENT_COLLECTION;
         BigDecimal sales = total(sums, sale, TypeSum::amount);
         BigDecimal commission = total(sums, settlement, TypeSum::commission);
         BigDecimal expenses = total(sums, sum -> sum.type() == LedgerEntryType.EXPENSE, TypeSum::amount)
@@ -165,7 +177,12 @@ public class LedgerQueryService {
                 total(sums, sale.and(paidBy(LedgerPaymentMethod.CASH)), TypeSum::amount),
                 total(sums, sale.and(paidBy(LedgerPaymentMethod.CARD)), TypeSum::amount),
                 total(sums, sale.and(paidBy(LedgerPaymentMethod.TRANSFER)), TypeSum::amount),
-                expenses, commission, sales.subtract(expenses), total(sums, settlement, TypeSum::amount));
+                expenses, commission, sales.subtract(expenses), total(sums, settlement, TypeSum::amount),
+                total(sums, sale.and(paidBy(LedgerPaymentMethod.INSTALMENT)), TypeSum::amount),
+                total(sums, collection, TypeSum::amount),
+                total(sums, collection.and(paidBy(LedgerPaymentMethod.CASH)), TypeSum::amount),
+                total(sums, collection.and(paidBy(LedgerPaymentMethod.CARD)), TypeSum::amount),
+                total(sums, collection.and(paidBy(LedgerPaymentMethod.TRANSFER)), TypeSum::amount));
     }
 
     private static Predicate<TypeSum> paidBy(LedgerPaymentMethod method) {

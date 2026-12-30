@@ -6,7 +6,7 @@ import { ledgerApi } from '../../utils/ledgerApi';
 import { TYPE_NAMES } from '../../utils/ledgerEntryTexts';
 import { SEARCH_LIMIT, typesFor } from '../../utils/ledgerFilters';
 import { activeFirst, itemName } from '../../utils/ledgerItems';
-import { METHODS } from '../../utils/ledgerMethods';
+import { SALE_METHODS } from '../../utils/ledgerMethods';
 import { allRegisters } from '../../utils/ledgerRegisters';
 import DateRange from './DateRange';
 import LedgerField from './LedgerField';
@@ -35,6 +35,20 @@ function Choice({ label, all, options, value, onChange }) {
         </option>
       ))}
     </LedgerField>
+  );
+}
+
+function Check({ label, checked, onChange }) {
+  return (
+    <label className="gunluk-check">
+      <input
+        type="checkbox"
+        className="form-check-input"
+        checked={!!checked}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      {label}
+    </label>
   );
 }
 
@@ -88,7 +102,7 @@ export default function LedgerFilters({ value, onChange }) {
         <LedgerField
           label="Ara"
           type="search"
-          placeholder="Açıklama, gider türü ya da kişi"
+          placeholder="Müşteri, açıklama ya da kişi"
           maxLength={SEARCH_LIMIT}
           autoComplete="off"
           value={text}
@@ -106,6 +120,11 @@ export default function LedgerFilters({ value, onChange }) {
           max={me.today}
           range={{ from: value.from ?? '', to: value.to ?? '' }}
           onRange={({ from, to }) => onChange(withDates(value, from, to))}
+        />
+        <Check
+          label="Yalnızca kontrol edilmemişler"
+          checked={value.unchecked}
+          onChange={(checked) => set('unchecked', checked)}
         />
         <button
           type="button"
@@ -131,7 +150,7 @@ export default function LedgerFilters({ value, onChange }) {
           <Choice
             label="Ödeme şekli"
             all="Tüm ödemeler"
-            options={Object.entries(METHODS)}
+            options={Object.entries(SALE_METHODS)}
             value={value.method}
             onChange={(method) => set('method', method)}
           />
@@ -156,15 +175,11 @@ export default function LedgerFilters({ value, onChange }) {
             value={value.createdBy}
             onChange={(name) => set('createdBy', name)}
           />
-          <label className="gunluk-check">
-            <input
-              type="checkbox"
-              className="form-check-input"
-              checked={!!value.includeCancelled}
-              onChange={(event) => set('includeCancelled', event.target.checked)}
-            />
-            İptal edilenleri göster
-          </label>
+          <Check
+            label="İptal edilenleri göster"
+            checked={value.includeCancelled}
+            onChange={(checked) => set('includeCancelled', checked)}
+          />
           {creatorsProblem && (
             <p className="gunluk-muted gunluk-line" role="status">
               Kişi listesi yüklenemedi, öteki filtreler çalışır.{' '}

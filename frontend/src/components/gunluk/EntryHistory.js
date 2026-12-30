@@ -1,20 +1,35 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { formatIsoDateTr } from '../../utils/date';
 import { errorMessage, ledgerApi } from '../../utils/ledgerApi';
-import { METHODS } from '../../utils/ledgerMethods';
+import { SALE_METHODS } from '../../utils/ledgerMethods';
 import { formatTRY } from '../../utils/money';
 
 const ACTIONS = { UPDATE: 'düzeltti', CANCEL: 'iptal etti' };
 const FIELDS = [
   ['date', 'Tarih', formatIsoDateTr],
   ['amount', 'Tutar', formatTRY],
-  ['method', 'Ödeme şekli', (method) => METHODS[method]],
+  ['downPayment', 'Peşinat', formatTRY],
+  ['method', 'Ödeme şekli', (method) => SALE_METHODS[method]],
   ['registerName', 'Kasa'],
   ['counterRegisterName', 'Karşı kasa'],
   ['bankName', 'Banka'],
+  ['counterBankName', 'Paranın geçtiği banka'],
+  ['expectedCommission', 'Banka kesintisi', formatTRY],
+  ['customerName', 'Müşteri'],
+  ['customerPhone', 'Telefon'],
   ['categoryName', 'Gider türü'],
   ['description', 'Açıklama'],
 ];
+
+const lineText = (line) => (line ? `${formatIsoDateTr(line.dueDate)} ${formatTRY(line.amount)}` : 'yok');
+
+/** Vade değişiminde yalnızca değişen, eklenen ve kaldırılan taksitler; sıra listedeki yeridir. */
+const changedLines = (before, after) => {
+  const [old, now] = [before?.instalments ?? [], after.instalments ?? []];
+  return Array.from({ length: Math.max(old.length, now.length) }, (_, index) => index)
+    .map((index) => [index + 1, lineText(old[index]), lineText(now[index])])
+    .filter(([, from, to]) => from !== to);
+};
 
 const text = (value, format = String) => (value === null || value === undefined ? 'boş' : format(value));
 
@@ -65,6 +80,12 @@ export default function EntryHistory({ entryId }) {
                 </div>
               )
             )}
+          {after &&
+            changedLines(before, after).map(([seq, from, to]) => (
+              <div key={seq}>
+                {seq}. taksit: {from} → {to}
+              </div>
+            ))}
           {reason && <div>Sebep: {reason}</div>}
         </li>
       ))}

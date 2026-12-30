@@ -18,6 +18,7 @@ import jakarta.persistence.Version;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.OptimisticLock;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -69,12 +70,33 @@ public class LedgerEntry {
     @JoinColumn(name = "bank_id")
     private Bank bank;
 
+    /** Virmanda paranın girdiği banka. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "counter_bank_id")
+    private Bank counterBank;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "category_id")
     private ExpenseCategory category;
 
     @Column(length = 300)
     private String description;
+
+    /** Satışın ve planın müşterisi. Tahsilatta boştur; orada plandan okunur. */
+    @Column(name = "customer_name", length = 120)
+    private String customerName;
+
+    @Column(name = "customer_phone", length = 20)
+    private String customerPhone;
+
+    /** Kartta bankanın kesmesi beklenen tutar; girilmediyse boş. Hiçbir toplama girmez. */
+    @Column(name = "expected_commission", precision = 14, scale = 2)
+    private BigDecimal expectedCommission;
+
+    /** Taksit tahsilatının planı: taksitli satış ya da devreden taksit. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "plan_id")
+    private LedgerEntry plan;
 
     @Column(name = "search_text", columnDefinition = "TEXT")
     private String searchText;
@@ -118,7 +140,22 @@ public class LedgerEntry {
     @Column(name = "cancel_reason", length = 300)
     private String cancelReason;
 
+    /** Kontrol işareti kaydı değiştirmez; sürümü de artırmaz. */
+    @OptimisticLock(excluded = true)
+    @Column(name = "checked_at")
+    private LocalDateTime checkedAt;
+
+    @OptimisticLock(excluded = true)
+    @Column(name = "checked_by", length = 100)
+    private String checkedBy;
+
     @Version
     @Column(nullable = false)
     private Long version;
+
+    /** Taksitleri olan ve tahsilatların bağlandığı hareket: taksitli satış ya da devreden taksit. */
+    public boolean isInstalmentPlan() {
+        return type == LedgerEntryType.OPENING_INSTALMENT
+                || type == LedgerEntryType.SALE && method == LedgerPaymentMethod.INSTALMENT;
+    }
 }

@@ -22,6 +22,15 @@ public interface LedgerEntryAggregates {
     /** Kaydı girenlerin adları, yinelenmeden ve ada göre. */
     List<String> findCreators(Specification<LedgerEntry> specification);
 
+    /** Uyan hareket yoksa sıfır. */
+    BigDecimal sumAmount(Specification<LedgerEntry> specification);
+
+    /** Hareketlerdeki müşteriler, yinelenmeden ve en son yazılan başta. */
+    List<Customer> findCustomers(Specification<LedgerEntry> specification, int limit);
+
+    record Customer(String name, String phone) {
+    }
+
     record TypeSum(LedgerEntryType type, LedgerPaymentMethod method, BigDecimal amount, BigDecimal commission) {
     }
 

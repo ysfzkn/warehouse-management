@@ -113,12 +113,12 @@ class LedgerQueryServiceTest extends LedgerTestBase {
     void commissionCountsOnceAsExpense() {
         SettlementDto settled = settle(SettlementRequests.of(cardSale(kasa, "10000")).net("9800"));
 
-        assertThat(totals(LedgerFilters.all())).isEqualTo(new LedgerTotalsDto(money("10000"), money("0"),
+        assertThat(totals(LedgerFilters.all())).isEqualTo(withoutInstalments(money("10000"), money("0"),
                 money("10000"), money("0"), money("200"), money("200"), money("9800"), money("9800")));
 
         undo(settled);
 
-        assertThat(totals(LedgerFilters.all())).isEqualTo(new LedgerTotalsDto(money("10000"), money("0"),
+        assertThat(totals(LedgerFilters.all())).isEqualTo(withoutInstalments(money("10000"), money("0"),
                 money("10000"), money("0"), money("0"), money("0"), money("10000"), money("0")));
         assertThat(queryService.expenseSummary(null, null, null))
                 .isEqualTo(new ExpenseSummaryDto(money("0"), List.of()));
@@ -131,7 +131,7 @@ class LedgerQueryServiceTest extends LedgerTestBase {
         create(sale(kasa, TRANSFER).bank(bank.getId()).amount("30"));
         create(expense("5"));
 
-        assertThat(totals(LedgerFilters.all())).isEqualTo(new LedgerTotalsDto(money("60.50"), money("10"),
+        assertThat(totals(LedgerFilters.all())).isEqualTo(withoutInstalments(money("60.50"), money("10"),
                 money("20.50"), money("30"), money("5"), money("0"), money("55.50"), money("0")));
     }
 
@@ -676,7 +676,7 @@ class LedgerQueryServiceTest extends LedgerTestBase {
     private void assertSeesOnlyTheSale(LedgerEntryDto sale, String amount) {
         PagedResponse<LedgerEntryDto> page = list(LedgerFilters.all().withCancelled());
         assertThat(page.getContent()).extracting(LedgerEntryDto::id).containsExactly(sale.id());
-        assertThat(totalsOf(page)).isEqualTo(new LedgerTotalsDto(money(amount), money("0"), money(amount),
+        assertThat(totalsOf(page)).isEqualTo(withoutInstalments(money(amount), money("0"), money(amount),
                 money("0"), money("0"), money("0"), money(amount), money("0")));
         assertThat(queryService.day(TODAY, null).totals()).isEqualTo(totalsOf(page));
         assertThat(queryService.day(TODAY, null).transfers()).isEmpty();
@@ -721,6 +721,14 @@ class LedgerQueryServiceTest extends LedgerTestBase {
 
     private static LedgerTotalsDto totalsOf(PagedResponse<LedgerEntryDto> page) {
         return (LedgerTotalsDto) page.getMetadata().get("totals");
+    }
+
+    /** Taksitli satışı ve tahsilatı olmayan defterin toplamları. */
+    private static LedgerTotalsDto withoutInstalments(BigDecimal sales, BigDecimal cash, BigDecimal card,
+                                                      BigDecimal transfer, BigDecimal expenses, BigDecimal commission,
+                                                      BigDecimal net, BigDecimal settled) {
+        return new LedgerTotalsDto(sales, cash, card, transfer, expenses, commission, net, settled,
+                money("0"), money("0"), money("0"), money("0"), money("0"));
     }
 
     private DayViewDto.RegisterDayDto registerDay(LocalDate date) {

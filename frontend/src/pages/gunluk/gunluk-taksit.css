@@ -1,0 +1,223 @@
+/* Günlük: Taksitler ekranı ve pencereleri. Ortak parçalar gunluk.css'tedir. */
+
+.taksit-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: var(--font-bold);
+}
+
+.taksit-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 340px);
+  align-items: end;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-4);
+}
+
+/* ── Plan listesi: geniş ekranda sütunlar hizalı, telefonda kart ── */
+.taksit-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(130px, 1.2fr) minmax(150px, 1.5fr) 130px 110px;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+  padding: 12px 0;
+  border-bottom: 1px solid var(--color-gray-100);
+}
+
+.taksit-list li:last-child {
+  border-bottom: 0;
+}
+
+.taksit-who {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gunluk .taksit-who .gunluk-cell-btn {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.taksit-remaining,
+.taksit-action {
+  text-align: right;
+}
+
+.taksit-progress {
+  font-size: 14px;
+}
+
+.taksit-bar {
+  height: 6px;
+  margin-top: 5px;
+  border-radius: 3px;
+  background: var(--color-gray-200);
+  overflow: hidden;
+}
+
+.taksit-bar > div {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--color-success);
+}
+
+/* ── Plan penceresi ── */
+.taksit-head {
+  display: grid;
+  gap: var(--sp-3);
+  justify-items: start;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+
+.taksit-head > .taksit-progress,
+.taksit-head > .gunluk-lines {
+  width: 100%;
+}
+
+.gunluk :is(.taksit-schedule, .taksit-rows) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.taksit-schedule li {
+  gap: 4px 10px;
+}
+
+/* Telefonda durum ve tutar aynı satırda kalsın. */
+.taksit-schedule li > :first-child {
+  flex-basis: 100px;
+}
+
+.gunluk-row.taksit-collection {
+  grid-template-columns: 92px minmax(0, 1fr) auto;
+}
+
+.gunluk .taksit-entry {
+  padding-inline: 0;
+}
+
+/* ── Tahsilat penceresi ── */
+.taksit-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 12px 14px;
+  border: 1px solid var(--color-gray-200);
+  border-radius: 10px;
+}
+
+.taksit-left {
+  font-size: 16px;
+}
+
+.taksit-choices li {
+  border-bottom: 1px solid var(--color-gray-100);
+}
+
+.taksit-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 4px;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.taksit-choice:hover {
+  background: var(--color-gray-50);
+}
+
+.taksit-choice:focus-visible {
+  outline: 3px solid var(--color-primary-500);
+  outline-offset: -3px;
+}
+
+.taksit-choice .gunluk-right {
+  text-align: right;
+}
+
+/* ── Plan düzenleme ── */
+.taksit-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+}
+
+.taksit-pair,
+.taksit-rows li {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--sp-3);
+}
+
+ol.taksit-rows {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.taksit-rows .taksit-paid-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  color: var(--text-secondary);
+}
+
+.taksit-total {
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--color-gray-200);
+}
+
+/* Ortak özet şeridi dört sütundur, burada üç tutar var. */
+@media (min-width: 761px) {
+  .gunluk-sum.taksit-sum {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .taksit-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .taksit-list li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    padding: 14px 0;
+  }
+
+  .taksit-list .taksit-progress {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .taksit-remaining {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: start;
+  }
+
+  .gunluk .taksit-who .gunluk-cell-btn {
+    min-height: 44px;
+  }
+}
+
+/* Ortak telefon kuralı gün satırını iki sütuna indirir; yukarıdaki üç sütun onu ezmesin. */
+@media (max-width: 480px) {
+  .gunluk-row.taksit-collection {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .taksit-collection > :last-child {
+    text-align: right;
+  }
+}

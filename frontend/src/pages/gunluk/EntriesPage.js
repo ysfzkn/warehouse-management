@@ -4,11 +4,13 @@ import EntryTable from '../../components/gunluk/EntryTable';
 import LedgerFilters from '../../components/gunluk/LedgerFilters';
 import ReadResults from '../../components/gunluk/ReadResults';
 import StoreSelect from '../../components/gunluk/StoreSelect';
+import { useEntryChecks } from '../../hooks/useEntryChecks';
 import { useEntryList } from '../../hooks/useEntryList';
 import { useLedgerAddress } from '../../hooks/useLedgerAddress';
 import { useLedgerWindow } from '../../hooks/useLedgerWindow';
 import { useRefocus } from '../../hooks/useRefocus';
 import { isReversedRange } from '../../utils/date';
+import { IN_TONE, OUT_TONE, outgoingTRY, SALE_TONE } from '../../utils/ledgerTones';
 import { formatTRY } from '../../utils/money';
 
 /** Bu seçimle ödeme aranınca liste hep boştur; sebebi boş listede de yazar. */
@@ -31,16 +33,21 @@ function Totals({ count, totals, filters }) {
           {count} hareket{includeCancelled && ' (iptaller dahil)'}
         </li>
         <li>
-          Satış <b className="gunluk-num gunluk-in">{formatTRY(totals.sales)}</b>
+          Satış <b className={`gunluk-num ${SALE_TONE}`}>{formatTRY(totals.sales)}</b>
         </li>
+        {totals.collections > 0 && (
+          <li>
+            Taksit tahsilatı <b className={`gunluk-num ${IN_TONE}`}>{formatTRY(totals.collections)}</b>
+          </li>
+        )}
         <li>
-          Gider <b className="gunluk-num gunluk-out">{formatTRY(totals.expenses)}</b>
+          Gider <b className={`gunluk-num ${OUT_TONE}`}>{outgoingTRY(totals.expenses)}</b>
           {totals.commission > 0 && (
             <span className="gunluk-muted"> ({formatTRY(totals.commission)} banka kesintisi dahil)</span>
           )}
         </li>
         <li>
-          Bankadan yatan <b className="gunluk-num">{formatTRY(totals.settled)}</b>
+          Bankadan yatan <b className={`gunluk-num ${IN_TONE}`}>{formatTRY(totals.settled)}</b>
         </li>
       </ul>
       {includeCancelled && <p className="gunluk-muted">İptal edilen hareketler toplamlara girmez.</p>}
@@ -76,6 +83,11 @@ export default function EntriesPage() {
     await list.reload();
     refocus();
   };
+  const { apply, check } = useEntryChecks({
+    source: list.data,
+    refreshing: list.refreshing,
+    reload: list.reload,
+  });
   const { openEntry, element: openWindow } = useLedgerWindow(reload);
   const branchId = filters.branchId ?? null;
 
@@ -101,7 +113,12 @@ export default function EntriesPage() {
               totalElements > 0 ? (
                 <>
                   <Totals count={totalElements} totals={metadata.totals} filters={filters} />
-                  <EntryTable entries={content} branchId={branchId} onOpen={openEntry} />
+                  <EntryTable
+                    entries={content.map(apply)}
+                    branchId={branchId}
+                    onOpen={openEntry}
+                    onCheck={(entry, checked) => check([entry], checked)}
+                  />
                 </>
               ) : (
                 <>

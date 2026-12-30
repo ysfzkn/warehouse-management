@@ -3,14 +3,23 @@ import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { formatShortDayTr } from '../../utils/date';
 import { entryTexts, timeOf } from '../../utils/ledgerEntryTexts';
 import { registerNames, storeToName } from '../../utils/ledgerRegisters';
-import { formatTRY } from '../../utils/money';
+import { signedTRY, toneOf } from '../../utils/ledgerTones';
 import BankTag from './BankTag';
+import CheckMark from './CheckMark';
 
 /** Defterin bir satırı, her tür için. onOpen(entry) kaydın penceresini açar; onOpen verilmeyen
  * satır tıklanmaz. disabled: başka pencere açılırken beklesin.
  * branchId: ekranda tek mağaza varsa o; yoksa kasalar mağazasıyla yazılır.
- * withDay: listede birden çok gün var; saat yerine gün yazar. */
-export default function EntryRow({ entry, onOpen, disabled = false, branchId = null, withDay = false }) {
+ * withDay: listede birden çok gün var; saat yerine gün yazar.
+ * onCheck(entry, checked): verilirse satırın başında "kontrol edildi" işareti durur. */
+export default function EntryRow({
+  entry,
+  onOpen,
+  onCheck,
+  disabled = false,
+  branchId = null,
+  withDay = false,
+}) {
   const { me, setup } = useLedgerSetup();
   const [title, detail] = entryTexts(entry, {
     ...registerNames(entry, { setup, branchId }),
@@ -25,13 +34,21 @@ export default function EntryRow({ entry, onOpen, disabled = false, branchId = n
       <span>
         <b>{title}</b> <span className="gunluk-muted">{detail}</span> <BankTag entry={entry} />
       </span>{' '}
-      <b className="gunluk-num">{formatTRY(entry.amount)}</b>
+      <b className={`gunluk-num ${toneOf(entry.type)}`.trim()}>{signedTRY(entry)}</b>
     </>
   );
-  if (!onOpen) return <div className={className}>{content}</div>;
-  return (
+  const row = onOpen ? (
     <button type="button" className={className} disabled={disabled} onClick={() => onOpen(entry)}>
       {content}
     </button>
+  ) : (
+    <div className={className}>{content}</div>
+  );
+  if (!onCheck) return row;
+  return (
+    <div className="gunluk-checked-row">
+      <CheckMark entry={entry} name={`${title}, ${signedTRY(entry)}`} onCheck={onCheck} />
+      {row}
+    </div>
   );
 }

@@ -5,12 +5,16 @@ import com.warehouse.entity.ledger.LedgerEntry;
 import com.warehouse.enums.ledger.LedgerEntryType;
 import com.warehouse.enums.ledger.LedgerLevel;
 import com.warehouse.exception.ErrorCode;
+import com.warehouse.repository.ledger.LedgerEntryRepository;
+import com.warehouse.repository.ledger.LedgerEntryRepository.SettlementBranch;
 import com.warehouse.util.CurrentUser;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -26,6 +30,10 @@ public class LedgerEntryLocks {
 
     private static final String CANCELLED = "Bu kayıt iptal edilmiş.";
     private static final String SETTLED = "Bu satışın parası bankadan yatmış. Önce banka ödemesini geri alın.";
+    private static final String COLLECTION_SETTLED =
+            "Bu tahsilatın parası bankadan yatmış. Önce banka ödemesini geri alın.";
+    private static final String PLAN_HIDDEN =
+            "Bu tahsilatın taksit planı, görme yetkiniz olmayan bir mağazada. Yöneticinize başvurun.";
     private static final String DAY_CLOSED = "Bu kasanın günü kapalı. Önce günü yeniden açın.";
     private static final String SYSTEM_ENTRY = "Bu kayıt buradan değiştirilemez.";
     private static final String NOT_ALLOWED = "Bu kaydı düzeltme yetkiniz yok.";
@@ -36,11 +44,14 @@ public class LedgerEntryLocks {
     private final LedgerAccess access;
     private final CashBalanceService cashBalance;
     private final LedgerClock clock;
+    private final LedgerEntryRepository entryRepository;
 
-    public LedgerEntryLocks(LedgerAccess access, CashBalanceService cashBalance, LedgerClock clock) {
+    public LedgerEntryLocks(LedgerAccess access, CashBalanceService cashBalance, LedgerClock clock,
+                            LedgerEntryRepository entryRepository) {
         this.access = access;
         this.cashBalance = cashBalance;
         this.clock = clock;
+        this.entryRepository = entryRepository;
     }
 
     /**
@@ -52,7 +63,8 @@ public class LedgerEntryLocks {
                 .flatMap(entry -> registersOf(entry).stream())
                 .map(CashRegister::getId)
                 .collect(Collectors.toSet());
-        return new Facts(access.levels(), cashBalance.lockedThrough(registerIds));
+        return new Facts(access.isAdmin(), access.levels(), cashBalance.lockedThrough(registerIds),
+                settledBranches(entries));
     }
 
     /**
@@ -64,7 +76,8 @@ public class LedgerEntryLocks {
             return Optional.of(new Lock(ErrorCode.INVALID_VALUE, CANCELLED));
         }
         if (entry.getSettlement() != null) {
-            return Optional.of(new Lock(ErrorCode.LEDGER_ALREADY_SETTLED, SETTLED));
+            return Optional.of(new Lock(ErrorCode.LEDGER_ALREADY_SETTLED,
+                    entry.getType() == LedgerEntryType.INSTALMENT_COLLECTION ? COLLECTION_SETTLED : SETTLED));
         }
         if (registersOf(entry).stream()
                 .anyMatch(register -> CashBalanceService.isLocked(
@@ -74,8 +87,48 @@ public class LedgerEntryLocks {
         if (SYSTEM_TYPES.contains(entry.getType())) {
             return Optional.of(new Lock(ErrorCode.INVALID_VALUE, SYSTEM_ENTRY));
         }
+        if (!seesPlanOf(entry, facts)) {
+            return Optional.of(new Lock(ErrorCode.UNAUTHORIZED_ACTION, PLAN_HIDDEN));
+        }
         return mayChange(entry, facts.levels()) ? Optional.empty()
                 : Optional.of(new Lock(ErrorCode.UNAUTHORIZED_ACTION, NOT_ALLOWED));
+    }
+
+    /**
+     * Kişi hareketin bütün mağazalarını yönetiyor mu; aktarımda iki yana, banka ödemesinde
+     * kapattığı kayıtlara bakılır. Mağazası olmayan hareketi yalnızca yönetici yönetir.
+     */
+    boolean managesEveryBranch(LedgerEntry entry, Facts facts) {
+        if (facts.admin()) {
+            return true;
+        }
+        Collection<Long> branches = entry.getType() == LedgerEntryType.BANK_SETTLEMENT
+                ? facts.settledBranches().getOrDefault(entry.getId(), Set.of())
+                : registersOf(entry).stream().map(register -> register.getBranch().getId()).toList();
+        return !branches.isEmpty()
+                && branches.stream().allMatch(branch -> branch != null
+                        && facts.levels().get(branch) == LedgerLevel.MANAGE);
+    }
+
+    /** Tahsilat başka mağazanın planından olabilir; plan görünmüyorsa müşterisi de verilmez. */
+    static boolean seesPlanOf(LedgerEntry entry, Facts facts) {
+        return entry.getPlan() == null
+                || facts.levels().containsKey(entry.getPlan().getRegister().getBranch().getId());
+    }
+
+    /** Yönetici için gerekmez; ötekilerde yalnızca listede banka ödemesi varsa sorulur. */
+    private Map<Long, Set<Long>> settledBranches(List<LedgerEntry> entries) {
+        Set<Long> settlements = access.isAdmin() ? Set.of() : entries.stream()
+                .filter(entry -> entry.getType() == LedgerEntryType.BANK_SETTLEMENT)
+                .map(LedgerEntry::getId)
+                .collect(Collectors.toSet());
+        if (settlements.isEmpty()) {
+            return Map.of();
+        }
+        // Mağazası olmayan kayıt (devreden alacak) boş kimlikle durur; onu yalnızca yönetici yönetir.
+        return entryRepository.findSettlementBranches(settlements).stream()
+                .collect(Collectors.groupingBy(SettlementBranch::getSettlementId,
+                        Collectors.mapping(SettlementBranch::getBranchId, Collectors.toCollection(HashSet::new))));
     }
 
     /** Kaydın dokunduğu kasalar: hiç, bir ya da aktarımda iki. */
@@ -85,18 +138,22 @@ public class LedgerEntryLocks {
 
     /**
      * Yönetme yetkisi olmayan kişi yalnızca bugün kendi girdiği, bugünün tarihini taşıyan kaydı
-     * değiştirir. Aktarımda iki mağazaya da bakılır.
+     * değiştirir. Aktarımda iki mağazaya da bakılır; mağazası olmayanı yalnızca yönetici, devreden
+     * taksidi yalnızca mağazayı yöneten değiştirir.
      */
     private boolean mayChange(LedgerEntry entry, Map<Long, LedgerLevel> levels) {
         if (access.isAdmin()) {
             return true;
         }
-        if (entry.getType() == LedgerEntryType.OPENING_RECEIVABLE) {
+        if (registersOf(entry).isEmpty()) {
             return false;
         }
         List<CashRegister> registers = registersOf(entry);
         if (registers.stream().allMatch(register -> covers(levels, register, LedgerLevel.MANAGE))) {
             return true;
+        }
+        if (entry.getType() == LedgerEntryType.OPENING_INSTALMENT) {
+            return false;
         }
         LocalDate today = clock.today();
         return entry.getCreatedBy().equals(CurrentUser.usernameOrSystem())
@@ -114,9 +171,12 @@ public class LedgerEntryLocks {
     }
 
     /**
+     * @param admin         isteyen kişi yönetici
      * @param levels        isteyen kişinin gördüğü mağazalar ve seviyesi
      * @param lockedThrough kasaların en son kapanış günü; hiç kapanmamış kasa yoktur
+     * @param settledBranches banka ödemesinin kapattığı kayıtların mağazaları; yöneticide boş
      */
-    record Facts(Map<Long, LedgerLevel> levels, Map<Long, LocalDate> lockedThrough) {
+    record Facts(boolean admin, Map<Long, LedgerLevel> levels, Map<Long, LocalDate> lockedThrough,
+                 Map<Long, Set<Long>> settledBranches) {
     }
 }

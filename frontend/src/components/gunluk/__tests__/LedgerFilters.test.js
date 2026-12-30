@@ -95,11 +95,14 @@ describe('seçimler', () => {
     expect(last()).toEqual({ q: 'masa' });
   });
 
-  test('iptal edilenleri göster açılıp kapanır', async () => {
+  test.each([
+    ['İptal edilenleri göster', 'includeCancelled'],
+    ['Yalnızca kontrol edilmemişler', 'unchecked'],
+  ])('%s açılıp kapanır', async (label, name) => {
     await show();
-    fireEvent.click(field('İptal edilenleri göster'));
-    expect(last()).toEqual({ includeCancelled: true });
-    fireEvent.click(field('İptal edilenleri göster'));
+    fireEvent.click(field(label));
+    expect(last()).toEqual({ [name]: true });
+    fireEvent.click(field(label));
     expect(last()).toEqual({});
   });
 
