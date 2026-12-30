@@ -1,5 +1,5 @@
 import { netOf } from './ledgerCommission';
-import { methodName } from './ledgerMethods';
+import { ALL_METHODS } from './ledgerMethods';
 import { formatTRY } from './money';
 
 /** Hareketlerin listelerde görünen yazıları. */
@@ -27,10 +27,10 @@ const joined = (...parts) => parts.filter(Boolean).join(' · ');
 /** "Satış" ya da gider türüyle "Gider · Kira" */
 export const typeText = ({ type, categoryName }) => joined(TYPE_NAMES[type], categoryName);
 
-const paidWith = (entry, { register, store }) => {
-  if (entry.method === 'CASH') return `${methodName(entry)}, ${register}`;
+const paidWith = ({ method, bankName }, { register, store }) => {
+  if (method === 'CASH') return `${ALL_METHODS.CASH}, ${register}`;
   // Taksitli satışta para henüz bir yere girmemiştir.
-  return joined([methodName(entry), entry.bankName].filter(Boolean).join(', '), store);
+  return joined([ALL_METHODS[method], bankName].filter(Boolean).join(', '), store);
 };
 
 /** "Kesinti ₺200,00 · Net ₺9.800,00"; kesinti girilmemişse ya da sıfırsa boş. */

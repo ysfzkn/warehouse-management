@@ -95,8 +95,8 @@ export default function CloseDayModal({ register, date, onSaved, onClose, onRelo
         {resultOf(expected, counted)}
       </p>
       <p className="gunluk-muted">
-        Kapanınca bu güne ve öncesine bu kasadan yeni nakit kayıt ve taksitli satış girilmez. Kart ve havale
-        girilir.
+        Kapanınca bu güne ve öncesine bu kasadan yeni nakit kayıt ve taksitli satış girilmez. Kart, havale ve
+        bankadan ödenen girilir.
       </p>
     </LedgerModal>
   );

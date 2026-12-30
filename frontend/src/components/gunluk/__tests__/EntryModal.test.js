@@ -248,11 +248,36 @@ describe('yeni kayıt', () => {
     ['SALE', 'Havale', 'Seçtiğiniz bankadaki hesaba geçmiş sayılır.'],
     ['EXPENSE', 'Kasadan nakit', 'Seçtiğiniz kasadaki nakitten düşer.'],
     ['EXPENSE', 'Kredi kartı', 'Kartla ödenir; kart borcu ayrıca “Ödeme yap” ile girilir.'],
-    ['EXPENSE', 'Bankadan ödenen', 'Seçtiğiniz bankadaki hesaptan düşer.'],
+    ['EXPENSE', 'Havale', 'Seçtiğiniz bankadaki hesaptan düşer.'],
+    ['EXPENSE', 'Bankadan ödenen', 'Senet, otomatik ödeme gibi. Seçtiğiniz bankadaki hesaptan düşer.'],
   ])('%s, %s: etkisi yazılır', async (type, method, hint) => {
     await show({ type });
     pick(method);
     expect(screen.getByText(hint)).toBeInTheDocument();
+  });
+
+  test('bankadan ödenen yalnızca giderde, havalenin yanında durur', async () => {
+    await show({ type: 'EXPENSE' });
+    expect(choices('Nereden ödendi')).toEqual(['Kasadan nakit', 'Kredi kartı', 'Havale', 'Bankadan ödenen']);
+  });
+
+  test('satışta bankadan ödenen sunulmaz', async () => {
+    await show({ type: 'SALE' });
+    expect(choices('Nasıl ödendi')).toEqual(['Nakit', 'Kredi kartı', 'Havale', 'Taksitli']);
+  });
+
+  test('bankadan ödenen gider bankası ve mağazasıyla, kasasız gönderilir', async () => {
+    await show({ type: 'EXPENSE', branchId: 2 });
+    write('Tutar (₺)', '640');
+    pick('Kira');
+    pick('Bankadan ödenen');
+    expect(screen.queryByLabelText(REGISTER)).not.toBeInTheDocument();
+    await press('Kaydet');
+    expect(screen.getByText('Bankayı seçin.')).toBeInTheDocument();
+    pick('Ziraat Bankası');
+    await press('Kaydet');
+    expect(sent()).toEqual([expect.objectContaining({ method: 'BANK', bankId: 5, branchId: 2 })]);
+    expect(sent()[0]).not.toHaveProperty('registerId');
   });
 
   test('gider türü sorulur, pasif tür seçilemez, türsüz kaydedilmez', async () => {
@@ -665,5 +690,5 @@ test('etiketler ve hatalar seçim kutularına bağlıdır', async () => {
   await show({ type: 'EXPENSE', branchId: 2 });
   await press('Kaydet');
   expect(group('Ne için')).toHaveAccessibleDescription('Giderin ne için olduğunu seçin.');
-  expect(within(group('Nereden ödendi')).getAllByRole('radio')).toHaveLength(3);
+  expect(within(group('Nereden ödendi')).getAllByRole('radio')).toHaveLength(4);
 });

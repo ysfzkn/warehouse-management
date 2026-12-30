@@ -60,6 +60,7 @@ const KINDS = {
       CASH: 'Seçtiğiniz kasadaki nakitten düşer.',
       CARD: 'Kartla ödenir; kart borcu ayrıca “Ödeme yap” ile girilir.',
       TRANSFER: 'Seçtiğiniz bankadaki hesaptan düşer.',
+      BANK: 'Senet, otomatik ödeme gibi. Seçtiğiniz bankadaki hesaptan düşer.',
     },
     cancelled: {
       CASH: 'gider toplamından düşer, kasadaki nakde geri eklenir.',
@@ -89,7 +90,7 @@ const newForm = ({ method, bankId }) => ({
   ...NEW_PLAN,
 });
 
-const needsBank = ({ method }) => method === 'CARD' || method === 'TRANSFER';
+const needsBank = ({ method }) => ['CARD', 'TRANSFER', 'BANK'].includes(method);
 
 /** Ekranda olmayan alanın önceki seçimi gönderilmez; sunucu kullanılmayan alanı reddeder. */
 const readPayment = (form) => ({
@@ -188,7 +189,7 @@ export default function EntryModal({
   const kind = KINDS[type];
   const data = useLedgerSetup();
   // Kasaların günü kapandıysa pencere, girilemeyecek nakitle açılmasın.
-  const cashless = isExpense ? 'TRANSFER' : 'CARD';
+  const cashless = isExpense ? 'BANK' : 'CARD';
   const method = openRegisters({ ...data, date, branchId, closedDay }).length ? 'CASH' : cashless;
   const entryWindow = useRegisterEntry({
     type,

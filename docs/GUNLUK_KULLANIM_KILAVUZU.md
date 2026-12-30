@@ -42,7 +42,7 @@ Yönetici her mağazada yetkilidir, bu yüzden tabloda yer almaz. Mağaza, banka
 - **Müşteri adı soyadı ve telefon** isteğe bağlıdır, yalnızca taksitlide ad zorunludur. Daha önce yazdığınız müşteriler siz yazarken önerilir. Yöneticiye sistemde kayıtlı müşteriler de önerilir; seçince telefonu da dolar.
 - Müşteri yarısını nakit, yarısını kartla ödediyse iki ayrı satış girin.
 
-**Gider girmek için** "Gider ekle"ye basın. Tutarı yazın, ne için olduğunu (kira, yemek, fatura gibi) ve nereden ödendiğini seçin. "Kasadan nakit" seçerseniz kasadaki para azalır. Hesaptan havaleyle, otomatik ödemeyle ya da senet için ödediyseniz "Bankadan ödenen"i seçip bankayı işaretleyin. Kartla ya da banka hesabından ödenen giderin kasayla ilgisi yoktur; kasa sorulmaz.
+**Gider girmek için** "Gider ekle"ye basın. Tutarı yazın, ne için olduğunu (kira, yemek, fatura gibi) ve nereden ödendiğini seçin. "Kasadan nakit" seçerseniz kasadaki para azalır. Havaleyle ödediyseniz "Havale"yi; senet, fatura ya da otomatik ödeme gibi hesaptan çıkan başka bir ödemeyse "Bankadan ödenen"i seçip bankayı işaretleyin. İkisi de seçtiğiniz bankadaki hesaptan düşer. Kartla ya da banka hesabından ödenen giderin kasayla ilgisi yoktur; kasa sorulmaz.
 
 **Kasadaki parayla ilgili diğer işler** "Kasalar" bölümünde, her kasanın yanındadır. Hiçbiri satış ya da gider sayılmaz.
 - **Para koy:** Örneğin para üstü için kasaya para koyduğunuzda. Açıklama zorunludur.
@@ -110,7 +110,7 @@ Bu işlemler için ödemenin içindeki bütün satışların mağazalarında "Y�
 
 Fark varsa "Kasa farkı" olarak ayrıca yazılır, satışa ya da gidere eklenmez. Ertesi gün saydığınız tutardan başlar.
 
-Kapanan güne ve öncesine o kasadan yeni nakit kayıt ve taksitli satış girilmez; kart ve havale girilir. Kapalı gündeki eski bir kaydı mağazayı yöneten kişi günü açmadan düzeltebilir ya da silebilir: saydığınız para değişmez, olması gereken tutar ve kasa farkı yeniden hesaplanır.
+Kapanan güne ve öncesine o kasadan yeni nakit kayıt ve taksitli satış girilmez; kart, havale ve bankadan ödenen girilir. Kapalı gündeki eski bir kaydı mağazayı yöneten kişi günü açmadan düzeltebilir ya da silebilir: saydığınız para değişmez, olması gereken tutar ve kasa farkı yeniden hesaplanır.
 
 Yeni nakit kayıt ya da taksitli satış eklemek ya da yeniden saymak için "Günü aç"a basıp sebebini yazın. Yalnızca en son kapanan gün açılabilir. Açınca kasa farkı da kalkar; sonra yeniden sayıp kapatın.
 

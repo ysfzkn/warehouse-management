@@ -23,6 +23,6 @@ test.each([
   const setup = { branches: [{ id: 1, name: 'Merkez', active: true, level: 'MANAGE', registers }] };
   const me = { admin: false, today: '2026-12-28' };
   expect(whyCannotAdd({ me, setup, date }).text).toBe(
-    `${text} Kart ve havale girebilirsiniz; nakit için önce günü açmak gerekir.`
+    `${text} Kart, havale ve bankadan ödenen girebilirsiniz; nakit için önce günü açmak gerekir.`
   );
 });

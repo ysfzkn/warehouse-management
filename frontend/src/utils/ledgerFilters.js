@@ -1,6 +1,6 @@
 import { isRealDay } from './date';
 import { TYPE_NAMES } from './ledgerEntryTexts';
-import { SALE_METHODS } from './ledgerMethods';
+import { ALL_METHODS } from './ledgerMethods';
 import { managedBranches } from './ledgerRegisters';
 
 /**
@@ -35,7 +35,7 @@ export const readFilters = (params, { me, setup }) => {
     branchId,
     registerId: idIn(registers, read('registerId')),
     type: oneOf(typesFor(me), read('type')),
-    method: oneOf(Object.keys(SALE_METHODS), read('method')),
+    method: oneOf(Object.keys(ALL_METHODS), read('method')),
     bankId: idIn(setup.banks, read('bankId')),
     categoryId: idIn(setup.categories, read('categoryId')),
     createdBy: read('createdBy'),

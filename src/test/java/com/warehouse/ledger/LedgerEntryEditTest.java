@@ -11,6 +11,7 @@ import com.warehouse.entity.ledger.DayClosing;
 import com.warehouse.entity.ledger.ExpenseCategory;
 import com.warehouse.entity.ledger.LedgerEntry;
 import com.warehouse.enums.ledger.LedgerEntryType;
+import com.warehouse.enums.ledger.LedgerPaymentMethod;
 import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.repository.ledger.BankRepository;
 import com.warehouse.repository.ledger.DayClosingRepository;
@@ -22,6 +23,7 @@ import com.warehouse.service.ledger.LedgerEntryService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -517,10 +519,11 @@ class LedgerEntryEditTest extends LedgerTestBase {
         assertRejected(() -> update(old.getId(), old.getVersion(), cashSale("100")), INVALID_VALUE);
     }
 
-    @Test
-    void anOldCardSaleIsNotTheFirstDayOfItsRegister() {
-        LedgerEntry old = stored(SALE, kasa, YESTERDAY, "admin");
-        old.setMethod(CARD);
+    @ParameterizedTest
+    @CsvSource({"SALE,CARD", "EXPENSE,TRANSFER", "EXPENSE,BANK"})
+    void anOldBankPaymentIsNotTheFirstDayOfItsRegister(LedgerEntryType type, LedgerPaymentMethod method) {
+        LedgerEntry old = stored(type, kasa, YESTERDAY, "admin");
+        old.setMethod(method);
         old.setBank(bank);
         ledgerEntryRepository.saveAndFlush(old);
         assertThat(ledgerEntryRepository.findFirstDateOfRegister(kasa.getId())).isEmpty();

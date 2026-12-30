@@ -159,13 +159,13 @@ public class LedgerEntry {
     private Long version;
 
     /**
-     * Kasa yalnızca nakdi değiştiren harekette ve taksitli satışta sorulur. Kart ve havale bankadan
+     * Kasa yalnızca nakdi değiştiren harekette ve taksitli satışta sorulur. Ötekiler bankadan
      * geçer; kasayla ve kasanın gün kapanışıyla ilgisi yoktur.
      */
     public static boolean usesRegister(LedgerEntryType type, LedgerPaymentMethod method) {
         return switch (type) {
             case BANK_IN, BANK_OUT, BANK_TRANSFER, BANK_SETTLEMENT, OPENING_RECEIVABLE -> false;
-            default -> method != LedgerPaymentMethod.CARD && method != LedgerPaymentMethod.TRANSFER;
+            default -> method == null || !method.isThroughBank();
         };
     }
 

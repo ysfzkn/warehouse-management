@@ -35,11 +35,11 @@ export const writableRegisters = ({ me, setup, date, branchId }) =>
   );
 
 /**
- * Hareket kasadan mı geçiyor. Kart ve havale bankadan geçer: kasa sorulmaz, kasanın gün kapanışı da
+ * Hareket kasadan mı geçiyor. Kart, havale ve bankadan ödenen bankadan geçer: kasa sorulmaz, kasanın gün kapanışı da
  * onları kilitlemez. Sunucudaki kuralla (LedgerEntry.usesRegister) aynıdır.
  */
 export const usesRegister = (type, method) =>
-  !['BANK_IN', 'BANK_OUT'].includes(type) && !['CARD', 'TRANSFER'].includes(method);
+  !['BANK_IN', 'BANK_OUT'].includes(type) && !['CARD', 'TRANSFER', 'BANK'].includes(method);
 
 /** Kişinin o güne kasasız kayıt (kart, havale, hesap hareketi) girebileceği mağazalar. */
 export const writableStores = ({ me, setup, date, branchId }) =>
@@ -160,7 +160,7 @@ export const whyCannotAdd = ({ me, setup, date, branchId }) => {
     return { text: 'Geçmiş güne yalnızca mağazayı yöneten kişi kayıt ekler.' };
   }
 
-  const cashless = 'Kart ve havale girebilirsiniz; nakit için';
+  const cashless = 'Kart, havale ve bankadan ödenen girebilirsiniz; nakit için';
   const registers = allRegisters({ me, setup }).filter(
     (register) => register.active && own.some(({ id }) => id === register.branchId)
   );

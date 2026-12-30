@@ -109,8 +109,8 @@ public class LedgerEntryDrafts {
         boolean hasMethod = type == LedgerEntryType.SALE || type == LedgerEntryType.EXPENSE
                 || type == LedgerEntryType.INSTALMENT_COLLECTION;
         boolean needsBank = switch (type) {
-            case SALE, EXPENSE, INSTALMENT_COLLECTION -> request.method() == LedgerPaymentMethod.CARD
-                    || request.method() == LedgerPaymentMethod.TRANSFER;
+            case SALE, EXPENSE, INSTALMENT_COLLECTION -> request.method() != null
+                    && request.method().isThroughBank();
             case BANK_DEPOSIT, OPENING_RECEIVABLE, BANK_TRANSFER, BANK_IN, BANK_OUT -> true;
             case CASH_IN, CASH_OUT, REGISTER_TRANSFER, OPENING_INSTALMENT -> false;
             case BANK_SETTLEMENT, COUNT_SURPLUS, COUNT_SHORTAGE ->
@@ -118,6 +118,9 @@ public class LedgerEntryDrafts {
         };
         if (request.method() == LedgerPaymentMethod.INSTALMENT && type != LedgerEntryType.SALE) {
             throw invalid("Taksitli ödeme yalnızca satışta seçilir. Başka bir ödeme şekli seçin.");
+        }
+        if (request.method() == LedgerPaymentMethod.BANK && type != LedgerEntryType.EXPENSE) {
+            throw invalid("Bankadan ödenen yalnızca giderde seçilir. Başka bir ödeme şekli seçin.");
         }
         requirePlace(type, request);
         requireField(request.method(), hasMethod, "Ödeme şekli");

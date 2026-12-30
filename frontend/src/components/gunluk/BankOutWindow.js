@@ -20,7 +20,7 @@ export default function BankOutWindow({ bank, ...props }) {
       title="Ödeme yap"
       question={`${bank.name} hesabından yapılan ödeme ne için?`}
       kinds={KINDS}
-      props={{ ...props, preset: { method: 'TRANSFER', bankId: bank.active ? bank.id : null } }}
+      props={{ ...props, preset: { method: 'BANK', bankId: bank.active ? bank.id : null } }}
     />
   );
 }

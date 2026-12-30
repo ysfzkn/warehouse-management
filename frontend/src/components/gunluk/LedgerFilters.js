@@ -6,7 +6,7 @@ import { ledgerApi } from '../../utils/ledgerApi';
 import { TYPE_NAMES } from '../../utils/ledgerEntryTexts';
 import { SEARCH_LIMIT, typesFor } from '../../utils/ledgerFilters';
 import { activeFirst, itemName } from '../../utils/ledgerItems';
-import { SALE_METHODS } from '../../utils/ledgerMethods';
+import { ALL_METHODS } from '../../utils/ledgerMethods';
 import { allRegisters } from '../../utils/ledgerRegisters';
 import DateRange from './DateRange';
 import LedgerField from './LedgerField';
@@ -151,7 +151,7 @@ export default function LedgerFilters({ value, onChange }) {
           <Choice
             label="Ödeme şekli"
             all="Tüm ödemeler"
-            options={Object.entries({ ...SALE_METHODS, TRANSFER: 'Havale, bankadan ödenen' })}
+            options={Object.entries(ALL_METHODS)}
             value={value.method}
             onChange={(method) => set('method', method)}
           />

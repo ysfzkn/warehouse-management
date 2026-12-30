@@ -41,9 +41,9 @@ Durum: uygulanıyor. Tarih: 30 Aralık 2026. Temel tasarım: [2026-12-28-gunluk-
 1. Bankada: ad, IBAN (TR, 26 karakter, mod 97), kart kesinti oranı (% 0–50, iki ondalık), ve yalnızca yöneticinin gördüğü başlangıç bakiyesi ile tarihi (ikisi birlikte dolu ya da boş; bakiye eksi olabilir).
 2. **Virman** `BANK_TRANSFER`: çıkan `bankId`, giren `counterBankId`, aynı olamaz. Mağazası yoktur, yalnızca yönetici girer, düzeltir ve görür. Satış ya da gider değildir.
 3. **Havale geldi** üç şeyden biridir: Satış (`SALE`+`TRANSFER`), Taksit tahsilatı (`INSTALMENT_COLLECTION`+`TRANSFER`) ya da Diğer (`BANK_IN`, satış sayılmaz, açıklama zorunlu).
-4. **Ödeme yap** ikisinden biridir: Gider (`EXPENSE`+`TRANSFER`) ya da Diğer (`BANK_OUT`, gider sayılmaz, örneğin kredi kartı borcu; açıklama zorunlu).
+4. **Ödeme yap** ikisinden biridir: Gider (`EXPENSE`+`BANK`; pencerede "Havale" de seçilebilir) ya da Diğer (`BANK_OUT`, gider sayılmaz, örneğin kredi kartı borcu; açıklama zorunlu).
 5. `BANK_IN` ve `BANK_OUT` bir kasaya, dolayısıyla mağazaya bağlıdır (yetki için), "Kayıt girer" yeter, kasadaki nakdi değiştirmez.
-6. **Hesap hareketleri.** Giren: havaleyle satış, havaleyle tahsilat, `BANK_SETTLEMENT` (hesaba geçen), `BANK_DEPOSIT`, `BANK_IN`, virmanın giren yanı. Çıkan: havaleyle gider, `BANK_OUT`, virmanın çıkan yanı. Kartla gider hesaptan o gün çıkmaz, sayılmaz; kart borcu ödenince `BANK_OUT` girilir.
+6. **Hesap hareketleri.** Giren: havaleyle satış, havaleyle tahsilat, `BANK_SETTLEMENT` (hesaba geçen), `BANK_DEPOSIT`, `BANK_IN`, virmanın giren yanı. Çıkan: havaleyle ya da bankadan ödenen gider, `BANK_OUT`, virmanın çıkan yanı. Kartla gider hesaptan o gün çıkmaz, sayılmaz; kart borcu ödenince `BANK_OUT` girilir.
 7. **Kayıtlara göre bakiye** = başlangıç bakiyesi + o tarihten (dahil) bugüne giren − çıkan. Yalnızca yöneticiye ve başlangıcı girilmişse. Eksi olabilir.
 
 ### Kontrol işareti
@@ -65,7 +65,7 @@ Ad (en çok 120) ve telefon (en çok 20) yalnızca satışta, tahsilatta (planda
 
 Tutarlar sayı, tarihler `YYYY-MM-DD`. Yeni alanlar var olan DTO'lara eklenir, eskiler değişmez.
 
-**Enum:** `LedgerPaymentMethod` += `INSTALMENT` (10 karakter). `LedgerEntryType` += `INSTALMENT_COLLECTION`, `OPENING_INSTALMENT`, `BANK_TRANSFER`, `BANK_IN`, `BANK_OUT`.
+**Enum:** `LedgerPaymentMethod` += `INSTALMENT` (10 karakter) ve `BANK` ("Bankadan ödenen", yalnızca giderde; hesaba etkisi `TRANSFER` ile aynı). `LedgerEntryType` += `INSTALMENT_COLLECTION`, `OPENING_INSTALMENT`, `BANK_TRANSFER`, `BANK_IN`, `BANK_OUT`.
 
 **LedgerEntryDto** += `counterBankId, counterBankName, customerName, customerPhone, expectedCommission (null olabilir), planId (tahsilatta planın, planın kendisinde kendi id'si, yoksa null), checkedAt, checkedBy, checkable (bool)`
 

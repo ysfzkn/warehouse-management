@@ -34,6 +34,7 @@ import static com.warehouse.enums.ledger.LedgerEntryType.EXPENSE;
 import static com.warehouse.enums.ledger.LedgerEntryType.SALE;
 import static com.warehouse.enums.ledger.LedgerLevel.MANAGE;
 import static com.warehouse.enums.ledger.LedgerLevel.RECORD;
+import static com.warehouse.enums.ledger.LedgerPaymentMethod.BANK;
 import static com.warehouse.enums.ledger.LedgerPaymentMethod.CARD;
 import static com.warehouse.enums.ledger.LedgerPaymentMethod.TRANSFER;
 import static com.warehouse.exception.ErrorCode.INVALID_VALUE;
@@ -127,6 +128,30 @@ class BankMovementServiceTest extends InstalmentTestBase {
         assertThat(totals(bank)).isEqualTo(new TotalsDto(money("1578"), money("209"), money("1469"), TODAY));
         assertThat(movements(bank).getTotalElements()).isEqualTo(7);
         assertThat(cashBalance.balance(kasa.getId(), TODAY)).isEqualByComparingTo("970");
+    }
+
+    /** Senet ve otomatik ödeme gibi: havaleyle aynı biçimde hesaptan düşer, kasaya dokunmaz. */
+    @Test
+    void anExpensePaidFromTheBankLeavesTheAccount() {
+        open(bank, "1000", TODAY);
+        LedgerEntryDto paid = create(expense("300").method(BANK));
+
+        assertThat(paid.method()).isEqualTo(BANK);
+        assertThat(paid.registerId()).isNull();
+        assertThat(totals(bank)).isEqualTo(new TotalsDto(money("0"), money("300"), money("700"), TODAY));
+        assertThat(movements(bank).getTotalElements()).isEqualTo(1);
+        assertThat(cashBalance.balance(kasa.getId(), TODAY)).isEqualByComparingTo("1000");
+        assertThat(queryService.day(TODAY, null).totals().expenses()).isEqualTo(money("300"));
+    }
+
+    @Test
+    void paidFromTheBankIsOnlyForExpenses() {
+        assertRejected(() -> create(cardSale("100").method(BANK)), INVALID_VALUE);
+        LedgerEntryDto plan = create(plannedSale("50").due(TODAY, "50"));
+        assertRejected(() -> create(collection(plan, "50").method(BANK).bank(bank.getId())), INVALID_VALUE);
+        assertRejected(() -> create(plannedSale("50").down("10", BANK, bank.getId()).due(TODAY, "40")),
+                INVALID_VALUE);
+        assertRejected(() -> create(expense("100").method(BANK).bank(null)), REQUIRED_FIELD_MISSING);
     }
 
     @Test

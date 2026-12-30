@@ -632,7 +632,7 @@ describe('neden eklenemediği', () => {
     { ...MERKEZ, level, registers: [{ ...register(11, 'Ana Kasa'), openingDate: TODAY }] },
   ];
   const NOT_OPENED =
-    'Kart ve havale girebilirsiniz; nakit için kasa bu tarihte henüz açılmamıştı. Açılış tarihi: 28.12.2026.';
+    'Kart, havale ve bankadan ödenen girebilirsiniz; nakit için kasa bu tarihte henüz açılmamıştı. Açılış tarihi: 28.12.2026.';
   const NEEDS_MANAGE = 'Geçmiş güne yalnızca mağazayı yöneten kişi kayıt ekler.';
 
   test.each([
@@ -658,7 +658,7 @@ describe('neden eklenemediği', () => {
     await press('Önceki gün');
     expect(
       screen.getByText(
-        'Kart ve havale girebilirsiniz; nakit için kasalar bu tarihte henüz açılmamıştı. İlk açılış tarihi: 28.12.2026.'
+        'Kart, havale ve bankadan ödenen girebilirsiniz; nakit için kasalar bu tarihte henüz açılmamıştı. İlk açılış tarihi: 28.12.2026.'
       )
     ).toBeInTheDocument();
   });
@@ -689,7 +689,7 @@ describe('neden eklenemediği', () => {
     await chooseEmpty('RECORD');
     expect(
       screen.getByText(
-        'Kart ve havale girebilirsiniz; nakit için seçtiğiniz mağazada etkin kasa yok. Yöneticinizden eklemesini isteyin.'
+        'Kart, havale ve bankadan ödenen girebilirsiniz; nakit için seçtiğiniz mağazada etkin kasa yok. Yöneticinizden eklemesini isteyin.'
       )
     ).toBeInTheDocument();
     expect(
@@ -772,7 +772,7 @@ describe('kasalar', () => {
     noButton('Kasadan bankaya yatır');
     expect(
       screen.getByText(
-        'Bugünün kasaları kapandı. Kart ve havale girebilirsiniz; nakit için önce günü açmak gerekir.'
+        'Bugünün kasaları kapandı. Kart, havale ve bankadan ödenen girebilirsiniz; nakit için önce günü açmak gerekir.'
       )
     ).toBeInTheDocument();
     await press('Satış ekle');

@@ -211,7 +211,7 @@ public final class LedgerSpecifications {
                 cb.equal(entry.get(BANK).get("id"), bankId), cb.or(
                         entry.get(TYPE).in(ACCOUNT_OUT),
                         cb.and(cb.equal(entry.get(TYPE), LedgerEntryType.EXPENSE),
-                                cb.equal(entry.get(METHOD), LedgerPaymentMethod.TRANSFER))));
+                                entry.get(METHOD).in(LedgerPaymentMethod.TRANSFER, LedgerPaymentMethod.BANK))));
     }
 
     /**
@@ -292,6 +292,7 @@ public final class LedgerSpecifications {
         return (entry, query, cb) -> cb.and(
                 cb.not(entry.get(TYPE).in(LedgerEntryType.BANK_IN, LedgerEntryType.BANK_OUT)),
                 cb.or(cb.isNull(entry.get(METHOD)), cb.not(entry.get(METHOD)
-                        .in(LedgerPaymentMethod.CARD, LedgerPaymentMethod.TRANSFER))));
+                        .in(LedgerPaymentMethod.CARD, LedgerPaymentMethod.TRANSFER,
+                                LedgerPaymentMethod.BANK))));
     }
 }

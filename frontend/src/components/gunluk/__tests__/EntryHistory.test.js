@@ -58,11 +58,8 @@ test('müşteri, telefon, kesinti ve karşı banka değişikliği yazar', async 
   ]);
 });
 
-test.each([
-  ['EXPENSE', 'Bankadan ödenen'],
-  ['SALE', 'Havale'],
-])('%s kaydında hesaptan ödeme "%s" yazar', async (type, name) => {
-  expect(await show({ type, method: 'CASH' }, { type, method: 'TRANSFER' })).toEqual([
-    `Ödeme şekli: Nakit → ${name}`,
+test('havaleden bankadan ödenene geçiş yazar', async () => {
+  expect(await show({ type: 'EXPENSE', method: 'TRANSFER' }, { type: 'EXPENSE', method: 'BANK' })).toEqual([
+    'Ödeme şekli: Havale → Bankadan ödenen',
   ]);
 });

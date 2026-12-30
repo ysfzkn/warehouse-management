@@ -67,6 +67,11 @@ test('taksitli satış ve tahsilat süzülebilir', () => {
   expect(read('type=SALE&method=INSTALMENT')).toEqual({ type: 'SALE', method: 'INSTALMENT' });
 });
 
+test('bankadan ödenen gider havaleden ayrı süzülür', () => {
+  expect(read('type=EXPENSE&method=BANK')).toEqual({ type: 'EXPENSE', method: 'BANK' });
+  expect(read('type=EXPENSE&method=TRANSFER')).toEqual({ type: 'EXPENSE', method: 'TRANSFER' });
+});
+
 test('uzun arama kısaltılır', () => {
   expect(read(`q=${'a'.repeat(5000)}`).q).toHaveLength(100);
 });

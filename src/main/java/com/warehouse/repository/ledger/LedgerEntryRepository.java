@@ -25,7 +25,7 @@ import java.util.UUID;
 public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long>,
         JpaSpecificationExecutor<LedgerEntry>, LedgerEntryAggregates {
 
-    /** {@code e} hareketi {@code r} kasasının nakdini değiştirir: iptal, kart ve havale değiştirmez. */
+    /** {@code e} hareketi {@code r} kasasının nakdini değiştirir: iptal ve bankadan geçen para değiştirmez. */
     String CHANGES_CASH_OF_REGISTER = "e.cancelledAt IS NULL AND (e.counterRegister.id = r.id "
             + "  OR (e.register.id = r.id AND e.type IN :cashTypes AND (e.method IS NULL OR e.method = :cash)))";
     /** Bu değişimlerin toplamı; kasaya giren aktarım artı, diğerleri türün yönündedir. */
@@ -57,7 +57,8 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long>,
             + "AND e.type NOT IN (com.warehouse.enums.ledger.LedgerEntryType.BANK_IN, "
             + "com.warehouse.enums.ledger.LedgerEntryType.BANK_OUT) "
             + "AND (e.method IS NULL OR e.method NOT IN (com.warehouse.enums.ledger.LedgerPaymentMethod.CARD, "
-            + "com.warehouse.enums.ledger.LedgerPaymentMethod.TRANSFER))")
+            + "com.warehouse.enums.ledger.LedgerPaymentMethod.TRANSFER, "
+            + "com.warehouse.enums.ledger.LedgerPaymentMethod.BANK))")
     Optional<LocalDate> findFirstDateOfRegister(@Param("registerId") Long registerId);
 
     Optional<LedgerEntry> findByCreatedByAndRequestId(String createdBy, UUID requestId);
