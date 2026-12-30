@@ -4,6 +4,7 @@ import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { cleanIban, formatIban } from '../../utils/iban';
 import { amountText, parseAmount } from '../../utils/ledgerAmount';
 import { commissionOf, netOf, rateOf } from '../../utils/ledgerCommission';
+import { OUT_TONE, outgoingTRY } from '../../utils/ledgerTones';
 import { formatTRY } from '../../utils/money';
 import LedgerField from './LedgerField';
 
@@ -76,6 +77,41 @@ const UNITS = [
   { mode: 'AMOUNT', sign: '₺', name: 'Kesintiyi tutarla yaz' },
 ];
 
+/** Karttan çekilen, kesilen komisyon ve hesaba geçecek tutar. commission yazılmadıysa null: net bilinmez. */
+function CardBreakdown({ amount, commission }) {
+  const known = commission !== null;
+  return (
+    <div className="gunluk-net" aria-live="polite">
+      <p>
+        <span>Karttan çekilen</span> <b className="gunluk-num">{formatTRY(amount)}</b>
+      </p>
+      <p>
+        <span>Kesilen komisyon</span>{' '}
+        {known ? (
+          <b className={`gunluk-num ${OUT_TONE}`}>{outgoingTRY(commission)}</b>
+        ) : (
+          <span className="gunluk-muted">Yazılmadı</span>
+        )}
+      </p>
+      {known && (
+        <p className="gunluk-net-total">
+          <span>Hesaba geçecek</span>{' '}
+          <strong className="gunluk-num">
+            {formatTRY(netOf({ amount, expectedCommission: commission }))}
+          </strong>
+        </p>
+      )}
+      {commission !== 0 && (
+        <small className="gunluk-muted">
+          {known
+            ? 'Komisyon, banka parayı yatırınca gider yazılır.'
+            : 'Komisyonu yazarsanız hesaba geçecek tutar görünür.'}
+        </small>
+      )}
+    </div>
+  );
+}
+
 /** Bankanın karttan keseceği ve hesaba geçecek tutar; banka seçilene kadar çıkmaz. */
 export function CommissionField({ entryWindow }) {
   const { setup } = useLedgerSetup();
@@ -142,19 +178,7 @@ export function CommissionField({ entryWindow }) {
           </label>
         ))}
       </div>
-      {commission !== null && !problem && (
-        <div className="gunluk-net" aria-live="polite">
-          <span>Hesaba geçecek</span>{' '}
-          <strong className="gunluk-num">
-            {formatTRY(netOf({ amount, expectedCommission: commission }))}
-          </strong>
-          {commission > 0 && (
-            <p className="gunluk-muted">
-              {formatTRY(commission)} kesinti, banka parayı yatırınca gider yazılır.
-            </p>
-          )}
-        </div>
-      )}
+      {amount > 0 && !problem && <CardBreakdown amount={amount} commission={commission} />}
     </div>
   );
 }

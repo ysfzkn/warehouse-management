@@ -109,8 +109,10 @@ describe('kart kesintisi', () => {
   test('bankanın oranıyla dolar, hesaba geçecek yazar ve tutar olarak gönderilir', async () => {
     await card();
     expect(field(RATE)).toHaveValue('1,99');
-    expect(dialog()).toHaveTextContent('Hesaba geçecek ₺9.801,00');
-    expect(dialog()).toHaveTextContent('₺199,00 kesinti, banka parayı yatırınca gider yazılır.');
+    expect(dialog()).toHaveTextContent(
+      'Karttan çekilen ₺10.000,00Kesilen komisyon -₺199,00Hesaba geçecek ₺9.801,00' +
+        'Komisyon, banka parayı yatırınca gider yazılır.'
+    );
     await press('Kaydet');
     expect(sent()).toMatchObject({ method: 'CARD', bankId: 5, amount: 10000, expectedCommission: 199 });
   });
@@ -144,6 +146,9 @@ describe('kart kesintisi', () => {
     await card();
     write(RATE, '');
     expect(field(RATE)).toHaveValue('');
+    // Net bilinmiyor; çekilenin tamamı hesaba geçecek sanılmamalı.
+    expect(dialog()).toHaveTextContent('Kesilen komisyon Yazılmadı');
+    expect(dialog()).not.toHaveTextContent('Hesaba geçecek ₺');
     await press('Kaydet');
     expect(sent().expectedCommission).toBeNull();
   });

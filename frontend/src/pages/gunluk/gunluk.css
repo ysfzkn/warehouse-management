@@ -1141,19 +1141,26 @@ body:has(.gunluk-overlay) {
 
 .gunluk-net {
   grid-column: 1 / -1;
+  display: grid;
+  gap: 6px;
+}
+
+.gunluk-net > p {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 0 10px;
+  margin: 0;
+}
+
+.gunluk-net > .gunluk-net-total {
+  padding-top: 6px;
+  border-top: 1px solid var(--color-gray-200);
 }
 
 .gunluk-net strong {
   font-size: 20px;
-}
-
-.gunluk-net > p {
-  flex: 1 0 100%;
 }
 
 .gunluk-iban {
