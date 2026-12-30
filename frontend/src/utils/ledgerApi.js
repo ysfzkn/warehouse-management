@@ -28,6 +28,18 @@ export const ledgerApi = {
   /** { reason, version } */
   cancelEntry: (id, body) => add(`/entries/${id}/cancel`, body),
   entryHistory: (id) => read(`/entries/${id}/history`),
+  /** { checked, entries: [{ id, version }] } → { updated, skipped } */
+  checkEntries: (body) => add('/entries/check', body),
+  /** Daha önce yazılmış müşteriler: [{ name, phone }]; en az iki harfle aranır. */
+  customers: (q) => read('/customers', { q }),
+
+  /** Taksit planları, sayfalı. { state, q?, branchId?, page?, size? }; metadata.totals toplamlardır. */
+  plans: (params) => read('/plans', params),
+  plan: (id) => read(`/plans/${id}`),
+  /** { version, instalments: [{ dueDate, amount }] }; peşinat satırı gönderilmez. */
+  reschedulePlan: (id, body) => change(`/plans/${id}/instalments`, body),
+  /** { from?, to?, page?, size? } → { entry, direction } satırları; metadata.totals: in, out, balance, openingDate */
+  bankMovements: (id, params) => read(`/banks/${id}/movements`, params),
   /** { from?, to?, branchId? } */
   expenseSummary: (params) => read('/expenses/summary', params),
 

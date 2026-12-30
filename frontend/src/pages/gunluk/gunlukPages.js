@@ -5,6 +5,7 @@ const BankPage = lazy(() => import(/* webpackChunkName: "admin-gunluk" */ './Ban
 const DayPage = lazy(() => import(/* webpackChunkName: "admin-gunluk" */ './DayPage'));
 const EntriesPage = lazy(() => import(/* webpackChunkName: "admin-gunluk" */ './EntriesPage'));
 const ExpensesPage = lazy(() => import(/* webpackChunkName: "admin-gunluk" */ './ExpensesPage'));
+const InstalmentsPage = lazy(() => import(/* webpackChunkName: "admin-gunluk" */ './InstalmentsPage'));
 const SetupPage = lazy(() => import(/* webpackChunkName: "admin-gunluk" */ './SetupPage'));
 
 /**
@@ -13,7 +14,13 @@ const SetupPage = lazy(() => import(/* webpackChunkName: "admin-gunluk" */ './Se
  */
 export const GUNLUK_PAGES = [
   { path: '/gunluk', label: 'Bugün', icon: 'fa-calendar-day', Page: DayPage },
-  { path: '/gunluk/bankalar', label: 'Banka takibi', icon: 'fa-university', Page: BankPage },
+  {
+    path: '/gunluk/taksitler',
+    label: 'Taksitler',
+    icon: 'fa-calendar-check',
+    Page: InstalmentsPage,
+  },
+  { path: '/gunluk/bankalar', label: 'Bankalar', icon: 'fa-university', Page: BankPage },
   { path: '/gunluk/giderler', label: 'Giderler', icon: 'fa-receipt', Page: ExpensesPage },
   { path: '/gunluk/hareketler', label: 'Tüm hareketler', icon: 'fa-list', Page: EntriesPage },
   {
