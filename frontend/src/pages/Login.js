@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
+import { loginErrorMessage, requireToken } from '../utils/loginError';
 
 const CEZERI_LOGO_SRC = '/cezeri-logo.png'; // user will add to frontend/public
 
@@ -27,13 +28,14 @@ const Login = () => {
     setError(null);
     try {
       const res = await axios.post('/api/admin/auth/login', { username, password });
-      localStorage.setItem('auth_token', res.data.token);
-      localStorage.setItem('auth_user', res.data.username);
-      if (res.data.role) localStorage.setItem('auth_role', res.data.role);
+      const { token, username: signedIn, role } = requireToken(res.data);
+      localStorage.setItem('auth_token', token);
+      localStorage.setItem('auth_user', signedIn);
+      if (role) localStorage.setItem('auth_role', role);
       window.dispatchEvent(new Event('auth-changed'));
       navigate('/');
     } catch (err) {
-      setError('Kullanıcı adı veya şifre hatalı');
+      setError(loginErrorMessage(err, 'Kullanıcı adı veya şifre hatalı'));
     } finally {
       setLoading(false);
     }
@@ -188,7 +190,7 @@ const Login = () => {
             </div>
 
             {error && (
-              <div className="error-alert" style={styles.errorAlert}>
+              <div className="error-alert" role="alert" style={styles.errorAlert}>
                 <i className="fas fa-exclamation-circle me-2"></i>
                 {error}
               </div>

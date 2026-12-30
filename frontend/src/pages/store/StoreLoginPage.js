@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { useToast } from '../../components/store/Toast';
 import { isGoogleAuthEnabled, startGoogleAuth } from '../../utils/googleAuth';
+import { loginErrorMessage, requireToken } from '../../utils/loginError';
 
 export default function StoreLoginPage() {
   const [email, setEmail] = useState('');
@@ -26,9 +27,9 @@ export default function StoreLoginPage() {
     setLoading(true);
     try {
       const res = await axios.post('/api/store/auth/login', { email, password });
-      saveAuth(res.data);
+      saveAuth(requireToken(res.data));
     } catch (e) {
-      const msg = e.response?.data?.message || 'Giriş başarısız. Lütfen bilgilerinizi kontrol edin.';
+      const msg = loginErrorMessage(e, 'Giriş başarısız. Lütfen bilgilerinizi kontrol edin.');
       setError(msg);
       toast.error(msg);
     } finally {
