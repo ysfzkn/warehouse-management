@@ -80,8 +80,9 @@ const press = (name) => act(async () => void fireEvent.click(screen.getByRole('b
 const dialog = () => screen.getByRole('dialog');
 const sent = () => ledgerApi.createEntry.mock.calls.at(-1)[0];
 const AMOUNT = 'Tutar (₺)';
-const RATE = 'Banka kesintisi (%)';
-const CUT = 'Banka kesintisi (₺)';
+const RATE = 'Komisyon oranı (%)';
+const CUT = 'Kesilen komisyon (₺)';
+const NET = 'Hesaba geçecek (₺)';
 const NAME = 'Müşteri adı soyadı';
 const DOWN = 'Peşinat (₺, yoksa boş bırakın)';
 const wait = (ms) => act(async () => void jest.advanceTimersByTime(ms));
@@ -105,14 +106,38 @@ describe('kart kesintisi', () => {
     pick('Kredi kartı');
     pick(bank);
   };
+  const expectCut = (cut, rate, net) => {
+    expect(field(CUT)).toHaveValue(cut);
+    expect(field(RATE)).toHaveValue(rate);
+    expect(field(NET)).toHaveValue(net);
+  };
+
+  test.each([
+    [CUT, '5530', ['5530', '15,8', '29.470,00']],
+    [RATE, '15,8', ['5.530,00', '15,8', '29.470,00']],
+    [NET, '29.470', ['5.530,00', '15,8', '29.470']],
+  ])('%s yazılınca ötekiler hesaplanır ve aynı kesinti gönderilir', async (label, value, shown) => {
+    await card('35000');
+    write(label, value);
+    expectCut(...shown);
+    await press('Kaydet');
+    expect(sent()).toMatchObject({ amount: 35000, expectedCommission: 5530 });
+  });
+
+  test('tutar düzeltilince yazılan alan kalır, ötekiler yeniden hesaplanır', async () => {
+    await card('10000');
+    write(NET, '9800');
+    write(AMOUNT, '20000');
+    expectCut('10.200,00', '51', '9800');
+    write(CUT, '400');
+    expectCut('400', '2', '19.600,00');
+  });
 
   test('bankanın oranıyla dolar, hesaba geçecek yazar ve tutar olarak gönderilir', async () => {
     await card();
-    expect(field(RATE)).toHaveValue('1,99');
-    expect(dialog()).toHaveTextContent(
-      'Karttan çekilen ₺10.000,00Kesilen komisyon -₺199,00Hesaba geçecek ₺9.801,00' +
-        'Komisyon, banka parayı yatırınca gider yazılır.'
-    );
+    expect(dialog()).toHaveTextContent('Karttan çekilen ₺10.000,00');
+    expectCut('199,00', '1,99', '9.801,00');
+    expect(dialog()).toHaveTextContent('Komisyon, banka parayı yatırınca gider yazılır.');
     await press('Kaydet');
     expect(sent()).toMatchObject({ method: 'CARD', bankId: 5, amount: 10000, expectedCommission: 199 });
   });
@@ -120,20 +145,17 @@ describe('kart kesintisi', () => {
   test('kişi yazmadıkça banka ve tutar değişince yeniden hesaplanır', async () => {
     await card();
     pick('İş Bankası');
-    expect(field(RATE)).toHaveValue('3');
-    pick('Kesintiyi tutarla yaz');
-    expect(field(CUT)).toHaveValue('300,00');
+    expectCut('300,00', '3', '9.700,00');
     write(AMOUNT, '20000');
-    expect(field(CUT)).toHaveValue('600,00');
+    expectCut('600,00', '3', '19.400,00');
     pick('Akbank'); // oranı girilmemiş
-    expect(field(CUT)).toHaveValue('');
+    expectCut('', '', '');
     await press('Kaydet');
     expect(sent()).toMatchObject({ bankId: 7, expectedCommission: null });
   });
 
   test('kişinin yazdığı kesinti banka ve tutar değişince ezilmez', async () => {
     await card();
-    pick('Kesintiyi tutarla yaz');
     write(CUT, '250');
     pick('İş Bankası');
     write(AMOUNT, '20000');
@@ -145,17 +167,20 @@ describe('kart kesintisi', () => {
   test('silinen kesinti geri gelmez, girilmemiş sayılır', async () => {
     await card();
     write(RATE, '');
-    expect(field(RATE)).toHaveValue('');
     // Net bilinmiyor; çekilenin tamamı hesaba geçecek sanılmamalı.
-    expect(dialog()).toHaveTextContent('Kesilen komisyon Yazılmadı');
-    expect(dialog()).not.toHaveTextContent('Hesaba geçecek ₺');
+    expectCut('', '', '');
     await press('Kaydet');
     expect(sent().expectedCommission).toBeNull();
   });
 
   test.each([
-    [RATE, '100', 'Kesinti, tutardan küçük olmalı.'],
-    [RATE, 'iki', 'Kesinti oranını sayı olarak yazın, örneğin 1,99.'],
+    [RATE, '100', 'Komisyon, tutardan küçük olmalı.'],
+    [RATE, 'iki', 'Komisyon oranını sayı olarak yazın, örneğin 1,99.'],
+    [CUT, '10000', 'Komisyon, tutardan küçük olmalı.'],
+    [CUT, 'iki', 'Komisyonu tutar olarak yazın, örneğin 200,00.'],
+    [NET, '10000,01', 'Hesaba geçecek tutar, karttan çekilenden fazla olamaz.'],
+    [NET, '0', 'Hesaba geçecek tutar 0’dan büyük olmalı.'],
+    [NET, 'iki', 'Hesaba geçecek tutarı sayı olarak yazın, örneğin 9.800,00.'],
   ])('%s alanına %s yazılırsa kaydedilmez', async (label, value, reason) => {
     await card();
     write(label, value);
@@ -184,13 +209,17 @@ describe('kart kesintisi', () => {
     ledgerApi.setup.mockResolvedValue({ branches: [MERKEZ], banks, categories: [] });
     await show({ entry: { ...SAVED, amount: 50, expectedCommission: 0.9 } });
     expect(field(RATE)).toHaveValue('1,79');
-    pick('Kesintiyi tutarla yaz');
     expect(field(CUT)).toHaveValue('0,90');
-    pick('Kesintiyi oranla yaz');
-    expect(field(RATE)).toHaveValue('1,79');
     write(AMOUNT, '5000');
     await press('Kaydet');
     expect(ledgerApi.updateEntry.mock.calls[0][1]).toMatchObject({ amount: 5000, expectedCommission: 89.5 });
+  });
+
+  test('kilitli satışta üç alan da kapalıdır ve yazın denmez', async () => {
+    await show({ entry: { ...SAVED, editable: false, lockReason: 'Bu günün kasası kapatılmış.' } });
+    expectCut('150,00', '1,5', '9.850,00');
+    [CUT, RATE, NET].forEach((label) => expect(field(label)).toBeDisabled());
+    expect(dialog()).not.toHaveTextContent('Birini yazın');
   });
 
   test('kesintisi girilmemiş eski satış açılınca kendiliğinden kesinti yazılmaz', async () => {
@@ -334,7 +363,7 @@ describe('taksitli satış', () => {
     await press('Kaydet');
     expect(screen.getByText('Peşinatın yattığı bankayı seçin.')).toBeInTheDocument();
     pick('İş Bankası');
-    expect(dialog()).toHaveTextContent('Hesaba geçecek ₺970,00');
+    expect(field(NET)).toHaveValue('970,00');
     await press('Kaydet');
     expect(sent()).toMatchObject({
       bankId: null,

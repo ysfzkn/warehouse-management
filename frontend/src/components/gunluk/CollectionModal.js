@@ -198,6 +198,7 @@ export default function CollectionModal({
   const choosePlan = (next) => {
     setPicked(next);
     change('amount')(next ? nextDueText(next) : '');
+    change('commissionTyped')(false); // Önceki planın tutarı için yazılan net, yeni planda komisyonu şişirirdi.
   };
   if (!saved && !picked) {
     return (

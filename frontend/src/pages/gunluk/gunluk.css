@@ -1243,41 +1243,46 @@ body:has(.gunluk-overlay) {
   display: none;
 }
 
-.gunluk-commission {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 104px;
-  align-items: start;
-  gap: var(--sp-2);
-}
-
-/* Etiketli alanın hizasında durur. */
-.gunluk-unit {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-top: 28px;
-}
-
-.gunluk-net {
-  grid-column: 1 / -1;
+.gunluk-cut {
   display: grid;
   gap: 6px;
 }
 
-.gunluk-net > p {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
+/* Etiket solda, tutar sağda: satırlar alt alta toplanan bir hesap gibi okunur. */
+.gunluk-cut-line,
+.gunluk-cut > .gunluk-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px;
+  align-items: center;
   gap: 0 10px;
   margin: 0;
 }
 
-.gunluk-net > .gunluk-net-total {
-  padding-top: 6px;
-  border-top: 1px solid var(--color-gray-200);
+.gunluk-cut-line > b {
+  padding-right: calc(var(--density-control-padding-x) + 1px);
 }
 
-.gunluk-net strong {
-  font-size: 20px;
+.gunluk-cut-line > b,
+.gunluk-cut .form-control {
+  text-align: right;
+}
+
+.gunluk-cut > .gunluk-field > label {
+  margin: 0;
+}
+
+.gunluk-cut > .gunluk-field > p {
+  grid-column: 1 / -1;
+}
+
+/* Yazarken de kırmızı kalsın; odaklanan alanın rengini Bootstrap değiştirir. */
+.gunluk-cut .form-control.gunluk-out {
+  color: var(--color-error-text);
+}
+
+.gunluk-cut .gunluk-cut-net {
+  font-size: 18px;
+  font-weight: var(--font-bold);
 }
 
 .gunluk-iban {

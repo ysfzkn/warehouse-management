@@ -36,7 +36,7 @@ Yönetici her mağazada yetkilidir, bu yüzden tabloda yer almaz. Mağaza, banka
 
 **Satış girmek için** "Satış ekle"ye basın. Tutarı yazın, nasıl ödendiğini ve kasayı seçin, kaydedin.
 - **Nakit:** Kasadaki paraya eklenir.
-- **Kredi kartı:** Bankayı seçin. Banka kesintisini oran ya da tutar olarak yazın; altında karttan çekilen, kesilen komisyon ve hesaba geçecek tutar görünür. Banka ödeyene kadar "Bankada bekliyor" yazar. Kesinti, para yatınca kendiliğinden gidere geçer; ayrıca gider yazmayın.
+- **Kredi kartı:** Bankayı seçin. Kesilen komisyonu, komisyon oranını ya da hesaba geçecek tutarı yazın; birini yazınca öteki ikisi hesaplanır. Banka ödeyene kadar "Bankada bekliyor" yazar. Kesinti, para yatınca kendiliğinden gidere geçer; ayrıca gider yazmayın.
 - **Havale:** Bankayı seçin. Para hesaba geçmiş sayılır.
 - **Taksitli:** 3. bölüme bakın.
 - **Müşteri adı soyadı ve telefon** isteğe bağlıdır, yalnızca taksitlide ad zorunludur. Daha önce yazdığınız müşteriler siz yazarken önerilir. Yöneticiye sistemde kayıtlı müşteriler de önerilir; seçince telefonu da dolar.

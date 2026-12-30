@@ -1,17 +1,18 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { idText } from '../../hooks/useRegisterEntry';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { cleanIban, formatIban } from '../../utils/iban';
 import { amountText, parseAmount } from '../../utils/ledgerAmount';
 import { commissionOf, netOf, rateOf } from '../../utils/ledgerCommission';
-import { OUT_TONE, outgoingTRY } from '../../utils/ledgerTones';
+import { OUT_TONE } from '../../utils/ledgerTones';
 import { formatTRY } from '../../utils/money';
 import LedgerField from './LedgerField';
 
 /**
  * Kartla ve havaleyle alınan paranın ortak alanları. Kesinti formda şöyle durur:
  *
- * - commission: yazılan metin; commissionMode: 'RATE' (yüzde, varsayılan) ya da 'AMOUNT' (₺)
+ * - commission: yazılan metin; commissionMode: yazıldığı alan, 'RATE' (yüzde, varsayılan),
+ *   'AMOUNT' (₺) ya da 'NET' (hesaba geçecek, ₺). Öteki iki alan bundan hesaplanır.
  * - commissionTyped: kişi kendisi yazdı. Yazmadıysa CommissionField bankanın oranıyla doldurur.
  *
  * Yeni kayıtta extraForm'a { commission: '', commissionMode: 'RATE' }, kayıtlı harekette formOf'a
@@ -19,7 +20,6 @@ import LedgerField from './LedgerField';
  */
 
 const rateText = (rate) => rate.toLocaleString('tr-TR', { maximumFractionDigits: 2 });
-const isAmount = ({ commissionMode }) => commissionMode === 'AMOUNT';
 
 /** Kesintinin oranı. Küçük tutarda kuruşa yuvarlanan kesintiden geri hesaplanan oran bankanınkinden
  * sapar (50 ₺'de %1,79 → 0,90 → %1,8); kesinti bankanın oranına da uyuyorsa o alınır. */
@@ -43,18 +43,29 @@ export const commissionBody = (form, amount) => {
   if (form.method && form.method !== 'CARD') return null;
   const written = parseAmount(form.commission);
   if (written === null || !(amount > 0)) return null;
-  return isAmount(form) ? written : commissionOf(amount, written);
+  if (form.commissionMode === 'AMOUNT') return written;
+  return form.commissionMode === 'NET'
+    ? netOf({ amount, expectedCommission: written })
+    : commissionOf(amount, written);
+};
+
+const UNREADABLE = {
+  RATE: 'Komisyon oranını sayı olarak yazın, örneğin 1,99.',
+  AMOUNT: 'Komisyonu tutar olarak yazın, örneğin 200,00.',
+  NET: 'Hesaba geçecek tutarı sayı olarak yazın, örneğin 9.800,00.',
 };
 
 /** Kesinti alanındaki sorun, yoksa boş metin. */
 export const commissionProblem = (form, amount) => {
   if ((form.method && form.method !== 'CARD') || !form.commission?.trim()) return '';
-  if (parseAmount(form.commission) === null) {
-    return isAmount(form)
-      ? 'Kesintiyi tutar olarak yazın, örneğin 200,00.'
-      : 'Kesinti oranını sayı olarak yazın, örneğin 1,99.';
-  }
-  return amount > 0 && commissionBody(form, amount) >= amount ? 'Kesinti, tutardan küçük olmalı.' : '';
+  if (parseAmount(form.commission) === null) return UNREADABLE[form.commissionMode] ?? UNREADABLE.RATE;
+  if (!(amount > 0)) return '';
+  const commission = commissionBody(form, amount);
+  if (commission < 0) return 'Hesaba geçecek tutar, karttan çekilenden fazla olamaz.';
+  if (commission < amount) return '';
+  return form.commissionMode === 'NET'
+    ? 'Hesaba geçecek tutar 0’dan büyük olmalı.'
+    : 'Komisyon, tutardan küçük olmalı.';
 };
 
 const bankRateOf = ({ bankId }, banks) =>
@@ -65,57 +76,18 @@ const suggestion = ({ current, form }, banks) => {
   const saved = current?.method === 'CARD' && idText(current.bankId) === form.bankId;
   const rate = bankRateOf(form, banks);
   if (saved) return commissionForm(current, rate);
-  const commissionMode = isAmount(form) ? 'AMOUNT' : 'RATE';
-  if (rate === null) return { commission: '', commissionMode };
-  if (commissionMode === 'RATE') return { commission: rateText(rate), commissionMode };
-  const amount = parseAmount(form.amount);
-  return { commission: amount > 0 ? amountText(commissionOf(amount, rate)) : '', commissionMode };
+  return { commission: rate === null ? '' : rateText(rate), commissionMode: 'RATE' };
 };
 
-const UNITS = [
-  { mode: 'RATE', sign: '%', name: 'Kesintiyi oranla yaz' },
-  { mode: 'AMOUNT', sign: '₺', name: 'Kesintiyi tutarla yaz' },
+const PARTS = [
+  { mode: 'AMOUNT', label: 'Kesilen komisyon (₺)', tone: OUT_TONE },
+  { mode: 'RATE', label: 'Komisyon oranı (%)' },
+  { mode: 'NET', label: 'Hesaba geçecek (₺)', tone: 'gunluk-cut-net' },
 ];
 
-/** Karttan çekilen, kesilen komisyon ve hesaba geçecek tutar. commission yazılmadıysa null: net bilinmez. */
-function CardBreakdown({ amount, commission }) {
-  const known = commission !== null;
-  return (
-    <div className="gunluk-net" aria-live="polite">
-      <p>
-        <span>Karttan çekilen</span> <b className="gunluk-num">{formatTRY(amount)}</b>
-      </p>
-      <p>
-        <span>Kesilen komisyon</span>{' '}
-        {known ? (
-          <b className={`gunluk-num ${OUT_TONE}`}>{outgoingTRY(commission)}</b>
-        ) : (
-          <span className="gunluk-muted">Yazılmadı</span>
-        )}
-      </p>
-      {known && (
-        <p className="gunluk-net-total">
-          <span>Hesaba geçecek</span>{' '}
-          <strong className="gunluk-num">
-            {formatTRY(netOf({ amount, expectedCommission: commission }))}
-          </strong>
-        </p>
-      )}
-      {commission !== 0 && (
-        <small className="gunluk-muted">
-          {known
-            ? 'Komisyon, banka parayı yatırınca gider yazılır.'
-            : 'Komisyonu yazarsanız hesaba geçecek tutar görünür.'}
-        </small>
-      )}
-    </div>
-  );
-}
-
-/** Bankanın karttan keseceği ve hesaba geçecek tutar; banka seçilene kadar çıkmaz. */
+/** Komisyon, oranı ve hesaba geçecek: hangisi yazılırsa öteki ikisi hesaplanır. Banka seçilene kadar çıkmaz. */
 export function CommissionField({ entryWindow }) {
   const { setup } = useLedgerSetup();
-  const unitName = useId();
   const { form, change, problems, tried, locked } = entryWindow;
   const wanted = suggestion(entryWindow, setup.banks);
   const follows = !locked && !!form.bankId && !form.commissionTyped;
@@ -131,54 +103,50 @@ export function CommissionField({ entryWindow }) {
   const amount = parseAmount(form.amount);
   const commission = commissionBody(form, amount);
   const problem = problems.commission ?? commissionProblem(form, amount);
+  const written = form.commissionMode ?? 'RATE';
 
-  const pickUnit = (mode) => {
-    // Aynı kesinti öteki birimle yazılır; "2" yüzdeyken iki liraya dönüşmesin.
-    let text = '';
-    if (commission !== null) {
-      text =
-        mode === 'AMOUNT'
-          ? amountText(commission)
-          : rateText(rateFor(amount, commission, bankRateOf(form, setup.banks)));
-    }
+  const textOf = (mode) => {
+    if (mode === written) return form.commission ?? '';
+    if (commission === null || problem) return '';
+    if (mode === 'AMOUNT') return amountText(commission);
+    return mode === 'NET'
+      ? amountText(netOf({ amount, expectedCommission: commission }))
+      : rateText(rateFor(amount, commission, bankRateOf(form, setup.banks)));
+  };
+  const write = (mode) => (text) => {
     change('commissionMode')(mode);
     change('commission')(text);
-    if (entryWindow.current) change('commissionTyped')(true);
+    change('commissionTyped')(true);
   };
 
   return (
-    <div className="gunluk-commission">
-      <LedgerField
-        label={isAmount(form) ? 'Banka kesintisi (₺)' : 'Banka kesintisi (%)'}
-        inputMode="decimal"
-        placeholder="Yok"
-        autoComplete="off"
-        className="gunluk-num"
-        value={form.commission ?? ''}
-        onChange={(text) => {
-          change('commission')(text);
-          change('commissionTyped')(true);
-        }}
-        disabled={locked}
-        problem={problem}
-        showProblem={tried}
-      />
-      <div className="gunluk-choices gunluk-unit" role="radiogroup" aria-label="Kesinti nasıl yazılsın">
-        {UNITS.map(({ mode, sign, name }) => (
-          <label key={mode}>
-            <input
-              type="radio"
-              name={unitName}
-              aria-label={name}
-              checked={isAmount(form) === (mode === 'AMOUNT')}
-              onChange={() => pickUnit(mode)}
-              disabled={locked}
-            />
-            <span aria-hidden="true">{sign}</span>
-          </label>
-        ))}
-      </div>
-      {amount > 0 && !problem && <CardBreakdown amount={amount} commission={commission} />}
+    <div className="gunluk-cut" role="group" aria-label="Banka kesintisi">
+      <p className="gunluk-cut-line">
+        <span>Karttan çekilen</span> <b className="gunluk-num">{amount > 0 ? formatTRY(amount) : '—'}</b>
+      </p>
+      {PARTS.map(({ mode, label, tone = '' }) => (
+        <LedgerField
+          key={mode}
+          label={label}
+          inputMode="decimal"
+          autoComplete="off"
+          className={`gunluk-num ${tone}`.trim()}
+          value={textOf(mode)}
+          onChange={write(mode)}
+          disabled={locked}
+          problem={mode === written ? problem : ''}
+          showProblem={tried}
+        />
+      ))}
+      {commission !== null && !problem && (
+        <span className="visually-hidden" role="status">
+          {`Komisyon ${formatTRY(commission)}, oran %${rateText(rateFor(amount, commission, bankRateOf(form, setup.banks)))}, hesaba geçecek ${formatTRY(netOf({ amount, expectedCommission: commission }))}`}
+        </span>
+      )}
+      <small className="gunluk-muted">
+        {!locked && 'Birini yazın, ötekiler hesaplanır. '}
+        {commission !== 0 && 'Komisyon, banka parayı yatırınca gider yazılır.'}
+      </small>
     </div>
   );
 }

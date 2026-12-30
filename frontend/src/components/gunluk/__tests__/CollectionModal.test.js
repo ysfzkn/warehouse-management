@@ -297,6 +297,20 @@ describe('plan seçimi', () => {
     expect(screen.getByRole('button', { name: 'Aç' })).toHaveFocus();
   });
 
+  test('bir planda yazılan net, başka plan seçilince onun komisyonuna karışmaz', async () => {
+    const bora = { ...PLAN, planId: 71, customerName: 'Bora Ak', nextDueAmount: 800 };
+    ledgerApi.plans.mockResolvedValue(pageOf([PLAN, bora]));
+    await show();
+    await press(/Ayşe Yılmaz/);
+    pick('Kredi kartı');
+    await act(async () => pick('Ziraat Bankası'));
+    write('Hesaba geçecek (₺)', '700');
+    await press('Başka plan seç');
+    await press(/Bora Ak/);
+    await press('Kaydet');
+    expect(sent()).toEqual([expect.objectContaining({ planId: 71, amount: 800, expectedCommission: 16 })]);
+  });
+
   test('"Başka plan seç" listeye döner', async () => {
     await show();
     await press(/Ayşe Yılmaz/);
