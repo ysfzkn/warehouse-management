@@ -37,8 +37,8 @@ const SALE = {
   amount: 14900,
   branchId: 1,
   branchName: 'Merkez',
-  registerId: 11,
-  registerName: 'Ana Kasa',
+  registerId: null,
+  registerName: null,
   counterRegisterId: null,
   bankId: 5,
   bankName: 'Ziraat Bankası',
@@ -247,8 +247,8 @@ describe('yeni kayıt', () => {
     ['SALE', 'Kredi kartı', 'Banka ödeyene kadar “Bankada bekliyor” görünür.'],
     ['SALE', 'Havale', 'Seçtiğiniz bankadaki hesaba geçmiş sayılır.'],
     ['EXPENSE', 'Kasadan nakit', 'Seçtiğiniz kasadaki nakitten düşer.'],
-    ['EXPENSE', 'Kredi kartı', 'Kasadaki nakit değişmez.'],
-    ['EXPENSE', 'Havale', 'Kasadaki nakit değişmez.'],
+    ['EXPENSE', 'Kredi kartı', 'Kartla ödenir; kart borcu ayrıca “Ödeme yap” ile girilir.'],
+    ['EXPENSE', 'Havale', 'Seçtiğiniz bankadaki hesaptan düşer.'],
   ])('%s, %s: etkisi yazılır', async (type, method, hint) => {
     await show({ type });
     pick(method);
@@ -377,6 +377,90 @@ describe('günü kapanmış kasa', () => {
   });
 });
 
+describe('kartla ve havaleyle ödenen kaydın kasası yoktur', () => {
+  test.each(['Kredi kartı', 'Havale'])(
+    '%s seçilince yalnızca mağaza sorulur ve gönderilir',
+    async (method) => {
+      await show();
+      expect(field(REGISTER)).toBeInTheDocument();
+      pick(method);
+      expect(screen.queryByLabelText(REGISTER)).not.toBeInTheDocument();
+      write('Tutar (₺)', '100');
+      pick('Ziraat Bankası');
+      await press('Kaydet');
+      expect(screen.getByText('Mağazayı seçin.')).toBeInTheDocument();
+      expect(sent()).toEqual([]);
+      write('Mağaza', '2');
+      await press('Kaydet');
+      expect(sent()[0].branchId).toBe(2);
+      expect(sent()[0]).not.toHaveProperty('registerId');
+    }
+  );
+
+  test('kasaların günü kapalıyken pencere kartla açılır ve kaydedilir', async () => {
+    setupOf(CARSI);
+    await show({ closedDay: { date: TODAY, registerIds: [21] } });
+    expect(screen.getByRole('radio', { name: 'Kredi kartı' })).toBeChecked();
+    write('Tutar (₺)', '100');
+    pick('Ziraat Bankası');
+    await press('Kaydet');
+    expect(sent()[0]).toMatchObject({ method: 'CARD', branchId: 2 });
+  });
+
+  test('karta geçince mağaza, seçili kasanınkidir; son kullanılan değil', async () => {
+    localStorage.setItem(LAST_REGISTER, '21');
+    localStorage.setItem('gunluk_last_store:ayse', '1');
+    await show();
+    expect(field(REGISTER)).toHaveValue('21');
+    pick('Kredi kartı');
+    expect(field('Mağaza')).toHaveValue('2');
+  });
+
+  test('nakde çevrilince seçilen mağazanın kasası gelir', async () => {
+    await show();
+    pick('Kredi kartı');
+    write('Mağaza', '2');
+    pick('Nakit');
+    expect(field(REGISTER)).toHaveValue('21');
+  });
+});
+
+describe('kapalı günün kaydı', () => {
+  const CLOSED = {
+    ...SALE,
+    method: 'CASH',
+    bankId: null,
+    bankName: null,
+    registerId: 11,
+    date: TODAY,
+    dayClosed: true,
+  };
+  const closedDay = { date: TODAY, registerIds: [11] };
+  const NOTE = /gün sonu farkı yeniden hesaplanır/;
+
+  test('yöneten kişi düzeltir; farkın yeniden hesaplanacağı söylenir', async () => {
+    await show({ entry: CLOSED, closedDay });
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    write('Tutar (₺)', '500');
+    await press('Kaydet');
+    expect(ledgerApi.updateEntry).toHaveBeenCalledWith(
+      40,
+      expect.objectContaining({ amount: 500, registerId: 11 })
+    );
+  });
+
+  test('silerken de söylenir; açık günün kaydında yazmaz', async () => {
+    await show({ entry: CLOSED, closedDay });
+    await press('Kaydı sil');
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+  });
+
+  test('açık günün kaydında yazmaz', async () => {
+    await show({ entry: { ...CLOSED, dayClosed: false } });
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+  });
+});
+
 describe('kayıt, gösterilenden başka bir güne yazılınca', () => {
   test('bildirim günü söyler', async () => {
     await show({ branchId: 2, shownDate: '2026-12-29' });
@@ -408,12 +492,12 @@ describe('reddedilen işlemden sonra arkadaki gün yenilenir, yazılan durur', (
 
   test('iptal', async () => {
     await show({ entry: SALE });
-    await press('Kaydı iptal et');
-    write('İptal sebebi', 'Mükerrer');
+    await press('Kaydı sil');
+    write('Silme sebebi', 'Mükerrer');
     refuseWith(ledgerApi.cancelEntry, 'LEDGER_003');
-    await press('İptal et');
+    await press('Sil');
     expect(onReload).toHaveBeenCalledTimes(1);
-    expect(field('İptal sebebi')).toHaveValue('Mükerrer');
+    expect(field('Silme sebebi')).toHaveValue('Mükerrer');
   });
 
   test.each([
@@ -475,7 +559,7 @@ describe('kayıtlı hareket', () => {
       method: 'CARD',
       date: '2026-12-20',
       amount: 14900,
-      registerId: 11,
+      branchId: 1,
       bankId: 5,
       categoryId: null,
       description: 'Koltuk',
@@ -489,10 +573,11 @@ describe('kayıtlı hareket', () => {
   test('karttan nakde düzeltilirken banka boşaltılır', async () => {
     await show({ entry: SALE });
     pick('Nakit');
+    write(REGISTER, '11');
     await press('Kaydet');
     expect(ledgerApi.updateEntry).toHaveBeenCalledWith(
       40,
-      expect.objectContaining({ method: 'CASH', bankId: null })
+      expect.objectContaining({ method: 'CASH', bankId: null, registerId: 11 })
     );
   });
 
@@ -507,12 +592,12 @@ describe('kayıtlı hareket', () => {
     const lockReason = 'Bu satışın parası bankadan yatmış. Önce banka ödemesini geri alın.';
     await show({ entry: { ...SALE, editable: false, lockReason } });
     expect(screen.getByText(lockReason)).toBeInTheDocument();
-    ['Tutar (₺)', 'Tarih', REGISTER, 'Açıklama (isteğe bağlı)'].forEach((label) =>
+    ['Tutar (₺)', 'Tarih', 'Mağaza', 'Açıklama (isteğe bağlı)'].forEach((label) =>
       expect(field(label)).toBeDisabled()
     );
     screen.getAllByRole('radio').forEach((radio) => expect(radio).toBeDisabled());
     expect(screen.queryByRole('button', { name: 'Kaydet' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Kaydı iptal et' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Kaydı sil' })).not.toBeInTheDocument();
   });
 
   test('eski kaydın pasif bankası seçeneklerde "(pasif)" ile durur', async () => {
@@ -527,7 +612,9 @@ describe('kayıtlı hareket', () => {
     setupOf(
       branch(1, 'Merkez', 'MANAGE', [register(11, 'Ana Kasa', { active: false }), register(12, 'Yeni Kasa')])
     );
-    await show({ entry: { ...SALE, type: 'EXPENSE', method: 'CASH', bankId: null, categoryId: 9 } });
+    await show({
+      entry: { ...SALE, type: 'EXPENSE', method: 'CASH', bankId: null, registerId: 11, categoryId: 9 },
+    });
     expect(choices('Ne için')).toEqual(['Kira', 'Eski Tür (pasif)']);
     expect(options(REGISTER)).toEqual(['Merkez, Ana Kasa (pasif)', 'Merkez, Yeni Kasa']);
     expect(field(REGISTER)).toHaveValue('11');
@@ -535,14 +622,14 @@ describe('kayıtlı hareket', () => {
 
   test('iptal sebep ister ve rakamlara etkisini söyler', async () => {
     await show({ entry: { ...SALE, method: 'CASH', bankId: null } });
-    await press('Kaydı iptal et');
-    expect(screen.getByRole('dialog', { name: 'Satışı iptal et' })).toHaveTextContent(
+    await press('Kaydı sil');
+    expect(screen.getByRole('dialog', { name: 'Satışı sil' })).toHaveTextContent(
       '₺14.900,00 satış toplamından ve kasadaki nakitten düşer.'
     );
-    await press('İptal et');
+    await press('Sil');
     expect(ledgerApi.cancelEntry).not.toHaveBeenCalled();
-    write('İptal sebebi', 'Mükerrer');
-    await press('İptal et');
+    write('Silme sebebi', 'Mükerrer');
+    await press('Sil');
     expect(ledgerApi.cancelEntry).toHaveBeenCalledWith(40, { reason: 'Mükerrer', version: 3 });
   });
 

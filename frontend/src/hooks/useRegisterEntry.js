@@ -2,7 +2,15 @@ import { useState } from 'react';
 import { formatIsoDateTr } from '../utils/date';
 import { amountProblem, amountText, parseAmount } from '../utils/ledgerAmount';
 import { isMissing, ledgerApi } from '../utils/ledgerApi';
-import { allRegisters, isClosedOn, startingRegister, writableRegisters } from '../utils/ledgerRegisters';
+import {
+  allRegisters,
+  isClosedOn,
+  openRegisters,
+  startingRegister,
+  startingStore,
+  usesRegister,
+  writableStores,
+} from '../utils/ledgerRegisters';
 import { useEntryWindow } from './useEntryWindow';
 import { useLedgerSetup } from './useLedgerSetup';
 
@@ -36,11 +44,13 @@ const dateProblem = (date, today, registers) => {
 };
 
 /**
- * Kasaya bağlı hareketlerin penceresi (EntryModal, CashMoveModal): useEntryWindow'a tutar, kasa,
- * tarih ve açıklamayı ekler. Yeni kayıt date ile açılır; kayıtlı hareket hep kendi tarihini taşır.
+ * Kasaya ya da mağazaya bağlı hareketlerin penceresi (EntryModal, CashMoveModal): useEntryWindow'a
+ * tutar, yer, tarih ve açıklamayı ekler. Para kasadan geçiyorsa yer kasadır, bankadan geçiyorsa
+ * yalnızca mağaza (usesRegister). Yeni kayıt date ile açılır; kayıtlı hareket kendi tarihini taşır.
  *
  * - registerId: kişinin satırından geldiği kasa (startingRegister)
- * - closedDay: sayfadaki günün kilitli kasaları (isClosedOn); o günde seçilemezler
+ * - closedDay: sayfadaki günün kilitli kasaları (isClosedOn); o günde seçilemezler. Var olan kaydı
+ *   düzelten yönetici seçebilir, gün sonu farkını sunucu yeniden hesaplar
  * - extraForm, formOf(entry), read(form): pencerenin kendi alanları; read { body, problems } döndürür
  * - kalanı useEntryWindow'a geçer
  */
@@ -58,19 +68,32 @@ export function useRegisterEntry({
 }) {
   const { me, setup } = useLedgerSetup();
   const [initialForm] = useState(() => {
-    const open = writableRegisters({ me, setup, date, branchId }).filter(
-      ({ id }) => !isClosedOn(closedDay, date, id)
-    );
+    const open = openRegisters({ me, setup, date, branchId, closedDay });
+    const start = startingRegister(open, registerId);
     return {
       amount: '',
       date,
-      registerId: startingRegister(open, registerId),
+      registerId: start,
+      storeId: startingStore(
+        writableStores({ me, setup, date, branchId }),
+        open.find(({ id }) => String(id) === start)?.branchId
+      ),
       description: '',
       ...extraForm,
     };
   });
+  const registers = allRegisters({ me, setup });
+  const reopens = (id) => !!entry && registers.find((register) => register.id === id)?.level === 'MANAGE';
+  const isClosed = (day, id) => isClosedOn(closedDay, day, id) && !reopens(id);
   const closedProblem = (day, id) =>
-    isClosedOn(closedDay, day, id) ? 'Bu kasanın günü kapalı. Başka bir kasa ya da gün seçin.' : '';
+    isClosed(day, id) ? 'Bu kasanın günü kapalı. Başka bir kasa ya da gün seçin.' : '';
+  const chosenIn = (body) =>
+    registers.filter(({ id }) => [body.registerId, body.counterRegisterId].includes(id));
+  /** Kaydın kasası yoksa, ödeme nakde çevrilirse önerilecek kasa. */
+  const onlyRegisterOf = (storeId) => {
+    const own = registers.filter((register) => register.active && register.branchId === storeId);
+    return own.length === 1 ? own[0].id : null;
+  };
 
   const entryWindow = useEntryWindow({
     ...rest,
@@ -79,7 +102,8 @@ export function useRegisterEntry({
     formOf: (saved) => ({
       amount: amountText(saved.amount),
       date: saved.date,
-      registerId: idText(saved.registerId),
+      registerId: idText(saved.registerId ?? onlyRegisterOf(saved.branchId)),
+      storeId: idText(saved.branchId),
       description: saved.description ?? '',
       ...formOf(saved),
     }),
@@ -90,19 +114,20 @@ export function useRegisterEntry({
         type,
         amount,
         date: form.date,
-        registerId: idValue(form.registerId),
         description: form.description.trim() || null,
         ...own.body,
       };
-      const chosen = allRegisters({ me, setup }).filter(({ id }) =>
-        [body.registerId, body.counterRegisterId].includes(id)
-      );
+      const withRegister = usesRegister(type, body.method);
+      if (withRegister) body.registerId = idValue(form.registerId);
+      else body.branchId = idValue(form.storeId);
       return {
         body,
         problems: {
           amount: amountProblem(amount),
-          registerId: form.registerId ? closedProblem(form.date, body.registerId) : 'Kasayı seçin.',
-          date: dateProblem(form.date, me.today, chosen),
+          registerId:
+            withRegister && !form.registerId ? 'Kasayı seçin.' : closedProblem(form.date, body.registerId),
+          storeId: withRegister || form.storeId ? '' : 'Mağazayı seçin.',
+          date: dateProblem(form.date, me.today, chosenIn(body)),
           ...own.problems,
           counterRegisterId:
             own.problems.counterRegisterId || closedProblem(form.date, body.counterRegisterId),
@@ -111,5 +136,20 @@ export function useRegisterEntry({
     },
     loadEntry: (id) => loadEntryOf(entryWindow.current, id),
   });
-  return { ...entryWindow, closedDay };
+
+  const { form, current, body } = entryWindow;
+  const places = body.branchId ? setup.branches.filter(({ id }) => id === body.branchId) : chosenIn(body);
+  return {
+    ...entryWindow,
+    isClosed,
+    withRegister: usesRegister(type, body.method),
+    /** Seçilen yeri yönetiyor mu; geçmiş güne yalnızca yöneten yazar. */
+    manages: me.admin || (places.length > 0 && places.every(({ level }) => level === 'MANAGE')),
+    /** Kaydedilirse kapalı bir günün nakdi değişir. */
+    changesClosedDay:
+      !!current?.editable &&
+      body.method !== 'INSTALMENT' &&
+      type !== 'OPENING_INSTALMENT' &&
+      (current.dayClosed || chosenIn(body).some(({ id }) => isClosedOn(closedDay, form.date, id))),
+  };
 }

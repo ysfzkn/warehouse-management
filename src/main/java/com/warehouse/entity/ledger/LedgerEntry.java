@@ -61,6 +61,11 @@ public class LedgerEntry {
     @JoinColumn(name = "register_id")
     private CashRegister register;
 
+    /** Kasasız hareketin mağazası; kasası olanda boştur, mağazası kasasındandır. Bkz. {@link #ownerBranch()}. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "branch_id")
+    private Branch branch;
+
     /** Kasalar arası aktarımda paranın girdiği kasa. */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "counter_register_id")
@@ -152,6 +157,27 @@ public class LedgerEntry {
     @Version
     @Column(nullable = false)
     private Long version;
+
+    /**
+     * Kasa yalnızca nakdi değiştiren harekette ve taksitli satışta sorulur. Kart ve havale bankadan
+     * geçer; kasayla ve kasanın gün kapanışıyla ilgisi yoktur.
+     */
+    public static boolean usesRegister(LedgerEntryType type, LedgerPaymentMethod method) {
+        return switch (type) {
+            case BANK_IN, BANK_OUT, BANK_TRANSFER, BANK_SETTLEMENT, OPENING_RECEIVABLE -> false;
+            default -> method != LedgerPaymentMethod.CARD && method != LedgerPaymentMethod.TRANSFER;
+        };
+    }
+
+    /** Eskiden kasayla girilmiş kart ve havale kayıtlarında da {@code false}. */
+    public boolean usesRegister() {
+        return usesRegister(type, method);
+    }
+
+    /** Hareketin mağazası; virmanda, banka ödemesinde ve devreden alacakta {@code null}. */
+    public Branch ownerBranch() {
+        return register == null ? branch : register.getBranch();
+    }
 
     /** Taksitleri olan ve tahsilatların bağlandığı hareket: taksitli satış ya da devreden taksit. */
     public boolean isInstalmentPlan() {

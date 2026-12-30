@@ -1,6 +1,6 @@
 import { useAdminToast } from '../components/AdminToast';
 import { windowFor } from '../components/gunluk/entryWindows';
-import { writableRegisters } from '../utils/ledgerRegisters';
+import { writableRegisters, writableStores } from '../utils/ledgerRegisters';
 import { useServerDay } from './useServerDay';
 
 /** Hangi düğmenin beklediği: kasa satırlarında aynı işlem kasa başına bir kez bulunur. */
@@ -22,8 +22,11 @@ export function useNewEntryWindow({ pickedDate, branchId, show, isOpen }) {
   const openNew = (type, registerId) =>
     askDay(openingKey(type, registerId), (fresh) => {
       const date = pickedDate ?? fresh.me.today;
-      if (!writableRegisters({ ...fresh, date, branchId }).length) {
-        toast.warning('Bu güne kayıt ekleyebileceğiniz bir kasa kalmadı.');
+      // Satış, gider ve tahsilat kartla da girilebilir; öteki işlemler kasasız olmaz.
+      const cashless = ['SALE', 'EXPENSE', 'INSTALMENT_COLLECTION'].includes(type);
+      const places = cashless ? writableStores : writableRegisters;
+      if (!places({ ...fresh, date, branchId }).length) {
+        toast.warning('Bu güne kayıt ekleyebileceğiniz bir yer kalmadı.');
         return;
       }
       show(windowFor(type), { type, date, branchId, registerId });

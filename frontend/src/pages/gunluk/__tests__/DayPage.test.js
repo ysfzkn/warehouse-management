@@ -37,6 +37,7 @@ const entry = (id, type, extra) => ({
   date: TODAY,
   createdAt: `${TODAY}T10:12:30.5`,
   amount: 100,
+  branchId: 1,
   branchName: 'Merkez',
   registerId: 11,
   registerName: 'Ana Kasa',
@@ -524,7 +525,7 @@ describe('kim ne yapabilir', () => {
     setupOf(withLevel('VIEW'));
     await press('Satış ekle');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByText('Bu güne kayıt ekleyebileceğiniz bir kasa kalmadı.')).toBeInTheDocument();
+    expect(screen.getByText('Bu güne kayıt ekleyebileceğiniz bir yer kalmadı.')).toBeInTheDocument();
   });
 
   test('hiç kasa yokken yöneten kişi kurulum ekranına yönlendirilir', async () => {
@@ -630,7 +631,8 @@ describe('neden eklenemediği', () => {
   const OPENS_TODAY = (level) => [
     { ...MERKEZ, level, registers: [{ ...register(11, 'Ana Kasa'), openingDate: TODAY }] },
   ];
-  const NOT_OPENED = 'Kasa bu tarihte henüz açılmamıştı. Açılış tarihi: 28.12.2026.';
+  const NOT_OPENED =
+    'Kart ve havale girebilirsiniz; nakit için kasa bu tarihte henüz açılmamıştı. Açılış tarihi: 28.12.2026.';
   const NEEDS_MANAGE = 'Geçmiş güne yalnızca mağazayı yöneten kişi kayıt ekler.';
 
   test.each([
@@ -642,7 +644,8 @@ describe('neden eklenemediği', () => {
     setupOf(OPENS_TODAY(level));
     await show();
     await press('Önceki gün');
-    noButton('Satış ekle');
+    noButton('Kasadan bankaya yatır');
+    expect(!!screen.queryByRole('button', { name: 'Satış ekle' })).toBe(reason === NOT_OPENED);
     expect(screen.getByText(reason)).toBeInTheDocument();
   });
 
@@ -655,7 +658,7 @@ describe('neden eklenemediği', () => {
     await press('Önceki gün');
     expect(
       screen.getByText(
-        'Kayıt girebileceğiniz kasalar bu tarihte henüz açılmamıştı. İlk açılış tarihi: 28.12.2026.'
+        'Kart ve havale girebilirsiniz; nakit için kasalar bu tarihte henüz açılmamıştı. İlk açılış tarihi: 28.12.2026.'
       )
     ).toBeInTheDocument();
   });
@@ -667,7 +670,7 @@ describe('neden eklenemediği', () => {
     ]);
     await show();
     await act(async () => write('Mağaza', '2'));
-    noButton('Satış ekle');
+    noButton('Kasadan bankaya yatır');
   };
 
   test.each([
@@ -676,7 +679,7 @@ describe('neden eklenemediği', () => {
   ])('etkin kasası olmayan mağazada %s kurulum ekranına yönlendirilir', async (_, me, level) => {
     as(me);
     await chooseEmpty(level);
-    expect(screen.getByText(/Seçtiğiniz mağazada etkin kasa yok/)).toBeInTheDocument();
+    expect(screen.getByText(/seçtiğiniz mağazada etkin kasa yok/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('link', { name: 'Mağazalar ve yetkiler ekranından ekleyin' }));
     expect(screen.getByTestId('address')).toHaveTextContent('/gunluk/magazalar');
   });
@@ -685,7 +688,9 @@ describe('neden eklenemediği', () => {
     as({ levels: { 1: 'RECORD', 2: 'RECORD' } });
     await chooseEmpty('RECORD');
     expect(
-      screen.getByText('Seçtiğiniz mağazada etkin kasa yok. Yöneticinizden eklemesini isteyin.')
+      screen.getByText(
+        'Kart ve havale girebilirsiniz; nakit için seçtiğiniz mağazada etkin kasa yok. Yöneticinizden eklemesini isteyin.'
+      )
     ).toBeInTheDocument();
     expect(
       screen.queryByRole('link', { name: 'Mağazalar ve yetkiler ekranından ekleyin' })
@@ -697,6 +702,7 @@ describe('neden eklenemediği', () => {
     as({ admin: true });
     await chooseEmpty(null, { active: false });
     expect(screen.getByText('Seçtiğiniz mağaza pasif, yeni kayıt girilemez.')).toBeInTheDocument();
+    noButton('Satış ekle');
   });
 
   test('yalnızca gören kişiye bir sebep yazılmaz', async () => {
@@ -759,14 +765,26 @@ describe('kasalar', () => {
     [...CASH_ACTIONS, `Günü aç: ${MERKEZ_ROW}`].forEach(noButton);
   });
 
-  test('yazılabilen bütün kasalar kapandıysa ekleme düğmeleri kalkar, sebebi yazılır', async () => {
+  test('yazılabilen bütün kasalar kapandıysa nakit işlemi kalkar, sebebi yazılır; kart ve havale girilir', async () => {
     setupOf([MERKEZ]);
     withRegister({ closing, closable: false, locked: true });
     await show();
-    ['Satış ekle', 'Gider ekle', 'Kasadan bankaya yatır'].forEach(noButton);
+    noButton('Kasadan bankaya yatır');
     expect(
-      screen.getByText('Bugünün kasaları kapandı. Kayıt eklemek için önce günü açmak gerekir.')
+      screen.getByText(
+        'Bugünün kasaları kapandı. Kart ve havale girebilirsiniz; nakit için önce günü açmak gerekir.'
+      )
     ).toBeInTheDocument();
+    await press('Satış ekle');
+    expect(screen.getByRole('radio', { name: 'Kredi kartı' })).toBeChecked();
+  });
+
+  test('mağazanın etkin kasası yokken de kart ve havale girilir', async () => {
+    setupOf([{ ...MERKEZ, registers: MERKEZ.registers.map((own) => ({ ...own, active: false })) }]);
+    await show();
+    noButton('Kasadan bankaya yatır');
+    await press('Satış ekle');
+    expect(screen.getByRole('radio', { name: 'Kredi kartı' })).toBeChecked();
   });
 
   test('kapanmış günden geçerken onun kilidi yeni güne uygulanmaz', async () => {

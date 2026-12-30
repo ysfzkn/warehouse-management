@@ -15,9 +15,7 @@ function Row({ entry, branchId, marked, onOpen, onCheck }) {
   const place = placeText(entry);
   const signed = signedTRY(entry);
   const Text = cancelledAt ? 's' : 'span';
-  const name = [day, typeText(entry), title, signed, cancelledAt && 'iptal edildi,']
-    .filter(Boolean)
-    .join(', ');
+  const name = [day, typeText(entry), title, signed, cancelledAt && 'silindi,'].filter(Boolean).join(', ');
   return (
     <tr>
       {marked && (
@@ -39,7 +37,7 @@ function Row({ entry, branchId, marked, onOpen, onCheck }) {
         >
           <Text>{title}</Text>
         </button>{' '}
-        {cancelledAt && <span className="gunluk-tag">İptal</span>}
+        {cancelledAt && <span className="gunluk-tag">Silindi</span>}
         <BankTag entry={entry} />
         {description && description !== title && (
           <span className="gunluk-muted gunluk-under">{description}</span>

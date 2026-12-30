@@ -28,6 +28,10 @@ public interface DayClosingRepository extends JpaRepository<DayClosing, Long> {
             + "WHERE c.register.id IN :registerIds AND c.closingDate = :date AND c.reopenedAt IS NULL")
     List<DayClosing> findValidOn(@Param("registerIds") Collection<Long> registerIds, @Param("date") LocalDate date);
 
+    /** Kasanın o günden başlayan geçerli kapanışları, eskiden yeniye. */
+    List<DayClosing> findByRegisterIdAndReopenedAtIsNullAndClosingDateGreaterThanEqualOrderByClosingDate(
+            Long registerId, LocalDate from);
+
     interface LastClosing {
         Long getRegisterId();
 

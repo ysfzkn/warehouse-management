@@ -15,6 +15,8 @@ import java.util.UUID;
  * @param version   yalnızca düzeltmede kullanılır
  * @param planId      yalnızca taksit tahsilatında: paranın sayılacağı plan
  * @param instalments peşinat dışındaki taksitler, vade sırasıyla; yalnızca plan girilirken
+ * @param branchId    kart, havale ve hesap hareketinde mağaza; bunlarda kasa yoktur. Eski ekranın
+ *                    gönderdiği kasa da kabul edilir, yalnızca mağazası alınır
  */
 public record LedgerEntryRequest(
         UUID requestId,
@@ -34,7 +36,8 @@ public record LedgerEntryRequest(
         BigDecimal expectedCommission,
         Long planId,
         DownPayment downPayment,
-        List<InstalmentRequest> instalments) {
+        List<InstalmentRequest> instalments,
+        Long branchId) {
 
     /** Taksitli satışla birlikte alınan para; satışın kasasına ve gününe yazılır. */
     public record DownPayment(BigDecimal amount, LedgerPaymentMethod method, Long bankId,

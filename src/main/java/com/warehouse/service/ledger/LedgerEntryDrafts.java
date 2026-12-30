@@ -2,6 +2,7 @@ package com.warehouse.service.ledger;
 
 import com.warehouse.dto.ledger.LedgerEntryRequest;
 import com.warehouse.entity.ledger.Bank;
+import com.warehouse.entity.ledger.Branch;
 import com.warehouse.entity.ledger.CashRegister;
 import com.warehouse.entity.ledger.ExpenseCategory;
 import com.warehouse.entity.ledger.LedgerEntry;
@@ -11,6 +12,7 @@ import com.warehouse.enums.ledger.LedgerPaymentMethod;
 import com.warehouse.exception.ErrorCode;
 import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.repository.ledger.BankRepository;
+import com.warehouse.repository.ledger.BranchRepository;
 import com.warehouse.repository.ledger.CashRegisterRepository;
 import com.warehouse.repository.ledger.ExpenseCategoryRepository;
 import com.warehouse.util.TurkishText;
@@ -19,7 +21,6 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.EnumSet;
-import java.util.List;
 import java.util.Set;
 
 import static com.warehouse.service.ledger.LedgerChecks.MAX_TEXT_LENGTH;
@@ -27,6 +28,7 @@ import static com.warehouse.service.ledger.LedgerChecks.found;
 import static com.warehouse.service.ledger.LedgerChecks.invalid;
 import static com.warehouse.service.ledger.LedgerChecks.required;
 import static com.warehouse.service.ledger.LedgerChecks.validAmount;
+import static com.warehouse.service.ledger.LedgerEntryLocks.branchesOf;
 import static com.warehouse.service.ledger.LedgerEntryLocks.registersOf;
 
 /**
@@ -46,14 +48,17 @@ public class LedgerEntryDrafts {
 
     private final LedgerAccess access;
     private final LedgerClock clock;
+    private final BranchRepository branchRepository;
     private final CashRegisterRepository registerRepository;
     private final BankRepository bankRepository;
     private final ExpenseCategoryRepository categoryRepository;
 
-    public LedgerEntryDrafts(LedgerAccess access, LedgerClock clock, CashRegisterRepository registerRepository,
-                             BankRepository bankRepository, ExpenseCategoryRepository categoryRepository) {
+    public LedgerEntryDrafts(LedgerAccess access, LedgerClock clock, BranchRepository branchRepository,
+                             CashRegisterRepository registerRepository, BankRepository bankRepository,
+                             ExpenseCategoryRepository categoryRepository) {
         this.access = access;
         this.clock = clock;
+        this.branchRepository = branchRepository;
         this.registerRepository = registerRepository;
         this.bankRepository = bankRepository;
         this.categoryRepository = categoryRepository;
@@ -63,20 +68,25 @@ public class LedgerEntryDrafts {
      * İsteğin denetlenmiş hâli; kaydedilmez. Hangi alanların dolu olacağına {@link #requireFieldsOf}
      * önceden bakmış olmalıdır. Bütün denetimler geçmeden var olan kayda dokunulmaz.
      *
+     * @param register nakit hareketinin ve taksitli satışın kasası, ötekilerde {@code null}
+     * @param branch   kasasız hareketin mağazası, yoksa {@code null}
      * @param current düzeltilen kayıt, girişte {@code null}; onda zaten duran pasif kasa, mağaza,
      *                banka ve gider türü kalabilir, başka bir pasife geçilemez
      */
     LedgerEntry draft(LedgerEntryType type, LedgerEntryRequest request, CashRegister register, CashRegister counter,
-                      LedgerEntry current) {
+                      Branch branch, LedgerEntry current) {
         LedgerEntry entry = new LedgerEntry();
         entry.setRegister(register);
         entry.setCounterRegister(counter);
-        entry.setEntryDate(validDate(request.date(), registersOf(entry)));
-        requireActive(register, current == null ? null : current.getRegister());
-        requireActive(counter, current == null ? null : current.getCounterRegister());
-
+        entry.setBranch(branch);
         entry.setType(type);
         entry.setMethod(request.method());
+        entry.setEntryDate(validDate(request.date(), entry));
+        // Eski kart kaydında kalan kasa sayılmaz; nakde çevrilirken pasif kasa seçilemez.
+        requireActive(register, current == null || !current.usesRegister() ? null : current.getRegister());
+        requireActive(counter, current == null ? null : current.getCounterRegister());
+        requireActive(branch, current == null ? null : current.ownerBranch());
+
         entry.setAmount(validAmount(request.amount()));
         entry.setBank(bankFor(request.bankId(), current == null ? null : current.getBank()));
         entry.setCategory(categoryFor(request.categoryId(), current == null ? null : current.getCategory()));
@@ -109,7 +119,7 @@ public class LedgerEntryDrafts {
         if (request.method() == LedgerPaymentMethod.INSTALMENT && type != LedgerEntryType.SALE) {
             throw invalid("Taksitli ödeme yalnızca satışta seçilir. Başka bir ödeme şekli seçin.");
         }
-        requireField(request.registerId(), hasRegister(type), "Kasa");
+        requirePlace(type, request);
         requireField(request.method(), hasMethod, "Ödeme şekli");
         requireField(request.bankId(), needsBank, "Banka");
         requireField(request.categoryId(), type == LedgerEntryType.EXPENSE, "Gider türü");
@@ -125,6 +135,16 @@ public class LedgerEntryDrafts {
         if (request.expectedCommission() != null
                 && (request.method() != LedgerPaymentMethod.CARD || type == LedgerEntryType.EXPENSE)) {
             throw invalid("Beklenen kesinti yalnızca kartla alınan parada yazılır. Kesintiyi boş bırakın.");
+        }
+    }
+
+    /** Kasasız harekette mağaza yeter; eski ekran onun yerine kasa gönderir. */
+    private static void requirePlace(LedgerEntryType type, LedgerEntryRequest request) {
+        if (hasStore(type) && !LedgerEntry.usesRegister(type, request.method())) {
+            required(request.branchId() == null ? request.registerId() : request.branchId(), "Mağaza");
+        } else {
+            requireField(request.registerId(), hasStore(type), "Kasa");
+            requireField(request.branchId(), false, "Mağaza");
         }
     }
 
@@ -165,8 +185,27 @@ public class LedgerEntryDrafts {
     }
 
     /** Virmanın ve devreden banka alacağının mağazası yoktur; ikisini de yalnızca yönetici girer. */
-    static boolean hasRegister(LedgerEntryType type) {
+    static boolean hasStore(LedgerEntryType type) {
         return type != LedgerEntryType.OPENING_RECEIVABLE && type != LedgerEntryType.BANK_TRANSFER;
+    }
+
+    /** İsteğin kasası; hareket kasasızsa {@code null}. {@link #requireFieldsOf} önce çağrılmış olmalıdır. */
+    CashRegister registerOf(LedgerEntryType type, LedgerEntryRequest request) {
+        return LedgerEntry.usesRegister(type, request.method()) ? writableRegister(type, request.registerId())
+                : null;
+    }
+
+    /** Kasasız hareketin mağazası; hareketin kasası varsa ya da mağazası yoksa {@code null}. */
+    Branch branchOf(LedgerEntryType type, LedgerEntryRequest request) {
+        if (!hasStore(type) || LedgerEntry.usesRegister(type, request.method())) {
+            return null;
+        }
+        if (request.branchId() == null) {
+            return writableRegister(type, request.registerId()).getBranch();
+        }
+        Branch branch = found(branchRepository.findById(request.branchId()));
+        access.require(branch.getId(), LedgerLevel.RECORD);
+        return branch;
     }
 
     /** Görünmeyen kasa, olmayan kasayla aynı cevabı verir. */
@@ -177,24 +216,24 @@ public class LedgerEntryDrafts {
         return register;
     }
 
-    private LocalDate validDate(LocalDate requested, List<CashRegister> registers) {
+    private LocalDate validDate(LocalDate requested, LedgerEntry entry) {
         LocalDate date = required(requested, "Tarih");
         LocalDate today = clock.today();
         if (date.isAfter(today)) {
             throw invalid("İleri tarihli kayıt girilemez. Bugünü ya da geçmiş bir günü seçin.");
         }
-        if (registers.stream().anyMatch(register -> date.isBefore(register.getOpeningDate()))) {
+        if (registersOf(entry).stream().anyMatch(register -> date.isBefore(register.getOpeningDate()))) {
             throw invalid("Kasanın açılış tarihinden önceye kayıt girilemez. Daha yeni bir tarih seçin.");
         }
-        if (date.isBefore(today) && !registers.stream().allMatch(this::isManaged)) {
+        if (date.isBefore(today) && !branchesOf(entry).stream().allMatch(this::isManaged)) {
             throw new WarehouseManagementException(ErrorCode.UNAUTHORIZED_ACTION,
                     "Geçmiş güne yalnızca yönetme yetkisi olan kişi kayıt girebilir.");
         }
         return date;
     }
 
-    private boolean isManaged(CashRegister register) {
-        return access.levelFor(register.getBranch().getId())
+    private boolean isManaged(Branch branch) {
+        return access.levelFor(branch.getId())
                 .filter(level -> level.covers(LedgerLevel.MANAGE))
                 .isPresent();
     }
@@ -208,6 +247,12 @@ public class LedgerEntryDrafts {
                 && register.getBranch().getId().equals(current.getBranch().getId());
         if (!register.isActive() || !sameBranch && !register.getBranch().isActive()) {
             throw invalid("Pasif kasaya ya da mağazaya kayıt girilemez. Etkin bir kasa seçin.");
+        }
+    }
+
+    private static void requireActive(Branch branch, Branch current) {
+        if (branch != null && !branch.isActive() && (current == null || !branch.getId().equals(current.getId()))) {
+            throw invalid("Pasif mağazaya kayıt girilemez. Etkin bir mağaza seçin.");
         }
     }
 

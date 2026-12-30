@@ -31,6 +31,7 @@ public final class LedgerSpecifications {
     private static final String TYPE = "type";
     private static final String ENTRY_DATE = "entryDate";
     private static final String REGISTER = "register";
+    private static final String BRANCH = "branch";
     private static final String COUNTER_REGISTER = "counterRegister";
     private static final String SETTLEMENT = "settlement";
     private static final String CANCELLED_AT = "cancelledAt";
@@ -57,10 +58,10 @@ public final class LedgerSpecifications {
     }
 
     /**
-     * Kişinin gördüğü satırlar. Kasalı satır, kasalarından birinin mağazası görünüyorsa görünür.
+     * Kişinin gördüğü satırlar. Mağazası olan satır, mağazalarından biri görünüyorsa görünür.
      * Banka ödemesi, bağlı bütün satışlar görünüyorsa görünür. Bağlı satışı kalmamış ya da iptal
      * edilmiş ödemeyi yalnızca yönetici görür: hangi mağazalara ait olduğu artık satırdan
-     * anlaşılmaz. Kasası olmayan diğer satırlar da yalnızca yöneticiyedir.
+     * anlaşılmaz. Mağazası olmayan diğer satırlar da yalnızca yöneticiyedir.
      */
     public static Specification<LedgerEntry> visibleTo(Set<Long> branchIds, boolean admin) {
         if (admin) {
@@ -70,8 +71,8 @@ public final class LedgerSpecifications {
             return (entry, query, cb) -> cb.disjunction();
         }
         return (entry, query, cb) -> cb.or(
-                branchOf(entry, REGISTER).in(branchIds),
-                branchOf(entry, COUNTER_REGISTER).in(branchIds),
+                ownerBranchOf(entry, cb).in(branchIds),
+                counterBranchOf(entry).in(branchIds),
                 isFullyVisibleSettlement(entry, query, cb, branchIds));
     }
 
@@ -95,7 +96,7 @@ public final class LedgerSpecifications {
                 between(filter.from(), filter.to()),
                 filter.branchId() == null ? UNRESTRICTED : ofBranch(filter.branchId()),
                 filter.registerId() == null ? UNRESTRICTED : is(filter.registerId(), REGISTER, "id")
-                        .or(is(filter.registerId(), COUNTER_REGISTER, "id")),
+                        .and(usingRegister()).or(is(filter.registerId(), COUNTER_REGISTER, "id")),
                 is(filter.type(), TYPE),
                 is(filter.method(), METHOD),
                 filter.bankId() == null ? UNRESTRICTED : is(filter.bankId(), BANK, "id")
@@ -115,9 +116,9 @@ public final class LedgerSpecifications {
                 : (entry, query, cb) -> cb.lessThanOrEqualTo(entry.get(ENTRY_DATE), to));
     }
 
-    private static Specification<LedgerEntry> ofBranch(Long branchId) {
-        return (entry, query, cb) -> cb.or(cb.equal(branchOf(entry, REGISTER), branchId),
-                cb.equal(branchOf(entry, COUNTER_REGISTER), branchId));
+    static Specification<LedgerEntry> ofBranch(Long branchId) {
+        return (entry, query, cb) -> cb.or(cb.equal(ownerBranchOf(entry, cb), branchId),
+                cb.equal(counterBranchOf(entry), branchId));
     }
 
     /** Boş değer süzmez. */
@@ -138,7 +139,7 @@ public final class LedgerSpecifications {
      * <p>Tahsilatın müşterisi kendi satırında değil planındadır. Planı görünmeyen tahsilat onunla
      * bulunmaz; yoksa arama, satırda gizlenen adı ele verirdi.</p>
      */
-    private static Specification<LedgerEntry> containing(String text, Set<Long> branchIds) {
+    static Specification<LedgerEntry> containing(String text, Set<Long> branchIds) {
         List<String> patterns = searchPatterns(text);
         return (entry, query, cb) -> {
             Predicate own = matchesAny(entry, patterns, cb);
@@ -148,7 +149,7 @@ public final class LedgerSpecifications {
             Subquery<Long> plans = query.subquery(Long.class);
             Root<LedgerEntry> plan = plans.from(LedgerEntry.class);
             plans.select(plan.get("id")).where(matchesAny(plan, patterns, cb),
-                    branchOf(plan, REGISTER).in(branchIds));
+                    ownerBranchOf(plan, cb).in(branchIds));
             return cb.or(own, entry.get("plan").get("id").in(plans));
         };
     }
@@ -230,13 +231,18 @@ public final class LedgerSpecifications {
                         customer.get("phone"), text, cb));
     }
 
+    /** Arama için sadeleştirilmeden saklanan metinde arar; Türkçe harf ve büyük küçük ayrımı yoktur. */
+    static Predicate plainContains(Expression<String> column, String text, CriteriaBuilder cb) {
+        String pattern = TurkishText.searchPattern(text);
+        return pattern == null ? cb.disjunction()
+                : cb.like(cb.lower(cb.function("translate", String.class, column,
+                        cb.literal(TURKISH_LETTERS), cb.literal(PLAIN_LETTERS))), pattern);
+    }
+
     private static Predicate nameOrPhoneContains(Expression<String> name, Expression<String> phone, String text,
                                                  CriteriaBuilder cb) {
-        String pattern = TurkishText.searchPattern(text);
         String digits = phoneDigits(text);
-        Predicate byName = pattern == null ? cb.disjunction()
-                : cb.like(cb.lower(cb.function("translate", String.class, name,
-                        cb.literal(TURKISH_LETTERS), cb.literal(PLAIN_LETTERS))), pattern);
+        Predicate byName = plainContains(name, text, cb);
         Predicate byPhone = digits.length() < MIN_PHONE_DIGITS ? cb.disjunction()
                 : cb.like(digitsOf(phone, cb), "%" + digits + "%");
         return cb.or(byName, byPhone);
@@ -261,7 +267,7 @@ public final class LedgerSpecifications {
         // Devreden alacağın kasası yoktur; iç birleştirme onu düşürüp ödemeyi görünür kılardı.
         Subquery<Long> hidden = query.subquery(Long.class);
         Root<LedgerEntry> hiddenRow = hidden.from(LedgerEntry.class);
-        Path<Long> branch = branchOf(hiddenRow, REGISTER);
+        Expression<Long> branch = ownerBranchOf(hiddenRow, cb);
         hidden.select(hiddenRow.get("id")).where(
                 cb.equal(hiddenRow.get(SETTLEMENT), entry),
                 cb.or(cb.isNull(branch), cb.not(branch.in(branchIds))));
@@ -271,7 +277,21 @@ public final class LedgerSpecifications {
                 cb.exists(linked), cb.not(cb.exists(hidden)));
     }
 
-    private static Path<Long> branchOf(From<?, LedgerEntry> entry, String register) {
-        return entry.join(register, JoinType.LEFT).get("branch").get("id");
+    /** {@link LedgerEntry#ownerBranch()} ile aynı. */
+    private static Expression<Long> ownerBranchOf(From<?, LedgerEntry> entry, CriteriaBuilder cb) {
+        return cb.coalesce(entry.join(REGISTER, JoinType.LEFT).get(BRANCH).<Long>get("id"),
+                entry.get(BRANCH).<Long>get("id"));
+    }
+
+    private static Expression<Long> counterBranchOf(From<?, LedgerEntry> entry) {
+        return entry.join(COUNTER_REGISTER, JoinType.LEFT).get(BRANCH).get("id");
+    }
+
+    /** {@link LedgerEntry#usesRegister()} ile aynı; eskiden kasayla girilmiş kart ve havaleyi ayıklar. */
+    private static Specification<LedgerEntry> usingRegister() {
+        return (entry, query, cb) -> cb.and(
+                cb.not(entry.get(TYPE).in(LedgerEntryType.BANK_IN, LedgerEntryType.BANK_OUT)),
+                cb.or(cb.isNull(entry.get(METHOD)), cb.not(entry.get(METHOD)
+                        .in(LedgerPaymentMethod.CARD, LedgerPaymentMethod.TRANSFER))));
     }
 }

@@ -311,15 +311,15 @@ describe('kayıtlı alacak', () => {
 
   test('iptal sebep ister ve ne olacağını söyler', async () => {
     await show({ entry: ENTRY });
-    await press('Kaydı iptal et');
-    expect(screen.getByRole('dialog', { name: 'Devreden alacağı iptal et' })).toHaveTextContent(
+    await press('Kaydı sil');
+    expect(screen.getByRole('dialog', { name: 'Devreden alacağı sil' })).toHaveTextContent(
       '₺40.000,00 bankanın bekleyen toplamından düşer.'
     );
-    expect(field('İptal sebebi')).toHaveFocus();
-    await press('İptal et');
+    expect(field('Silme sebebi')).toHaveFocus();
+    await press('Sil');
     expect(ledgerApi.cancelEntry).not.toHaveBeenCalled();
-    write('İptal sebebi', 'İki kez girilmiş');
-    await press('İptal et');
+    write('Silme sebebi', 'İki kez girilmiş');
+    await press('Sil');
     expect(ledgerApi.cancelEntry).toHaveBeenCalledWith(40, { reason: 'İki kez girilmiş', version: 3 });
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
@@ -327,8 +327,8 @@ describe('kayıtlı alacak', () => {
   test('iptalden vazgeçince pencere kapanmaz, yazılanlar durur', async () => {
     await show({ entry: ENTRY });
     write('Tutar (₺)', '500');
-    await press('Kaydı iptal et');
-    fireEvent.keyDown(field('İptal sebebi'), { key: 'Escape' });
+    await press('Kaydı sil');
+    fireEvent.keyDown(field('Silme sebebi'), { key: 'Escape' });
     expect(onClose).not.toHaveBeenCalled();
     expect(field('Tutar (₺)')).toHaveValue('500');
     await historyLoaded();
@@ -336,14 +336,14 @@ describe('kayıtlı alacak', () => {
 
   test('iptal ederken kayıt değişmişse önce güncel hâli gösterilir', async () => {
     await show({ entry: ENTRY });
-    await press('Kaydı iptal et');
-    write('İptal sebebi', 'Yanlış');
+    await press('Kaydı sil');
+    write('Silme sebebi', 'Yanlış');
     ledgerApi.cancelEntry.mockRejectedValueOnce(stale());
     ledgerApi.entries.mockResolvedValue({ content: [{ ...ENTRY, amount: 45000, version: 4 }] });
-    await press('İptal et');
+    await press('Sil');
     expect(field('Tutar (₺)')).toHaveValue('45.000,00');
     expect(screen.getByRole('alert').textContent).toBe(
-      'Bu kayıt siz açtıktan sonra değişti. Güncel hâli yüklendi. Hâlâ gerekiyorsa yeniden iptal edin.'
+      'Bu kayıt siz açtıktan sonra değişti. Güncel hâli yüklendi. Hâlâ gerekiyorsa yeniden silin.'
     );
   });
 
@@ -368,7 +368,7 @@ describe('kayıtlı alacak', () => {
     ['Tutar (₺)', 'Tarih', 'Banka', 'Açıklama (isteğe bağlı)'].forEach((label) =>
       expect(field(label)).toBeDisabled()
     );
-    expect(screen.queryByRole('button', { name: 'Kaydı iptal et' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Kaydı sil' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Kapat' })).toBeEnabled();
   });
 
@@ -398,7 +398,7 @@ describe('kayıtlı alacak', () => {
     expect(update).toContain('Tutar: ₺4.000,00 → ₺40.000,00');
     expect(update).toContain('Açıklama: boş → Kasım');
     expect(update).not.toContain('Tarih');
-    expect(cancel).toContain('ali iptal etti, 22.12.2026 11:00');
+    expect(cancel).toContain('ali sildi, 22.12.2026 11:00');
     expect(cancel).toContain('Sebep: Mükerrer');
   });
 

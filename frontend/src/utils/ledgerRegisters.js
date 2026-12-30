@@ -4,6 +4,10 @@ import { itemName } from './ledgerItems';
 /** Yönetici ya da en az bir mağazayı yöneten kişi. */
 export const managesAny = (me) => me.admin || Object.values(me.levels).includes('MANAGE');
 
+/** Kişinin yönettiği mağazalar. */
+export const managedBranches = ({ me, setup }) =>
+  setup.branches.filter(({ level }) => me.admin || level === 'MANAGE');
+
 /** Görülen bütün kasalar: { id, branchId, label, openingDate, active, level }. */
 export const allRegisters = ({ me, setup }) =>
   setup.branches.flatMap((branch) =>
@@ -30,24 +34,46 @@ export const writableRegisters = ({ me, setup, date, branchId }) =>
       (register.level === 'MANAGE' || (register.level === 'RECORD' && date === me.today))
   );
 
-const storageKey = () => `gunluk_last_register:${localStorage.getItem('auth_user') ?? ''}`;
+/**
+ * Hareket kasadan mı geçiyor. Kart ve havale bankadan geçer: kasa sorulmaz, kasanın gün kapanışı da
+ * onları kilitlemez. Sunucudaki kuralla (LedgerEntry.usesRegister) aynıdır.
+ */
+export const usesRegister = (type, method) =>
+  !['BANK_IN', 'BANK_OUT'].includes(type) && !['CARD', 'TRANSFER'].includes(method);
 
-/** Oturumdaki kişinin son satış ya da giderini girdiği kasanın id'si, metin olarak. */
-export const lastRegister = () => {
+/** Kişinin o güne kasasız kayıt (kart, havale, hesap hareketi) girebileceği mağazalar. */
+export const writableStores = ({ me, setup, date, branchId }) =>
+  setup.branches.filter(({ id, active, level }) => {
+    const own = me.admin ? 'MANAGE' : level;
+    return (
+      active &&
+      (!branchId || id === branchId) &&
+      (own === 'MANAGE' || (own === 'RECORD' && date === me.today))
+    );
+  });
+
+const recall = (name) => {
   try {
-    return localStorage.getItem(storageKey());
+    return localStorage.getItem(`${name}:${localStorage.getItem('auth_user') ?? ''}`);
   } catch {
     return null; // Depo kapalıysa yalnızca öneri kaybolur.
   }
 };
-
-export const rememberRegister = (registerId) => {
+const remember = (name, id) => {
   try {
-    localStorage.setItem(storageKey(), registerId);
+    localStorage.setItem(`${name}:${localStorage.getItem('auth_user') ?? ''}`, id);
   } catch {
-    // Kayıt yapıldı; kasanın hatırlanmaması bunu bozmamalı.
+    // Kayıt yapıldı; yerinin hatırlanmaması bunu bozmamalı.
   }
 };
+
+/** Oturumdaki kişinin son satış ya da giderini girdiği kasanın id'si, metin olarak. */
+export const lastRegister = () => recall('gunluk_last_register');
+export const rememberRegister = (registerId) => remember('gunluk_last_register', registerId);
+
+/** Son kasasız kaydının mağazası. */
+export const lastStore = () => recall('gunluk_last_store');
+export const rememberStore = (branchId) => remember('gunluk_last_store', branchId);
 
 /**
  * Pencerenin açılıştaki kasası. Kişi bir kasanın satırından geldiyse (requested) yalnızca o kasa
@@ -62,9 +88,32 @@ export const startingRegister = (registers, requested) => {
   return start ? String(start.id) : '';
 };
 
+/**
+ * Kasasız kaydın pencere açılırkenki mağazası: seçili gelen kasanınki, yoksa son kullanılan, o da
+ * yoksa tek seçenek. Nakitten karta geçince mağaza sessizce değişmesin diye önce kasaya bakılır.
+ */
+export const startingStore = (stores, registerBranchId) => {
+  const known = [registerBranchId, lastStore()]
+    .filter(Boolean)
+    .map((wanted) => stores.find(({ id }) => String(id) === String(wanted)))
+    .find(Boolean);
+  const start = known ?? (stores.length === 1 ? stores[0] : null);
+  return start ? String(start.id) : '';
+};
+
 /** closedDay: sayfadaki günün kilitli kasaları, { date, registerIds }. Başka gün için bilgi vermez. */
 export const isClosedOn = (closedDay, date, registerId) =>
   closedDay?.date === date && closedDay.registerIds.includes(registerId);
+
+/** Yeni nakit kaydın yazılabileceği kasalar. */
+export const openRegisters = ({ closedDay, date, ...rest }) =>
+  writableRegisters({ date, ...rest }).filter(({ id }) => !isClosedOn(closedDay, date, id));
+
+/** Yeni kaydın yeri bir sonraki pencerede hazır gelsin; entryWindow: useRegisterEntry sonucu. */
+export const rememberPlace = ({ withRegister, form }) => {
+  if (withRegister) rememberRegister(form.registerId);
+  if (form.storeId) rememberStore(form.storeId);
+};
 
 /**
  * Kaydın kasa adları: { register, counterRegister }. Kasa adı yalnızca kendi mağazasında tektir;
@@ -81,10 +130,15 @@ export const registerNames = (entry, { setup, branchId }) => {
   };
 };
 
-/** Kasanın, ekranda ayrıca yazılması gereken mağazası; gerekmiyorsa ya da görülmüyorsa null. */
-export const storeToName = ({ setup, branchId, registerId }) => {
+/**
+ * Kasanın ya da kasasız kaydın (storeId) ekranda ayrıca yazılması gereken mağazası; gerekmiyorsa ya
+ * da görülmüyorsa null.
+ */
+export const storeToName = ({ setup, branchId, registerId, storeId }) => {
   if (setup.branches.length < 2) return null;
-  const store = setup.branches.find(({ registers }) => registers.some(({ id }) => id === registerId));
+  const store = setup.branches.find(
+    ({ id: ownId, registers }) => ownId === storeId || registers.some(({ id }) => id === registerId)
+  );
   return store && store.id !== branchId ? store.name : null;
 };
 
@@ -102,27 +156,33 @@ export const whyCannotAdd = ({ me, setup, date, branchId }) => {
   if (!own.length) return null;
   if (branchId && !own[0].active) return { text: 'Seçtiğiniz mağaza pasif, yeni kayıt girilemez.' };
 
+  if (date !== me.today && !own.some((branch) => levelOf(branch) === 'MANAGE')) {
+    return { text: 'Geçmiş güne yalnızca mağazayı yöneten kişi kayıt ekler.' };
+  }
+
+  const cashless = 'Kart ve havale girebilirsiniz; nakit için';
   const registers = allRegisters({ me, setup }).filter(
     (register) => register.active && own.some(({ id }) => id === register.branchId)
   );
   if (!registers.length) {
     return {
-      text: branchId ? 'Seçtiğiniz mağazada etkin kasa yok.' : 'Etkin kasa yok.',
+      text: `${cashless} ${branchId ? 'seçtiğiniz mağazada etkin kasa' : 'etkin kasa'} yok.`,
       canSetUp: own.some((branch) => levelOf(branch) === 'MANAGE'),
     };
   }
 
   const allowed = registers.filter(({ level }) => level === 'MANAGE' || date === me.today);
-  if (!allowed.length) return { text: 'Geçmiş güne yalnızca mağazayı yöneten kişi kayıt ekler.' };
   if (allowed.some(({ openingDate }) => openingDate <= date)) {
     const day = date === me.today ? 'Bugünün' : 'Bu günün';
-    return { text: `${day} kasaları kapandı. Kayıt eklemek için önce günü açmak gerekir.` };
+    return {
+      text: `${day} kasaları kapandı. ${cashless} önce günü açmak gerekir.`,
+    };
   }
   const [first] = allowed.map(({ openingDate }) => openingDate).sort();
   return {
     text:
       allowed.length === 1
-        ? `Kasa bu tarihte henüz açılmamıştı. Açılış tarihi: ${formatIsoDateTr(first)}.`
-        : `Kayıt girebileceğiniz kasalar bu tarihte henüz açılmamıştı. İlk açılış tarihi: ${formatIsoDateTr(first)}.`,
+        ? `${cashless} kasa bu tarihte henüz açılmamıştı. Açılış tarihi: ${formatIsoDateTr(first)}.`
+        : `${cashless} kasalar bu tarihte henüz açılmamıştı. İlk açılış tarihi: ${formatIsoDateTr(first)}.`,
   };
 };

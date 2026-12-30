@@ -28,6 +28,9 @@ export const ledgerApi = {
   /** { reason, version } */
   cancelEntry: (id, body) => add(`/entries/${id}/cancel`, body),
   entryHistory: (id) => read(`/entries/${id}/history`),
+  /** İşlem kayıtları, sayfalı: kim, ne zaman, neyi değiştirdi. Yalnızca mağaza yönetene açıktır. */
+  audit: (params) => read('/audit', params),
+  auditPeople: () => read('/audit/people'),
   /** { checked, entries: [{ id, version }] } → { updated, skipped } */
   checkEntries: (body) => add('/entries/check', body),
   /** Daha önce yazılmış müşteriler: [{ name, phone }]; en az iki harfle aranır. */

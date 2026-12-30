@@ -19,7 +19,7 @@ import { useSearchText } from '../../hooks/useSearchText';
 import { useServerDay } from '../../hooks/useServerDay';
 import { SEARCH_LIMIT } from '../../utils/ledgerFilters';
 import { PLAN_STATES } from '../../utils/ledgerPlans';
-import { allRegisters, writableRegisters } from '../../utils/ledgerRegisters';
+import { allRegisters, writableRegisters, writableStores } from '../../utils/ledgerRegisters';
 import { formatTRY } from '../../utils/money';
 import './gunluk-taksit.css';
 
@@ -116,8 +116,8 @@ function InstalmentsScreen() {
   const { show, isOpen, element: openWindow } = useLedgerWindow(reload, { closedDay, shownDate: today });
   const { opening, askDay } = useServerDay({ pageKey: JSON.stringify([filters, planId]), isOpen });
 
-  // Müşteri taksidi başka mağazada ödeyebilir; paranın girebileceği herhangi bir kasa yeter.
-  const canCollect = writableRegisters({ me, setup, date: today }).length > 0;
+  // Müşteri taksidi başka mağazada ödeyebilir; kişinin yazabildiği herhangi bir mağaza yeter.
+  const canCollect = writableStores({ me, setup, date: today }).length > 0;
   const canAddOpening = writableRegisters({ me, setup, date: today, branchId }).some(
     ({ level }) => level === 'MANAGE'
   );

@@ -1,6 +1,7 @@
 import { isRealDay } from './date';
 import { TYPE_NAMES } from './ledgerEntryTexts';
 import { SALE_METHODS } from './ledgerMethods';
+import { managedBranches } from './ledgerRegisters';
 
 /**
  * Hareket süzgeçleri ile adres çubuğu arasındaki çeviri. Süzgeç nesnesi GET /entries adlarını
@@ -41,6 +42,33 @@ export const readFilters = (params, { me, setup }) => {
     q: read('q').trim().slice(0, SEARCH_LIMIT),
     unchecked: read('unchecked') === 'true',
     includeCancelled: read('includeCancelled') === 'true',
+  };
+  return Object.fromEntries(Object.entries(filters).filter(([, value]) => value));
+};
+
+/** İşlem kayıtlarının süzebildiği işlemler. */
+export const AUDIT_ACTIONS = {
+  CREATE: 'Ekleme',
+  UPDATE: 'Düzeltme',
+  CANCEL: 'Silme',
+  CLOSE: 'Gün kapatma',
+  REOPEN: 'Gün açma',
+};
+
+/** Kasa farkını kişi girmez, gün kapanışından doğar; onu gün kapatma satırı anlatır. */
+export const auditTypesFor = (me) => typesFor(me).filter((type) => !type.startsWith('COUNT_'));
+
+/** İşlem kayıtlarının süzgeçleri; adları GET /audit iledir. from ve to işlemin yapıldığı gündür. */
+export const readAuditFilters = (params, { me, setup }) => {
+  const read = (name) => params.get(name) ?? '';
+  const filters = {
+    from: day(read('from')),
+    to: day(read('to')),
+    branchId: idIn(managedBranches({ me, setup }), read('branchId')),
+    action: oneOf(Object.keys(AUDIT_ACTIONS), read('action')),
+    type: oneOf(auditTypesFor(me), read('type')),
+    changedBy: read('changedBy'),
+    q: read('q').trim().slice(0, SEARCH_LIMIT),
   };
   return Object.fromEntries(Object.entries(filters).filter(([, value]) => value));
 };

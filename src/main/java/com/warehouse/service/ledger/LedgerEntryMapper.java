@@ -35,8 +35,8 @@ public class LedgerEntryMapper {
     }
 
     private LedgerEntryDto toDto(LedgerEntry entry, LedgerEntryLocks.Facts facts) {
-        CashRegister register = entry.getRegister();
-        Branch branch = register == null ? null : register.getBranch();
+        CashRegister register = entry.usesRegister() ? entry.getRegister() : null;
+        Branch branch = entry.ownerBranch();
         CashRegister counter = entry.getCounterRegister();
         Bank bank = entry.getBank();
         Bank counterBank = entry.getCounterBank();
@@ -70,7 +70,8 @@ public class LedgerEntryMapper {
                 entry.getExpectedCommission() == null ? null : LedgerAmounts.scaled(entry.getExpectedCommission()),
                 customerOf != null && customerOf.isInstalmentPlan() ? customerOf.getId() : null,
                 entry.getCheckedAt(), entry.getCheckedBy(),
-                entry.getCancelledAt() == null && locks.managesEveryBranch(entry, facts));
+                entry.getCancelledAt() == null && locks.managesEveryBranch(entry, facts),
+                !entry.isInstalmentPlan() && LedgerEntryLocks.isDayClosed(entry, facts));
     }
 
     private static String nameOrHidden(String name, boolean hidden) {

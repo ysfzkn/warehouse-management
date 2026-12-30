@@ -10,7 +10,6 @@ import BankMovements from '../../components/gunluk/BankMovements';
 import BankOutWindow from '../../components/gunluk/BankOutWindow';
 import BankTabs from '../../components/gunluk/BankTabs';
 import LedgerLoading from '../../components/gunluk/LedgerLoading';
-import NoAddReason from '../../components/gunluk/NoAddReason';
 import OpenButton from '../../components/gunluk/OpenButton';
 import PastSettlements from '../../components/gunluk/PastSettlements';
 import RefreshProblem from '../../components/gunluk/RefreshProblem';
@@ -27,7 +26,7 @@ import { useServerDay } from '../../hooks/useServerDay';
 import { isReversedRange, monthToDate, shiftIsoDate } from '../../utils/date';
 import { ledgerApi } from '../../utils/ledgerApi';
 import { activeFirst } from '../../utils/ledgerItems';
-import { whyCannotAdd, writableRegisters } from '../../utils/ledgerRegisters';
+import { writableStores } from '../../utils/ledgerRegisters';
 import { sumAmounts } from '../../utils/ledgerSettlements';
 import { formatTRY } from '../../utils/money';
 import './gunluk-banka.css';
@@ -83,7 +82,6 @@ function NoBank() {
 function BankActions({ canAdd, opening, onOpen }) {
   const { me, setup } = useLedgerSetup();
   const canTransfer = setup.banks.filter(({ active }) => active).length > 1;
-  const explained = whyCannotAdd({ me, setup, date: me.today });
   return (
     <>
       {(canAdd || me.admin) && (
@@ -112,15 +110,11 @@ function BankActions({ canAdd, opening, onOpen }) {
         </div>
       )}
       {!canAdd && (
-        <div className="gunluk-line">
-          {explained ? (
-            <NoAddReason date={me.today} />
-          ) : (
-            <p className="gunluk-muted">
-              Havale ve ödeme girmek için bir mağazada “Kayıt girer” yetkisi gerekir.
-            </p>
-          )}
-        </div>
+        <p className="gunluk-muted gunluk-line">
+          {me.admin
+            ? 'Havale ve ödeme girmek için önce “Mağazalar ve yetkiler” ekranından bir mağaza ekleyin.'
+            : 'Havale ve ödeme girmek için etkin bir mağazada “Kayıt girer” yetkisi gerekir.'}
+        </p>
       )}
       {me.admin && !canTransfer && (
         <p className="gunluk-muted gunluk-line">Virman için en az iki etkin banka gerekir.</p>
@@ -216,8 +210,8 @@ function BankScreen({ banks }) {
         show(BankMoveModal, { type, date, preset: { bankId: bank.id } });
         return;
       }
-      if (!writableRegisters({ ...fresh, date }).length) {
-        toast.warning('Bugüne kayıt ekleyebileceğiniz bir kasa kalmadı.');
+      if (!writableStores({ ...fresh, date }).length) {
+        toast.warning('Kayıt ekleyebileceğiniz bir mağaza kalmadı.');
         return;
       }
       show(type === 'BANK_IN' ? BankInWindow : BankOutWindow, { bank, date, branchId: null });
@@ -226,10 +220,8 @@ function BankScreen({ banks }) {
     show(BankModal, { item }, async () => {
       if (!(await reloadSetup())) toast.warning('Kaydedildi ama liste yenilenemedi. Sayfayı yenileyin.');
     });
-  // Yöneten kişi, bugün kapalı kasaya pencerede geçmiş bir gün seçerek de yazabilir.
-  const canAdd = writableRegisters({ me, setup, date: me.today }).some(
-    ({ id, level }) => level === 'MANAGE' || !lockedIds.includes(id)
-  );
+  // Hesap hareketinin kasayla ilgisi yoktur; kasa kapalıyken ya da hiç yokken de girilir.
+  const canAdd = writableStores({ me, setup, date: me.today }).length > 0;
   const totalNet = pending && sumAmounts(pending.map(({ total, expectedNet }) => expectedNet ?? total));
   const total = pending && sumAmounts(pending.map((waiting) => waiting.total));
 

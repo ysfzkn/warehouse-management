@@ -16,7 +16,7 @@ import PeriodChips from './PeriodChips';
 const BEHIND_BUTTON = ['registerId', 'method', 'bankId', 'categoryId', 'createdBy', 'includeCancelled'];
 
 /** Boş bırakılan uç süzgeçten kalkar. */
-const withDates = ({ from: _from, to: _to, ...rest }, from, to) => ({
+export const withDates = ({ from: _from, to: _to, ...rest }, from, to) => ({
   ...(from && { from }),
   ...(to && { to }),
   ...rest,
@@ -25,7 +25,8 @@ const withDates = ({ from: _from, to: _to, ...rest }, from, to) => ({
 const askCreators = () => ledgerApi.creators();
 const itemOptions = (items) => activeFirst(items).map((item) => [item.id, itemName(item)]);
 
-function Choice({ label, all, options, value, onChange }) {
+/** Boş seçeneği "hepsi" olan süzgeç kutusu. */
+export function Choice({ label, all, options, value, onChange }) {
   return (
     <LedgerField label={label} as="select" value={value ?? ''} onChange={onChange}>
       <option value="">{all}</option>
@@ -176,7 +177,7 @@ export default function LedgerFilters({ value, onChange }) {
             onChange={(name) => set('createdBy', name)}
           />
           <Check
-            label="İptal edilenleri göster"
+            label="Silinenleri göster"
             checked={value.includeCancelled}
             onChange={(checked) => set('includeCancelled', checked)}
           />

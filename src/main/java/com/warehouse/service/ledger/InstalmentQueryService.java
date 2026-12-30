@@ -166,6 +166,6 @@ public class InstalmentQueryService {
     }
 
     private static Branch branchOf(LedgerEntry entry) {
-        return entry.getRegister().getBranch();
+        return entry.ownerBranch();
     }
 }

@@ -112,6 +112,12 @@ Kasalar (id sırası) → plan satırı → diğer hareketler (id sırası; plan
 
 Görünüm kuralları temel tasarımdaki gibidir: açık tema, tasarım değişkenleri, dört hâl, 390 px'te yana kaymama, dokunma alanı en az 44 px (telefonda), metinler "siz".
 
+## Ek: kasa yalnızca nakitte, geçmişi düzeltme ve işlem kayıtları (müşteri isteği)
+- **Kasa:** yalnızca nakdi değiştiren harekette, taksitli satışta ve devreden taksitte vardır (`LedgerEntry.usesRegister`). Kart, havale ve hesap hareketi `branch_id` taşır; kasa kapanışı onları kilitlemez. Eski kart satırlarındaki `register_id` durur ama sayılmaz.
+- **Geçmiş kayıt:** kapalı günün kaydını MANAGE yetkisi olan düzeltir ve siler. Sayılan nakit gerçektir, değişmez; o günün olması gereken tutarı ve kasa farkı yeniden hesaplanır, sonraki kapanışlar etkilenmez. Kapalı güne yeni nakit girilmez. Bankanın ödediği kart satışı, ödeme geri alınmadan değişmez.
+- **Silme:** ekranda "sil", veride `cancelled_at`; satır durur.
+- **İşlem kayıtları** (`/gunluk/kayitlar`, `GET /audit`, `GET /audit/people`): `ledger_history` üstünden hareketler ve gün kapanışları. Yalnızca MANAGE, yalnızca yönettiği mağazalar. V125 eski girişlerin ve kapanışların ilk satırını da ekler.
+
 ## Kanıt
 - 12.000 taksitli satış, 2.000 nakit peşinat, 5 taksit: satış 12.000, kasa +2.000, tahsilat 2.000, kalan 10.000. 3.000 tahsilat: ilk taksit ödendi, ikincinin 1.000'i. 10.000 tahsilat reddedilir.
 - Kart 10.000, kesinti 200: o gün gider 0; ödeme penceresi 9.800 önerir; yatınca gider 200.

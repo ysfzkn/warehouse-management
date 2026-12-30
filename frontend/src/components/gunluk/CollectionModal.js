@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { usePlansDetail } from '../../hooks/usePlansDetail';
 import { idText, idValue, useRegisterEntry } from '../../hooks/useRegisterEntry';
 import '../../pages/gunluk/gunluk-taksit.css';
@@ -7,11 +8,11 @@ import { amountText, parseAmount } from '../../utils/ledgerAmount';
 import { ledgerApi } from '../../utils/ledgerApi';
 import { METHODS } from '../../utils/ledgerMethods';
 import { planTitle } from '../../utils/ledgerPlans';
-import { rememberRegister } from '../../utils/ledgerRegisters';
+import { openRegisters, rememberPlace } from '../../utils/ledgerRegisters';
 import { sumAmounts } from '../../utils/ledgerSettlements';
 import { formatTRY } from '../../utils/money';
 import ChoiceField from './ChoiceField';
-import { AmountField, BankField, DateField, DescriptionField, RegisterField } from './EntryFields';
+import { AmountField, BankField, DateField, DescriptionField, PlaceField } from './EntryFields';
 import EntryWindow, { titleOf } from './EntryWindow';
 import {
   CommissionField,
@@ -129,7 +130,7 @@ function Remaining({ most, amount }) {
 const noPlanText = (saved, { data, stale, refreshing }) => {
   if (!saved.planId) return 'Bu tahsilatın taksit planını görme yetkiniz yok.';
   return data && !data.plan && !stale && !refreshing
-    ? 'Bu tahsilatın taksit planı iptal edilmiş ya da artık görme yetkiniz yok.'
+    ? 'Bu tahsilatın taksit planı silinmiş ya da artık görme yetkiniz yok.'
     : 'Taksit planı yükleniyor…';
 };
 
@@ -146,6 +147,7 @@ export default function CollectionModal({
   onReload,
   ...windowProps
 }) {
+  const data = useLedgerSetup();
   const [picked, setPicked] = useState(givenPlan ?? null);
   const [saved, setSaved] = useState(entry);
   const detail = usePlansDetail(saved?.planId, saved && `${saved.id} ${saved.version}`);
@@ -176,7 +178,7 @@ export default function CollectionModal({
     onCreateRefused: refreshPicked,
     extraForm: {
       amount: picked ? nextDueText(picked) : '',
-      method: preset?.method ?? 'CASH',
+      method: preset?.method ?? (openRegisters({ ...data, ...windowProps }).length ? 'CASH' : 'CARD'),
       bankId: idText(preset?.bankId),
       ...NO_COMMISSION,
     },
@@ -185,7 +187,7 @@ export default function CollectionModal({
     addedMessage: 'Tahsilat kaydedildi.',
     mayBeSavedWarning: 'Tahsilat kaydedilmiş olabilir. Yeniden girmeden önce planın tahsilatlarına bakın.',
     onSaved: () => {
-      if (!entry) rememberRegister(entryWindow.form.registerId);
+      if (!entry) rememberPlace(entryWindow);
       onSaved();
     },
   });
@@ -215,7 +217,7 @@ export default function CollectionModal({
     <EntryWindow
       entryWindow={entryWindow}
       title={titleOf(TITLES, entryWindow)}
-      cancelTitle="Tahsilatı iptal et"
+      cancelTitle="Tahsilatı sil"
       cancelNote={
         current &&
         `${formatTRY(current.amount)} planın kalanına geri eklenir` +
@@ -260,7 +262,7 @@ export default function CollectionModal({
           {HINTS[form.method]} Satış toplamına eklenmez.
         </p>
       )}
-      <RegisterField entryWindow={entryWindow} label="Mağaza ve kasa" branchId={windowProps.branchId} />
+      <PlaceField entryWindow={entryWindow} branchId={windowProps.branchId} />
       <DescriptionField entryWindow={entryWindow} />
       <DateField entryWindow={entryWindow} />
     </EntryWindow>

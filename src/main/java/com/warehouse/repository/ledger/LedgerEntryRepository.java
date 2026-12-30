@@ -34,23 +34,30 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long>,
 
     /** Ekrana giden adlar aynı sorguda gelir; satır başına sorgu atılmaz. */
     @Override
-    @EntityGraph(attributePaths = {"register.branch", "counterRegister.branch", "bank", "counterBank",
+    @EntityGraph(attributePaths = {"register.branch", "branch", "counterRegister.branch", "bank", "counterBank",
             "category", "plan.register"})
     List<LedgerEntry> findAll(Specification<LedgerEntry> specification, Sort sort);
 
     /** {@link #findAll(Specification, Sort)} gibi, adlarıyla birlikte. */
     @Override
-    @EntityGraph(attributePaths = {"register.branch", "counterRegister.branch", "bank", "counterBank",
+    @EntityGraph(attributePaths = {"register.branch", "branch", "counterRegister.branch", "bank", "counterBank",
             "category", "plan.register"})
     Page<LedgerEntry> findAll(Specification<LedgerEntry> specification, Pageable pageable);
 
     /** Banka ödemesinin kapattığı satışlar, eskiden yeniye. */
-    @EntityGraph(attributePaths = {"register.branch", "bank", "plan.register"})
+    @EntityGraph(attributePaths = {"register.branch", "branch", "bank", "plan.register"})
     List<LedgerEntry> findBySettlementIdOrderByEntryDateAscIdAsc(Long settlementId);
 
-    /** İptaller dahil: hiçbir satır kasanın açılışından önceye düşmemeli. */
+    /**
+     * İptaller dahil: hiçbir satır kasanın açılışından önceye düşmemeli. Eskiden kasayla girilmiş
+     * kart, havale ve hesap hareketi sayılmaz (LedgerEntry.usesRegister).
+     */
     @Query("SELECT MIN(e.entryDate) FROM LedgerEntry e "
-            + "WHERE e.register.id = :registerId OR e.counterRegister.id = :registerId")
+            + "WHERE e.counterRegister.id = :registerId OR e.register.id = :registerId "
+            + "AND e.type NOT IN (com.warehouse.enums.ledger.LedgerEntryType.BANK_IN, "
+            + "com.warehouse.enums.ledger.LedgerEntryType.BANK_OUT) "
+            + "AND (e.method IS NULL OR e.method NOT IN (com.warehouse.enums.ledger.LedgerPaymentMethod.CARD, "
+            + "com.warehouse.enums.ledger.LedgerPaymentMethod.TRANSFER))")
     Optional<LocalDate> findFirstDateOfRegister(@Param("registerId") Long registerId);
 
     Optional<LedgerEntry> findByCreatedByAndRequestId(String createdBy, UUID requestId);
@@ -89,7 +96,7 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long>,
                                    @Param("cash") LedgerPaymentMethod cash, Pageable pageable);
 
     /** Planın iptal edilmemiş tahsilatları, eskiden yeniye. */
-    @EntityGraph(attributePaths = {"register.branch", "bank", "plan.register"})
+    @EntityGraph(attributePaths = {"register.branch", "branch", "bank", "plan.register"})
     List<LedgerEntry> findByPlanIdAndCancelledAtIsNullOrderByEntryDateAscIdAsc(Long planId);
 
     /** Planların tahsil edilen toplamı; tahsilatı olmayan plan dönmez. */
@@ -103,8 +110,8 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long>,
     List<LedgerEntry> lockByIds(@Param("ids") Collection<Long> ids);
 
     /** Banka ödemelerinin kapattığı kayıtların mağazaları; mağazası olmayan kayıtta mağaza boştur. */
-    @Query("SELECT DISTINCT e.settlement.id AS settlementId, r.branch.id AS branchId "
-            + "FROM LedgerEntry e LEFT JOIN e.register r WHERE e.settlement.id IN :settlementIds")
+    @Query("SELECT DISTINCT e.settlement.id AS settlementId, COALESCE(r.branch.id, b.id) AS branchId "
+            + "FROM LedgerEntry e LEFT JOIN e.register r LEFT JOIN e.branch b WHERE e.settlement.id IN :settlementIds")
     List<SettlementBranch> findSettlementBranches(@Param("settlementIds") Collection<Long> settlementIds);
 
     interface PlanCollected {

@@ -183,22 +183,27 @@ class LedgerConcurrencyTest extends LedgerTestBase {
                 () -> stored(created).setCancelledAt(TODAY.atTime(13, 0)));
 
         assertThat(outcome).isEqualTo(ErrorCode.INVALID_VALUE);
-        assertThat(historyRepository.findAll()).noneMatch(change -> change.getChangedBy().equals(USER));
+        assertThat(historyRepository.findAll()).noneMatch(change -> change.getAction().equals("CANCEL"));
     }
 
     @Test
     void waitingEditSeesTheDayClosedMeanwhile() {
+        grant(MANAGER, merkez, LedgerLevel.RECORD);
+        login(MANAGER, "FINANCE");
         LedgerRequests request = cashOut();
         LedgerEntryDto created = entryService.create(request.build());
+        login(USER, "ADMIN");
 
         Object outcome = whileHolding(() -> cashBalanceService.lock(kasa.getId()),
-                () -> entryService.update(created.id(),
-                        request.amount("150").version(created.version()).build()),
+                () -> {
+                    login(MANAGER, "FINANCE");
+                    return entryService.update(created.id(),
+                            request.amount("150").version(created.version()).build());
+                },
                 () -> close(kasa));
 
         assertThat(outcome).isEqualTo(ErrorCode.LEDGER_DAY_LOCKED);
-        assertThat(entries()).singleElement()
-                .satisfies(entry -> assertThat(entry.getAmount()).isEqualByComparingTo("100"));
+        assertThat(stored(created).getAmount()).isEqualByComparingTo("100");
     }
 
     /** Kilitten önce okunan yetki satırı, beklerken düşürülen seviyeyi göstermez. */
@@ -253,7 +258,7 @@ class LedgerConcurrencyTest extends LedgerTestBase {
                 });
 
         assertThat(outcome).isEqualTo(ErrorCode.INVALID_VALUE);
-        assertThat(historyRepository.findAll()).noneMatch(change -> change.getChangedBy().equals(USER));
+        assertThat(historyRepository.findAll()).noneMatch(change -> change.getAction().equals("REOPEN"));
     }
 
     @Test

@@ -76,7 +76,7 @@ export default function ReceivableModal({ entry, bankId, onSaved, onClose, onRel
     <EntryWindow
       entryWindow={entryWindow}
       title={titleOf(TITLES, entryWindow)}
-      cancelTitle="Devreden alacağı iptal et"
+      cancelTitle="Devreden alacağı sil"
       cancelNote={current && `${formatTRY(current.amount)} bankanın bekleyen toplamından düşer.`}
     >
       <AmountField entryWindow={entryWindow} />

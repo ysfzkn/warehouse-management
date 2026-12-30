@@ -1,9 +1,10 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { idText, idValue, useRegisterEntry } from '../../hooks/useRegisterEntry';
 import { parseAmount } from '../../utils/ledgerAmount';
 import { METHODS, SALE_METHODS } from '../../utils/ledgerMethods';
-import { rememberRegister } from '../../utils/ledgerRegisters';
+import { openRegisters, rememberPlace } from '../../utils/ledgerRegisters';
 import { formatTRY } from '../../utils/money';
 import ChoiceField from './ChoiceField';
 import { customerBody, CustomerFields, customerForm, customerProblem } from './CustomerFields';
@@ -13,7 +14,7 @@ import {
   CategoryField,
   DateField,
   DescriptionField,
-  RegisterField,
+  PlaceField,
 } from './EntryFields';
 import EntryWindow, { titleOf } from './EntryWindow';
 import { InstalmentFields, NEW_PLAN, readInstalments } from './InstalmentFields';
@@ -25,13 +26,12 @@ import {
   IbanLine,
 } from './PaymentFields';
 
-const NO_CHANGE = 'Kasadaki nakit değişmez.';
 const KINDS = {
   SALE: {
     addTitle: 'Satış ekle',
     editTitle: 'Satışı düzelt',
     lockedTitle: 'Satış kaydı',
-    cancelTitle: 'Satışı iptal et',
+    cancelTitle: 'Satışı sil',
     added: 'Satış eklendi.',
     methodLabel: 'Nasıl ödendi',
     methods: SALE_METHODS,
@@ -44,7 +44,7 @@ const KINDS = {
     },
     cancelled: {
       CASH: 'satış toplamından ve kasadaki nakitten düşer.',
-      INSTALMENT: 'satış toplamından düşer. Taksit planı ve satışla birlikte yazılan peşinat da iptal olur.',
+      INSTALMENT: 'satış toplamından düşer. Taksit planı ve satışla birlikte yazılan peşinat da silinir.',
       OTHER: 'satış toplamından düşer.',
     },
   },
@@ -52,11 +52,15 @@ const KINDS = {
     addTitle: 'Gider ekle',
     editTitle: 'Gideri düzelt',
     lockedTitle: 'Gider kaydı',
-    cancelTitle: 'Gideri iptal et',
+    cancelTitle: 'Gideri sil',
     added: 'Gider eklendi.',
     methodLabel: 'Nereden ödendi',
     methods: { ...METHODS, CASH: 'Kasadan nakit' },
-    hints: { CASH: 'Seçtiğiniz kasadaki nakitten düşer.', CARD: NO_CHANGE, TRANSFER: NO_CHANGE },
+    hints: {
+      CASH: 'Seçtiğiniz kasadaki nakitten düşer.',
+      CARD: 'Kartla ödenir; kart borcu ayrıca “Ödeme yap” ile girilir.',
+      TRANSFER: 'Seçtiğiniz bankadaki hesaptan düşer.',
+    },
     cancelled: {
       CASH: 'gider toplamından düşer, kasadaki nakde geri eklenir.',
       OTHER: 'gider toplamından düşer.',
@@ -74,7 +78,7 @@ const formOf = (entry) => ({
   ...customerForm(entry),
 });
 
-const newForm = ({ method = 'CASH', bankId } = {}) => ({
+const newForm = ({ method, bankId }) => ({
   method,
   bankId: idText(bankId),
   categoryId: '',
@@ -128,7 +132,7 @@ function PlanNote({ planId, onLeave }) {
   return (
     <p className="gunluk-note">
       Taksitler bu tutara göre yazıldığı için taksitli satışın tutarı ve ödeme şekli değiştirilemez. Yanlışsa
-      kaydı iptal edip yeniden girin.{' '}
+      kaydı silip yeniden girin.{' '}
       <Link to={`/gunluk/taksitler?plan=${planId}`} onClick={onLeave}>
         Taksit planını açın
       </Link>
@@ -182,6 +186,10 @@ export default function EntryModal({
   const type = entry?.type ?? newType;
   const isExpense = type === 'EXPENSE';
   const kind = KINDS[type];
+  const data = useLedgerSetup();
+  // Kasaların günü kapandıysa pencere, girilemeyecek nakitle açılmasın.
+  const cashless = isExpense ? 'TRANSFER' : 'CARD';
+  const method = openRegisters({ ...data, date, branchId, closedDay }).length ? 'CASH' : cashless;
   const entryWindow = useRegisterEntry({
     type,
     entry,
@@ -190,13 +198,13 @@ export default function EntryModal({
     registerId,
     closedDay,
     shownDate,
-    extraForm: newForm(preset),
+    extraForm: newForm({ method, ...preset }),
     formOf,
     read: isExpense ? readExpense : readSale,
     addedMessage: kind.added,
     mayBeSavedWarning: 'Kayıt yapılmış olabilir. Yeniden girmeden önce günün listesine bakın.',
     onSaved: () => {
-      if (!entry) rememberRegister(entryWindow.form.registerId);
+      if (!entry) rememberPlace(entryWindow);
       onSaved();
     },
     onClose,
@@ -226,7 +234,7 @@ export default function EntryModal({
         </p>
       )}
       {!isExpense && <CustomerFields entryWindow={entryWindow} required={form.method === 'INSTALMENT'} />}
-      <RegisterField entryWindow={entryWindow} label="Mağaza ve kasa" branchId={branchId} />
+      <PlaceField entryWindow={entryWindow} branchId={branchId} />
       <DescriptionField entryWindow={entryWindow} />
       <DateField entryWindow={entryWindow} />
     </EntryWindow>

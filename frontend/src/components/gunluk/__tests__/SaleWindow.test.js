@@ -31,8 +31,10 @@ const SAVED = {
   date: TODAY,
   createdAt: `${TODAY}T10:15:30`,
   amount: 10000,
-  registerId: 11,
-  registerName: 'Ana Kasa',
+  branchId: 1,
+  branchName: 'Merkez',
+  registerId: null,
+  registerName: null,
   bankId: 5,
   bankName: 'Ziraat',
   categoryId: null,
@@ -469,6 +471,12 @@ describe('taksitli satış', () => {
 
 describe('kayıtlı satış', () => {
   const PLANNED = { ...SAVED, method: 'INSTALMENT', bankId: null, bankName: null, expectedCommission: null };
+
+  test('kapalı günde gün sonu farkı uyarısı çıkmaz; taksitli satış nakdi değiştirmez', async () => {
+    const closedDay = { date: PLANNED.date, registerIds: [11] };
+    await show({ entry: { ...PLANNED, registerId: 11, dayClosed: false }, closedDay });
+    expect(screen.queryByText(/yeniden hesaplanır/)).not.toBeInTheDocument();
+  });
 
   test('taksitli satışın tutarı ve ödeme şekli değişmez, planına bağlantı verir', async () => {
     await show({ entry: PLANNED });

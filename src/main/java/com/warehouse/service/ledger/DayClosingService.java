@@ -18,10 +18,13 @@ import com.warehouse.util.TurkishText;
 import jakarta.persistence.EntityManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.Optional;
 
 import static com.warehouse.service.ledger.LedgerChecks.found;
 import static com.warehouse.service.ledger.LedgerChecks.invalid;
@@ -40,6 +43,7 @@ public class DayClosingService {
 
     private static final String SHORTAGE_DESCRIPTION = "Gün sonu sayımında kasa açığı";
     private static final String SURPLUS_DESCRIPTION = "Gün sonu sayımında kasa fazlası";
+    private static final String RECALCULATED = "Kapalı günde bir kayıt değişti, gün sonu farkı yeniden hesaplandı";
     private static final String EXPECTED_CHANGED =
             "Kasada olması gereken tutar siz sayarken değişti. Yenileyip tekrar deneyin.";
 
@@ -97,8 +101,10 @@ public class DayClosingService {
         closing.setClosedBy(CurrentUser.usernameOrSystem());
         closing.setClosedAt(clock.now());
         closingRepository.saveAndFlush(closing);
-        recordDifference(closing);
+        recordDifference(closing, closing.getClosedBy(), closing.getClosedAt());
         cashBalance.assertNeverNegative(register.getId(), date);
+        history.record(LedgerHistoryService.CLOSING, closing.getId(), LedgerHistoryService.CLOSE, null, null,
+                ClosingSnapshot.of(closing));
         return toDto(closing);
     }
 
@@ -133,6 +139,49 @@ public class DayClosingService {
         cashBalance.assertNeverNegative(register.getId(), closing.getClosingDate());
         history.record(LedgerHistoryService.CLOSING, id, LedgerHistoryService.REOPEN, reason, before, null);
         return toDto(closing);
+    }
+
+    /**
+     * Kapalı günlerde değişen bir hareketten sonra gün sonu farklarını yeniler. Sayılan nakit
+     * gerçektir ve değişmez: olması gereken tutar yeniden bulunur, fark hareketi ona göre yazılır.
+     * Böylece kapanışlardan sonraki bakiye aynı kalır. Kasa kilitli, hareket yazılmış olmalıdır.
+     *
+     * @param first değişen günlerin en eskisi
+     * @param last  en yenisi; bundan sonraki ilk kapanıştan ötesi etkilenmez
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recalculate(Long registerId, LocalDate first, LocalDate last) {
+        for (DayClosing closing : closingRepository
+                .findByRegisterIdAndReopenedAtIsNullAndClosingDateGreaterThanEqualOrderByClosingDate(
+                        registerId, first)) {
+            recalculate(closing);
+            if (!closing.getClosingDate().isBefore(last)) {
+                return;
+            }
+        }
+    }
+
+    private void recalculate(DayClosing closing) {
+        BigDecimal balance = cashBalance.balance(closing.getRegister().getId(), closing.getClosingDate());
+        Optional<LedgerEntry> written = entryRepository.findByClosingIdAndCancelledAtIsNull(closing.getId());
+        // Bakiyede kapanışın kendi farkı da vardır; olması gereken tutar onsuzdur.
+        BigDecimal expected = LedgerAmounts.scaled(balance.subtract(
+                written.map(DayClosingService::signedAmount).orElse(BigDecimal.ZERO)));
+        if (expected.compareTo(closing.getExpected()) == 0) {
+            return;
+        }
+        ClosingSnapshot before = ClosingSnapshot.of(closing);
+        written.ifPresent(difference -> cancelDifference(difference, RECALCULATED));
+        closing.setExpected(expected);
+        closingRepository.saveAndFlush(closing);
+        recordDifference(closing, CurrentUser.usernameOrSystem(), clock.now());
+        history.record(LedgerHistoryService.CLOSING, closing.getId(), LedgerHistoryService.UPDATE, RECALCULATED,
+                before, ClosingSnapshot.of(closing));
+    }
+
+    private static BigDecimal signedAmount(LedgerEntry difference) {
+        return difference.getType() == LedgerEntryType.COUNT_SHORTAGE ? difference.getAmount().negate()
+                : difference.getAmount();
     }
 
     /**
@@ -179,7 +228,7 @@ public class DayClosingService {
     }
 
     /** Sayılan ile beklenen aynıysa hareket yazılmaz. */
-    private void recordDifference(DayClosing closing) {
+    private void recordDifference(DayClosing closing, String author, LocalDateTime at) {
         BigDecimal difference = closing.getCounted().subtract(closing.getExpected());
         if (difference.signum() == 0) {
             return;
@@ -192,8 +241,8 @@ public class DayClosingService {
         entry.setRegister(closing.getRegister());
         entry.setClosing(closing);
         entry.setDescription(shortage ? SHORTAGE_DESCRIPTION : SURPLUS_DESCRIPTION);
-        entry.setCreatedBy(closing.getClosedBy());
-        entry.setCreatedAt(closing.getClosedAt());
+        entry.setCreatedBy(author);
+        entry.setCreatedAt(at);
         entry.setSearchText(TurkishText.normalizeForSearch(entry.getDescription(), entry.getCreatedBy()));
         entryRepository.saveAndFlush(entry);
     }
@@ -226,17 +275,5 @@ public class DayClosingService {
             throw invalid("Sayılan tutar eksi olamaz ve en fazla iki ondalıklı olabilir. Tutarı düzeltin.");
         }
         return counted.setScale(LedgerAmounts.DECIMALS);
-    }
-
-    /** Geri açılırken geçmişe yazılan hâl. Tarih metin olarak tutulur. */
-    private record ClosingSnapshot(Long registerId, String registerName, String date, BigDecimal expected,
-                                   BigDecimal counted) {
-
-        static ClosingSnapshot of(DayClosing closing) {
-            return new ClosingSnapshot(closing.getRegister().getId(), closing.getRegister().getName(),
-                    closing.getClosingDate().toString(),
-                    closing.getExpected().setScale(LedgerAmounts.DECIMALS),
-                    closing.getCounted().setScale(LedgerAmounts.DECIMALS));
-        }
     }
 }

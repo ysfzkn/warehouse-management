@@ -309,22 +309,21 @@ describe('gider ekleme', () => {
     expect(region(PAID)).toHaveTextContent('Müşteri teslimatı');
   });
 
-  test('etkin kasa yoksa sebebi yazar', async () => {
+  test('etkin kasa yokken de kartla ve hesaptan ödenen gider girilir', async () => {
     setupOf([
       store(1, 'Merkez', 'RECORD', [{ id: 11, name: 'Ana Kasa', openingDate: '2026-12-01', active: false }]),
     ]);
     await show();
-    noButton(ADD);
-    expect(screen.getByText(/Etkin kasa yok\. Yöneticinizden eklemesini isteyin\./)).toBeInTheDocument();
+    await press(ADD);
+    expect(within(screen.getByRole('dialog')).getByRole('radio', { name: 'Havale' })).toBeChecked();
   });
 
-  test('bugünün kasaları kapandıysa kayıt giren kişiye sebebi yazar', async () => {
+  test('bugünün kasaları kapandıysa da kartla ve hesaptan ödenen gider girilir', async () => {
     setupOf([store(1, 'Merkez', 'RECORD')]);
     ledgerApi.day.mockResolvedValue(locked(11));
     await show();
-    noButton(ADD);
-    // Seçili dönem başka bir ay olabilir; hangi günün kapandığı anlaşılmalı.
-    expect(screen.getByText(/^Bugünün kasaları kapandı/)).toBeInTheDocument();
+    await press(ADD);
+    expect(within(screen.getByRole('dialog')).getByRole('radio', { name: 'Havale' })).toBeChecked();
   });
 
   test('yöneten kişi geçmiş güne yazabildiği için bugün kapalıyken de ekler', async () => {
@@ -332,6 +331,7 @@ describe('gider ekleme', () => {
     ledgerApi.day.mockResolvedValue(locked(11));
     await show();
     await press(ADD);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('radio', { name: /nakit/i }));
     expect(within(screen.getByRole('dialog')).getByText(/gün kapalı/)).toBeInTheDocument();
   });
 

@@ -154,7 +154,7 @@ class LedgerEntryEditTest extends LedgerTestBase {
         assertThatThrownBy(() -> cancel(created, "İkinci"))
                 .isInstanceOfSatisfying(WarehouseManagementException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(INVALID_VALUE))
-                .hasMessage("Bu kayıt iptal edilmiş.");
+                .hasMessage("Bu kayıt silinmiş.");
         assertThat(entryService.history(created.id())).hasSize(1);
     }
 
@@ -229,13 +229,16 @@ class LedgerEntryEditTest extends LedgerTestBase {
     }
 
     @Test
-    void movingAnEntryOntoAClosedDayOrRegisterIsRejected() {
+    void onlyAManagerMovesAnEntryOntoAClosedDay() {
+        grant("kayitci", merkez, RECORD);
+        grant("kayitci", sube, RECORD);
+        login("kayitci", "FINANCE");
         LedgerEntryDto created = create(cashSale("100"));
-        closing(kasa, YESTERDAY);
         closing(subeKasa, TODAY);
 
-        assertRejected(() -> update(created, cashSale("100").on(YESTERDAY)), LEDGER_DAY_LOCKED);
         assertRejected(() -> update(created, entry(SALE, subeKasa).method(CASH)), LEDGER_DAY_LOCKED);
+        login("admin", "ADMIN");
+        assertThat(update(created, entry(SALE, subeKasa).method(CASH)).registerId()).isEqualTo(subeKasa.getId());
     }
 
     @Test
@@ -451,14 +454,17 @@ class LedgerEntryEditTest extends LedgerTestBase {
     }
 
     @Test
-    void entryOfAClosedDayCannotBeChanged() {
+    void entryOfAClosedDayIsChangedOnlyByAManager() {
+        grant("kayitci", merkez, RECORD);
+        login("kayitci", "FINANCE");
         LedgerRequests request = cashSale("100");
         LedgerEntryDto created = create(request);
         closing(kasa, TODAY);
 
         assertThat(create(request)).satisfies(seen -> {
             assertThat(seen.editable()).isFalse();
-            assertThat(seen.lockReason()).isEqualTo("Bu kasanın günü kapalı. Önce günü yeniden açın.");
+            assertThat(seen.lockReason())
+                    .isEqualTo("Bu kasanın günü kapalı. Kaydı mağazayı yöneten kişi değiştirebilir.");
         });
         assertRejected(() -> update(created, request.amount("150")), LEDGER_DAY_LOCKED);
         assertRejected(() -> cancel(created, "Yanlış"), LEDGER_DAY_LOCKED);
@@ -466,10 +472,62 @@ class LedgerEntryEditTest extends LedgerTestBase {
 
     @Test
     void transferIsLockedByTheClosingOfEitherRegister() {
+        grant("kayitci", merkez, RECORD);
+        grant("kayitci", sube, RECORD);
+        login("kayitci", "FINANCE");
         LedgerEntryDto created = create(fundedTransfer());
         closing(subeKasa, TODAY);
 
         assertRejected(() -> cancel(created, "Yanlış"), LEDGER_DAY_LOCKED);
+    }
+
+    /** Eskiden kasayla girilmiş kart satışı: kasanın kapanışı onu kilitlemez, düzeltilince kasası kalkar. */
+    @Test
+    void anOldCardSaleIsFreeOfTheRegisterItWasEnteredWith() {
+        LedgerEntry old = stored(SALE, kasa, TODAY, "kayitci");
+        old.setMethod(CARD);
+        old.setBank(bank);
+        ledgerEntryRepository.saveAndFlush(old);
+        closing(kasa, TODAY);
+        grant("kayitci", merkez, RECORD);
+        login("kayitci", "FINANCE");
+
+        assertThat(entryMapper.toDto(old)).satisfies(seen -> {
+            assertThat(seen.registerId()).isNull();
+            assertThat(seen.branchId()).isEqualTo(merkez.getId());
+            assertThat(seen.editable()).isTrue();
+        });
+        update(old.getId(), old.getVersion(),
+                LedgerRequests.of(SALE).method(CARD).bank(bank.getId()).branch(merkez.getId()).amount("75"));
+
+        assertThat(ledgerEntryRepository.findById(old.getId()).orElseThrow()).satisfies(saved -> {
+            assertThat(saved.getRegister()).isNull();
+            assertThat(saved.getBranch().getId()).isEqualTo(merkez.getId());
+        });
+    }
+
+    @Test
+    void anOldCardSaleCannotBecomeCashInItsInactiveRegister() {
+        LedgerEntry old = stored(SALE, kasa, TODAY, "admin");
+        old.setMethod(CARD);
+        old.setBank(bank);
+        kasa.setActive(false);
+        ledgerEntryRepository.saveAndFlush(old);
+
+        assertRejected(() -> update(old.getId(), old.getVersion(), cashSale("100")), INVALID_VALUE);
+    }
+
+    @Test
+    void anOldCardSaleIsNotTheFirstDayOfItsRegister() {
+        LedgerEntry old = stored(SALE, kasa, YESTERDAY, "admin");
+        old.setMethod(CARD);
+        old.setBank(bank);
+        ledgerEntryRepository.saveAndFlush(old);
+        assertThat(ledgerEntryRepository.findFirstDateOfRegister(kasa.getId())).isEmpty();
+
+        create(cashSale("100"));
+
+        assertThat(ledgerEntryRepository.findFirstDateOfRegister(kasa.getId())).contains(TODAY);
     }
 
     /** Banka ödemesi ve kasa farkı kendi ekranlarından yönetilir. */

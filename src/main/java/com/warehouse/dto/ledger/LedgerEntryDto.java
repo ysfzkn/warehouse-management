@@ -16,6 +16,8 @@ import java.time.LocalDateTime;
  * @param customerName       tahsilatta planın müşterisi; plan isteyen kişiye görünmüyorsa boş
  * @param expectedCommission kartta beklenen kesinti; girilmediyse boş
  * @param planId             tahsilatta planın, planda kendi kimliği; yoksa ya da plan görünmüyorsa boş
+ * @param dayClosed          nakdi, günü kapanmış bir kasanın sayımına girmiş; düzeltilirse gün sonu farkı
+ *                           yeniden hesaplanır
  * @param checkable          isteyen kişi kontrol işaretini koyabilir ve kaldırabilir
  */
 public record LedgerEntryDto(
@@ -55,5 +57,6 @@ public record LedgerEntryDto(
         Long planId,
         LocalDateTime checkedAt,
         String checkedBy,
-        boolean checkable) {
+        boolean checkable,
+        boolean dayClosed) {
 }

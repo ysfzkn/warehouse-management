@@ -30,7 +30,7 @@ function Totals({ count, totals, filters }) {
     <>
       <ul className="gunluk-keys" aria-label="Filtrenin toplamı">
         <li>
-          {count} hareket{includeCancelled && ' (iptaller dahil)'}
+          {count} hareket{includeCancelled && ' (silinenler dahil)'}
         </li>
         <li>
           Satış <b className={`gunluk-num ${SALE_TONE}`}>{formatTRY(totals.sales)}</b>
@@ -50,7 +50,7 @@ function Totals({ count, totals, filters }) {
           Bankadan yatan <b className={`gunluk-num ${IN_TONE}`}>{formatTRY(totals.settled)}</b>
         </li>
       </ul>
-      {includeCancelled && <p className="gunluk-muted">İptal edilen hareketler toplamlara girmez.</p>}
+      {includeCancelled && <p className="gunluk-muted">Silinen hareketler toplamlara girmez.</p>}
       <StoreNote filters={filters} />
     </>
   );

@@ -18,7 +18,7 @@ import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { useLedgerWindow } from '../../hooks/useLedgerWindow';
 import { useNewEntryWindow } from '../../hooks/useNewEntryWindow';
 import { formatDayTr, shiftIsoDate } from '../../utils/date';
-import { allRegisters, writableRegisters } from '../../utils/ledgerRegisters';
+import { allRegisters, writableRegisters, writableStores } from '../../utils/ledgerRegisters';
 
 /** Aynı günün kısa süren yenilenmesi yanıp sönmesin; başka güne geçiş hemen belli olsun. */
 const QUIET_MS = 400;
@@ -91,7 +91,9 @@ function DayScreen() {
 
   const writable = writableRegisters({ me, setup, date, branchId });
   const isUnlocked = ({ id }) => !lockedIds.includes(id);
-  const canAdd = writable.some(isUnlocked);
+  // Günü kapanmış kasaya nakit girilemez ama kart ve havale girilir.
+  const canAdd = writableStores({ me, setup, date, branchId }).length > 0;
+  const canAddCash = writable.some(isUnlocked);
 
   return (
     <>
@@ -171,7 +173,7 @@ function DayScreen() {
       <p className="visually-hidden" role="status">
         {opening && 'Pencere açılıyor…'}
       </p>
-      {!canAdd && <NoAddReason branchId={branchId} date={date} />}
+      {!canAddCash && <NoAddReason branchId={branchId} date={date} />}
 
       {error && day && !stale && <RefreshProblem error={error} onRetry={reload} />}
       {error && (!day || stale) && (
@@ -197,6 +199,7 @@ function DayScreen() {
               day={withMarks(day, apply)}
               branchId={branchId}
               canAdd={canAdd}
+              canAddCash={canAddCash}
               onOpen={openEntry}
               onOpenNew={openNew}
               onCheck={check}

@@ -105,6 +105,26 @@ class LedgerHttpTest extends LedgerTestBase {
     }
 
     @Test
+    void theAuditIsFilteredByItsParameters() throws Exception {
+        String audit = "/api/admin/gunluk/audit";
+
+        send("ADMIN", "admin", get(audit + "?from=2026-12-28&to=2026-12-28&action=CREATE&type=SALE&changedBy=admin"
+                + "&branchId=" + sale.branchId() + "&page=0&size=5"), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].changedBy").value("admin"))
+                .andExpect(jsonPath("$.content[0].after.amount").value(100.0))
+                .andExpect(jsonPath("$.content[0].entry.id").value(sale.id()));
+        send("ADMIN", "admin", get(audit + "?action=CANCEL"), null)
+                .andExpect(jsonPath("$.totalElements").value(0));
+        send("ADMIN", "admin", get(audit + "/people"), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0]").value("admin"));
+        send("FINANCE", "kayitci", get(audit), null).andExpect(status().isForbidden());
+        send("FINANCE", "kayitci", get(audit + "/people"), null).andExpect(status().isForbidden());
+    }
+
+    @Test
     void aDayIsClosedAndReopened() throws Exception {
         String close = """
                 {"registerId":%d,"date":"2026-12-28","counted":1050,"expected":1100}

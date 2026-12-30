@@ -2,7 +2,7 @@ import React from 'react';
 import { idText } from '../../hooks/useRegisterEntry';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { itemName } from '../../utils/ledgerItems';
-import { allRegisters, isClosedOn, writableRegisters } from '../../utils/ledgerRegisters';
+import { allRegisters, writableRegisters, writableStores } from '../../utils/ledgerRegisters';
 import ChoiceField from './ChoiceField';
 import LedgerField from './LedgerField';
 
@@ -52,7 +52,7 @@ const REGISTER_NAMES = { registerId: 'registerName', counterRegisterId: 'counter
  */
 export function RegisterField({ entryWindow, field = 'registerId', label, branchId, exclude }) {
   const { me, setup } = useLedgerSetup();
-  const { current, form, closedDay } = entryWindow;
+  const { current, form, isClosed } = entryWindow;
   const own = idText(current?.[field]);
   const writable = writableRegisters({
     me,
@@ -70,7 +70,7 @@ export function RegisterField({ entryWindow, field = 'registerId', label, branch
     <LedgerField {...inputProps(entryWindow, field)} label={label} as="select">
       {!form[field] && <option value="">Kasa seçin</option>}
       {registers.map(({ id, label: name }) => {
-        const closed = isClosedOn(closedDay, form.date, id);
+        const closed = isClosed(form.date, id);
         return (
           <option key={id} value={id} disabled={closed}>
             {closed ? `${name} (gün kapalı)` : name}
@@ -82,14 +82,63 @@ export function RegisterField({ entryWindow, field = 'registerId', label, branch
   );
 }
 
+/**
+ * Kasasız kaydın mağazası. Kişi tek mağaza görüyorsa sorulmaz. Seçim kasayı da o mağazaya taşır ki
+ * ödeme nakde çevrilince başka mağazanın kasası seçili kalmasın.
+ */
+function StoreField({ entryWindow, branchId }) {
+  const { me, setup } = useLedgerSetup();
+  const { current, form, change } = entryWindow;
+  if (setup.branches.length < 2) return null;
+  const kept = [form.storeId, idText(current?.branchId)];
+  const writable = writableStores({
+    me,
+    setup,
+    date: form.date,
+    branchId: current ? undefined : branchId,
+  }).map(({ id }) => id);
+  const pick = (storeId) => {
+    change('storeId')(storeId);
+    const own = writableRegisters({ me, setup, date: form.date, branchId: Number(storeId) });
+    if (own.some(({ id }) => String(id) === form.registerId)) return;
+    change('registerId')(own.length === 1 ? String(own[0].id) : '');
+  };
+  return (
+    <LedgerField {...inputProps(entryWindow, 'storeId')} onChange={pick} label="Mağaza" as="select">
+      {!form.storeId && <option value="">Mağaza seçin</option>}
+      {setup.branches
+        .filter(({ id }) => writable.includes(id) || kept.includes(String(id)))
+        .map((branch) => (
+          <option key={branch.id} value={branch.id}>
+            {itemName(branch)}
+          </option>
+        ))}
+    </LedgerField>
+  );
+}
+
+/** Kaydın yeri: nakitse mağaza ve kasa, para bankadan geçiyorsa yalnızca mağaza. */
+export function PlaceField({ entryWindow, branchId }) {
+  const data = useLedgerSetup();
+  if (!entryWindow.withRegister) return <StoreField entryWindow={entryWindow} branchId={branchId} />;
+  const pick = (field) => (registerId) => {
+    entryWindow.change(field)(registerId);
+    const register = allRegisters(data).find(({ id }) => String(id) === registerId);
+    if (register) entryWindow.change('storeId')(String(register.branchId));
+  };
+  return (
+    <RegisterField
+      entryWindow={{ ...entryWindow, change: pick }}
+      label="Mağaza ve kasa"
+      branchId={branchId}
+    />
+  );
+}
+
 /** Her zaman görünür; yalnızca seçilen kasaların mağazasını yöneten değiştirir. */
 export function DateField({ entryWindow }) {
-  const { me, setup } = useLedgerSetup();
-  const { form, locked } = entryWindow;
-  const chosen = allRegisters({ me, setup }).filter(({ id }) =>
-    [form.registerId, form.counterRegisterId].includes(String(id))
-  );
-  const manages = me.admin || (chosen.length > 0 && chosen.every(({ level }) => level === 'MANAGE'));
+  const { me } = useLedgerSetup();
+  const { form, locked, manages } = entryWindow;
   return (
     <LedgerField
       {...inputProps(entryWindow, 'date')}

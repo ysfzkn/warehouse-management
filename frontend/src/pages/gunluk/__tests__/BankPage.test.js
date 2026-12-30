@@ -711,7 +711,7 @@ describe('havale, ödeme ve virman', () => {
     expect(screen.getByText(/“Kayıt girer” yetkisi gerekir/)).toBeInTheDocument();
   });
 
-  test('kayıt giren kişinin bugünkü kasaları kapandıysa bu söylenir', async () => {
+  test('kasaların günü kapalıyken de girilir; hesap hareketinin kasayla ilgisi yoktur', async () => {
     as({ levels: { 1: 'RECORD' } });
     ledgerApi.setup.mockResolvedValue({
       branches: [{ ...store(1, 'Merkez'), level: 'RECORD' }],
@@ -720,8 +720,10 @@ describe('havale, ödeme ve virman', () => {
     });
     ledgerApi.day.mockResolvedValue({ registers: [{ registerId: 10, locked: true }] });
     await show();
-    noButton('Havale geldi');
-    expect(screen.getByText(/Bugünün kasaları kapandı/)).toBeInTheDocument();
+    expect(screen.queryByText(/kasaları kapandı/)).not.toBeInTheDocument();
+    await press('Ödeme yap');
+    await press(/^Gider/);
+    expect(within(screen.getByRole('dialog')).queryByLabelText(/mağaza ve kasa/i)).not.toBeInTheDocument();
   });
 });
 

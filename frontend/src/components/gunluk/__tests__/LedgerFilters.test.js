@@ -96,7 +96,7 @@ describe('seçimler', () => {
   });
 
   test.each([
-    ['İptal edilenleri göster', 'includeCancelled'],
+    ['Silinenleri göster', 'includeCancelled'],
     ['Yalnızca kontrol edilmemişler', 'unchecked'],
   ])('%s açılıp kapanır', async (label, name) => {
     await show();

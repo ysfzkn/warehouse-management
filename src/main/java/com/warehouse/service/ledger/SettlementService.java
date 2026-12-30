@@ -207,6 +207,8 @@ public class SettlementService {
         entryRepository.saveAndFlush(settlement);
         sales.forEach(sale -> sale.setSettlement(settlement));
         entryRepository.flush();
+        history.record(LedgerHistoryService.ENTRY, settlement.getId(), LedgerHistoryService.CREATE, null, null,
+                LedgerEntrySnapshot.of(settlement));
         return toDto(settlement, sales, true);
     }
 
@@ -253,8 +255,8 @@ public class SettlementService {
             return true;
         }
         Map<Long, LedgerLevel> levels = access.levels();
-        return sales.stream().allMatch(sale -> sale.getRegister() != null
-                && levels.get(sale.getRegister().getBranch().getId()) == LedgerLevel.MANAGE);
+        return sales.stream().allMatch(sale -> sale.ownerBranch() != null
+                && levels.get(sale.ownerBranch().getId()) == LedgerLevel.MANAGE);
     }
 
     private static void requireWaiting(List<LedgerEntry> sales, Long bankId) {
@@ -267,7 +269,7 @@ public class SettlementService {
             throw invalid("Seçtiğiniz satışların hepsi ödemeyi yapan bankada olmalı. Farklı bankadakileri çıkarın.");
         }
         if (sales.stream().anyMatch(sale -> sale.getCancelledAt() != null)) {
-            throw invalid("Seçtiğiniz satışlardan en az biri iptal edilmiş. Listeyi yenileyip tekrar seçin.");
+            throw invalid("Seçtiğiniz satışlardan en az biri silinmiş. Listeyi yenileyip tekrar seçin.");
         }
         if (sales.stream().anyMatch(sale -> sale.getSettlement() != null)) {
             throw new WarehouseManagementException(ErrorCode.LEDGER_ALREADY_SETTLED, ALREADY_SETTLED);

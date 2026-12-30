@@ -214,7 +214,7 @@ export default function PlanWindow({ planId, closedDay, onClose, onReload }) {
                 onOpenEntry={openEntry}
               />
             ) : (
-              <p className="gunluk-note">Bu plan iptal edilmiş ya da artık görme yetkiniz yok.</p>
+              <p className="gunluk-note">Bu plan silinmiş ya da artık görme yetkiniz yok.</p>
             )
           }
         </ReadResults>

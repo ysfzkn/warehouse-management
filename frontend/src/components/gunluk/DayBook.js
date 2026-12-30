@@ -149,7 +149,8 @@ function Collections({ entries, totals, rowProps }) {
 
 /**
  * Bir günün defteri. day: DayViewDto. branchId: seçili tek mağaza, yoksa null; seçiliyse sunucu banka
- * ödemesini ve kesintisini vermez, ekran bunu söyler. canAdd: güne kayıt girilebilen açık kasa var.
+ * ödemesini ve kesintisini vermez, ekran bunu söyler. canAdd: güne kayıt girilebilir.
+ * canAddCash: günü kapanmamış, nakit yazılabilen kasa var.
  * onOpen(entry) kaydı, onOpenNew(type) kasası seçilmemiş yeni kaydı açar; opening beklenen
  * düğmedir (useNewEntryWindow). onCheck(kayıtlar, checked) "kontrol edildi" işaretidir
  * (useEntryChecks). Kasa satırlarının işlemleri registerPanel'dedir.
@@ -158,6 +159,7 @@ export default function DayBook({
   day,
   branchId,
   canAdd,
+  canAddCash,
   opening,
   onOpen,
   onOpenNew,
@@ -238,7 +240,7 @@ export default function DayBook({
             {!!branchId && (
               <p className="gunluk-muted">Bankaların ödemeleri “Tüm mağazalar” görünümündedir.</p>
             )}
-            {canAdd && (
+            {canAddCash && (
               <OpenButton
                 type="BANK_DEPOSIT"
                 className="btn-outline-secondary gunluk-row-btn"

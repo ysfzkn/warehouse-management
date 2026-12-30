@@ -1,6 +1,6 @@
 # Günlük kullanım kılavuzu
 
-Günlük, mağazalarınızın satışlarını, taksitlerini, giderlerini, kasadaki parayı ve banka hesaplarını yazdığınız defterdir. Üst menüdeki **Günlük** düğmesiyle açılır. İçinde şu ekranlar vardır: **Bugün**, **Taksitler**, **Bankalar**, **Giderler**, **Tüm hareketler**, **Mağazalar ve yetkiler**. Son ekranı yalnızca yönetici ve bir mağazada "Yönetir" yetkisi olan kişiler görür.
+Günlük, mağazalarınızın satışlarını, taksitlerini, giderlerini, kasadaki parayı ve banka hesaplarını yazdığınız defterdir. Üst menüdeki **Günlük** düğmesiyle açılır. İçinde şu ekranlar vardır: **Bugün**, **Taksitler**, **Bankalar**, **Giderler**, **Tüm hareketler**, **İşlem kayıtları**, **Mağazalar ve yetkiler**. Son iki ekranı yalnızca yönetici ve bir mağazada "Yönetir" yetkisi olan kişiler görür.
 
 ## 1. İlk kurulum
 
@@ -25,8 +25,8 @@ Kişi tabloda yoksa önce kullanıcı ekleyin: üst menüde **Ayarlar**, **Yöne
 |---|---|
 | Erişim yok | Mağazayı hiçbir listede ve toplamda görmez. |
 | Görür | Kayıtlara ve toplamlara bakar, kayıt giremez. |
-| Kayıt girer | Bugüne satış, taksit tahsilatı, gider, havale, ödeme ve kasa hareketi ekler. Kendi girdiği kaydı yalnızca aynı gün düzeltir ya da iptal eder. |
-| Yönetir | Geçmiş günlere de girer, herkesin kaydını düzeltir, kayıtları "kontrol edildi" diye işaretler, taksit vadelerini değiştirir, günü kapatır ve açar, bankadan yatan parayı işler, kasa ekler. |
+| Kayıt girer | Bugüne satış, taksit tahsilatı, gider, havale, ödeme ve kasa hareketi ekler. Kendi girdiği kaydı yalnızca aynı gün, kasa kapanmadan düzeltir ya da siler. |
+| Yönetir | Geçmiş günlere de girer, herkesin kaydını düzeltir ve siler, işlem kayıtlarını görür, kayıtları "kontrol edildi" diye işaretler, taksit vadelerini değiştirir, günü kapatır ve açar, bankadan yatan parayı işler, kasa ekler. |
 
 Yönetici her mağazada yetkilidir, bu yüzden tabloda yer almaz. Mağaza, banka, gider türü ve yetkileri yalnızca yönetici düzenler.
 
@@ -34,7 +34,7 @@ Yönetici her mağazada yetkilidir, bu yüzden tabloda yer almaz. Mağaza, banka
 
 **Bugün** ekranını açın. Birden çok mağaza görüyorsanız üstten mağaza seçebilir ya da "Tüm mağazalar"da kalabilirsiniz.
 
-**Satış girmek için** "Satış ekle"ye basın. Tutarı yazın, nasıl ödendiğini ve kasayı seçin, kaydedin.
+**Satış girmek için** "Satış ekle"ye basın. Tutarı yazın, nasıl ödendiğini seçin, kaydedin. Kasa yalnızca nakitte ve taksitli satışta sorulur; kart ve havalede, birden çok mağazanız varsa yalnızca mağaza sorulur.
 - **Nakit:** Kasadaki paraya eklenir.
 - **Kredi kartı:** Bankayı seçin. Kesilen komisyonu, komisyon oranını ya da hesaba geçecek tutarı yazın; birini yazınca öteki ikisi hesaplanır. Banka ödeyene kadar "Bankada bekliyor" yazar. Kesinti, para yatınca kendiliğinden gidere geçer; ayrıca gider yazmayın.
 - **Havale:** Bankayı seçin. Para hesaba geçmiş sayılır.
@@ -42,7 +42,7 @@ Yönetici her mağazada yetkilidir, bu yüzden tabloda yer almaz. Mağaza, banka
 - **Müşteri adı soyadı ve telefon** isteğe bağlıdır, yalnızca taksitlide ad zorunludur. Daha önce yazdığınız müşteriler siz yazarken önerilir. Yöneticiye sistemde kayıtlı müşteriler de önerilir; seçince telefonu da dolar.
 - Müşteri yarısını nakit, yarısını kartla ödediyse iki ayrı satış girin.
 
-**Gider girmek için** "Gider ekle"ye basın. Tutarı yazın, ne için olduğunu (kira, yemek, fatura gibi) ve nereden ödendiğini seçin. "Kasadan nakit" seçerseniz kasadaki para azalır. Kart ya da havalede kasa değişmez.
+**Gider girmek için** "Gider ekle"ye basın. Tutarı yazın, ne için olduğunu (kira, yemek, fatura gibi) ve nereden ödendiğini seçin. "Kasadan nakit" seçerseniz kasadaki para azalır. Kartla ya da banka hesabından ödenen giderin kasayla ilgisi yoktur; kasa sorulmaz.
 
 **Kasadaki parayla ilgili diğer işler** "Kasalar" bölümünde, her kasanın yanındadır. Hiçbiri satış ya da gider sayılmaz.
 - **Para koy:** Örneğin para üstü için kasaya para koyduğunuzda. Açıklama zorunludur.
@@ -52,7 +52,7 @@ Yönetici her mağazada yetkilidir, bu yüzden tabloda yer almaz. Mağaza, banka
 
 Kasada olandan fazlasını harcayamaz, alamaz ya da yatıramazsınız.
 
-**Düzeltmek ya da iptal etmek için** kaydın üstüne basın. Değişikliği yazıp kaydedin ya da "Kaydı iptal et"e basıp sebebini yazın. Kayıt silinmez; kimin neyi değiştirdiği kaydın altında görünür.
+**Düzeltmek ya da silmek için** kaydın üstüne basın. Değişikliği yazıp kaydedin ya da "Kaydı sil"e basıp sebebini yazın. Silinen kayıt toplamlardan çıkar ama izi kalır: kimin, ne zaman, neyi değiştirdiği ya da sildiği "İşlem kayıtları"nda durur.
 
 **Kontrol etmek için** doğruladığınız kaydın yanındaki kutuyu işaretleyin. Üstte kaç kaydın kontrol edildiği yazar, "Hepsini işaretle" kalanların tamamını işaretler. Kayıt sonradan düzeltilirse işareti kalkar. İşaretlemek için "Yönetir" yetkisi gerekir. Tüm hareketler ekranında "Yalnızca kontrol edilmemişler"i seçerek kalanları bulabilirsiniz.
 
@@ -75,7 +75,7 @@ Satışın tamamı satıldığı gün satışa yazılır. Taksitler geldikçe sa
 - **Vadeleri değiştir:** Ödenmemiş taksitlerin gününü ve tutarını değiştirir. Toplam aynı kalır. "Yönetir" yetkisi gerekir.
 - **WhatsApp'tan hatırlat:** Mesaj hazır açılır, siz gönderirsiniz. Telefon yazılıysa görünür.
 
-Taksitli satışın tutarı sonradan değişmez. Yanlışsa satışı iptal edip yeniden yazın; tahsilat girdiyseniz önce onu iptal edin.
+Taksitli satışın tutarı sonradan değişmez. Yanlışsa satışı silip yeniden yazın; tahsilat girdiyseniz önce onu silin.
 
 ## 4. Banka hesapları
 
@@ -110,7 +110,9 @@ Bu işlemler için ödemenin içindeki bütün satışların mağazalarında "Y�
 
 Fark varsa "Kasa farkı" olarak ayrıca yazılır, satışa ya da gidere eklenmez. Ertesi gün saydığınız tutardan başlar.
 
-Kapanınca o kasanın o günkü **ve daha önceki** kayıtları kilitlenir. Yanlışlık varsa "Günü aç"a basıp sebebini yazın. Yalnızca en son kapanan gün açılabilir. Açınca kasa farkı da kalkar; düzeltmeden sonra yeniden sayıp kapatın.
+Kapanan güne o kasadan yeni nakit kayıt girilmez; kart ve havale girilir. Kapalı gündeki eski bir kaydı mağazayı yöneten kişi günü açmadan düzeltebilir ya da silebilir: saydığınız para değişmez, olması gereken tutar ve kasa farkı yeniden hesaplanır.
+
+Yeni nakit kayıt eklemek ya da yeniden saymak için "Günü aç"a basıp sebebini yazın. Yalnızca en son kapanan gün açılabilir. Açınca kasa farkı da kalkar; sonra yeniden sayıp kapatın.
 
 Günü kapatmak ve açmak için "Yönetir" yetkisi gerekir. Her gün kapatmak zorunlu değildir.
 
@@ -120,13 +122,15 @@ Günü kapatmak ve açmak için "Yönetir" yetkisi gerekir. Her gün kapatmak zo
 
 **Tüm hareketler** ekranında bütün kayıtları ararsınız. Müşteri adı, telefon, açıklama, gider türü ya da kişi adı yazabilir; tür, tarih, mağaza, kasa, ödeme şekli, banka, gider türü ve giren kişiye göre süzebilirsiniz. Telefonda bunların bir kısmı "Diğer filtreler" düğmesinin altındadır. Üstteki toplamlar yalnızca görünen sayfanın değil, bulunan bütün kayıtlarındır. "Temizle" bütün filtreleri kaldırır.
 
+**İşlem kayıtları** ekranında kimin, ne zaman, neyi eklediği, düzelttiği ya da sildiği yazar; düzeltmede eski ve yeni değer, silmede sebep görünür. Gün kapatma ve açma da buradadır. Kişiye, işleme, kayıt türüne, mağazaya ve tarihe göre süzebilir, müşteri ya da açıklama arayabilirsiniz. Tarih, kaydın günü değil işlemin yapıldığı gündür. Bu kayıtlar değiştirilemez ve silinemez.
+
 ## 8. Sık sorulanlar
 
 **Bankaya yatan para neden satışa eklenmiyor?** Satış, yapıldığı gün zaten yazıldı. Yeniden eklenirse iki kez sayılır.
 
 **Kaydı neden değiştiremiyorum?** Sebebi kaydın penceresinde yazar. Gün kapalıysa önce günü açın. Satış "Yattı" ise önce banka ödemesini geri alın. Bunlar değilse yetkiniz yetmiyordur.
 
-**"Satış ekle" düğmesi neden yok?** O günün kasaları kapanmış, kasa henüz açılmamış ya da yetkiniz yetmiyor olabilir. Geçmiş güne yalnızca "Yönetir" yetkisi olan kişi kayıt ekler.
+**"Satış ekle" düğmesi neden yok?** Yetkiniz yetmiyor ya da mağaza pasif olabilir. Kasalar kapandıysa kart ve havale yine girilir. Geçmiş güne yalnızca "Yönetir" yetkisi olan kişi kayıt ekler.
 
 **Banka kesintisini neden göremiyorum?** Kesinti mağazalara bölünmez. "Tüm mağazalar"ı seçin. Yine yoksa ödemenin içinde görmediğiniz bir mağazanın satışı vardır.
 

@@ -317,9 +317,7 @@ describe('plan penceresi', () => {
   test('iptal edilmiş plan hata değil, açıklamadır', async () => {
     ledgerApi.plan.mockRejectedValue(refused(404, 'RESOURCE_001', 'Bulunamadı.'));
     await show('?plan=70');
-    expect(window_('Taksit planı')).toHaveTextContent(
-      'Bu plan iptal edilmiş ya da artık görme yetkiniz yok.'
-    );
+    expect(window_('Taksit planı')).toHaveTextContent('Bu plan silinmiş ya da artık görme yetkiniz yok.');
   });
 });
 

@@ -115,7 +115,7 @@ function SavedPlan({ planId, version }) {
     <p className="gunluk-muted">
       {row && `${row.paidCount}/${row.instalmentCount} taksit ödendi, kalan ${formatTRY(row.remaining)}. `}
       {error && `Taksitler okunamadı. ${error} `}
-      Tutar değiştirilemez; yanlışsa kaydı iptal edip yeniden girin. Vadeler Taksitler ekranındaki planın
+      Tutar değiştirilemez; yanlışsa kaydı silip yeniden girin. Vadeler Taksitler ekranındaki planın
       penceresinden değiştirilir.
     </p>
   );
@@ -154,7 +154,7 @@ export default function OpeningInstalmentModal({ entry, ...windowProps }) {
     <EntryWindow
       entryWindow={entryWindow}
       title={titleOf(TITLES, entryWindow)}
-      cancelTitle="Devreden taksiti iptal et"
+      cancelTitle="Devreden taksiti sil"
       cancelNote={current && `${formatTRY(current.amount)} toplam alacaktan düşer, planı listeden kalkar.`}
     >
       {!current && (

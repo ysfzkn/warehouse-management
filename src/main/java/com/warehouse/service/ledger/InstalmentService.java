@@ -107,7 +107,9 @@ public class InstalmentService {
         details.rows().forEach(row -> row.setPlanId(plan.getId()));
         instalmentRepository.saveAllAndFlush(details.rows());
         if (details.downPayment() != null) {
-            entryRepository.saveAndFlush(details.downPayment());
+            LedgerEntry downPayment = entryRepository.saveAndFlush(details.downPayment());
+            history.record(LedgerHistoryService.ENTRY, downPayment.getId(), LedgerHistoryService.CREATE, null, null,
+                    LedgerEntrySnapshot.of(downPayment));
         }
     }
 
@@ -120,10 +122,11 @@ public class InstalmentService {
         LedgerEntryRequest collection = new LedgerEntryRequest(null, LedgerEntryType.INSTALMENT_COLLECTION,
                 sale.getEntryDate(), requested.amount(), requested.method(), sale.getRegister().getId(), null,
                 requested.bankId(), null, DOWN_PAYMENT_DESCRIPTION, null, null, null, null,
-                requested.expectedCommission(), null, null, null);
+                requested.expectedCommission(), null, null, null, null);
         LedgerEntryDrafts.requireFieldsOf(LedgerEntryType.INSTALMENT_COLLECTION, collection);
         LedgerEntry downPayment = drafts.draft(LedgerEntryType.INSTALMENT_COLLECTION, collection,
-                sale.getRegister(), null, null);
+                drafts.registerOf(LedgerEntryType.INSTALMENT_COLLECTION, collection), null,
+                drafts.branchOf(LedgerEntryType.INSTALMENT_COLLECTION, collection), null);
         downPayment.setPlan(sale);
         downPayment.setCreatedBy(sale.getCreatedBy());
         downPayment.setCreatedAt(sale.getCreatedAt());
@@ -134,7 +137,7 @@ public class InstalmentService {
     /** @param selfId düzeltilen tahsilat; girişte {@code null}. Plan kilitlenmiş olmalıdır. */
     void requireCollectable(LedgerEntry plan, LedgerEntry collection, Long selfId) {
         if (plan.getCancelledAt() != null) {
-            throw invalid("Bu taksitli satış iptal edilmiş, tahsilat girilemez. Sayfayı yenileyin.");
+            throw invalid("Bu taksitli satış silinmiş, tahsilat girilemez. Sayfayı yenileyin.");
         }
         if (collection.getEntryDate().isBefore(plan.getEntryDate())) {
             throw invalid("Tahsilat tarihi planın tarihinden önce olamaz. Daha yeni bir tarih seçin.");
@@ -155,7 +158,7 @@ public class InstalmentService {
         if (entry.getType() == LedgerEntryType.SALE && requested != entry.getMethod()
                 && (entry.isInstalmentPlan() || requested == LedgerPaymentMethod.INSTALMENT)) {
             throw invalid("Taksitli satışın ödeme şekli değiştirilemez, başka satış da taksitliye çevrilemez. "
-                    + "Kaydı iptal edip yeniden girin.");
+                    + "Kaydı silip yeniden girin.");
         }
     }
 
@@ -171,7 +174,7 @@ public class InstalmentService {
             return;
         }
         if (draft.getAmount().compareTo(entry.getAmount()) != 0) {
-            throw invalid("Taksitli kaydın tutarı değiştirilemez. Kaydı iptal edip yeniden girin.");
+            throw invalid("Taksitli kaydın tutarı değiştirilemez. Kaydı silip yeniden girin.");
         }
         LocalDate date = draft.getEntryDate();
         if (collectionsOf(entry).stream().anyMatch(collection -> date.isAfter(collection.getEntryDate()))) {
@@ -220,7 +223,7 @@ public class InstalmentService {
         LedgerEntry only = collections.get(0);
         if (collections.size() > 1 || !only.getCreatedAt().equals(entry.getCreatedAt())
                 || !only.getCreatedBy().equals(entry.getCreatedBy())) {
-            throw invalid("Bu planın tahsilatı var. Önce tahsilatları iptal edin.");
+            throw invalid("Bu planın tahsilatı var. Önce tahsilatları silin.");
         }
         return Optional.of(only);
     }
@@ -237,7 +240,7 @@ public class InstalmentService {
         LedgerEntry plan = lockVisiblePlan(id);
         requireManage(plan);
         if (plan.getCancelledAt() != null) {
-            throw invalid("Bu taksitli satış iptal edilmiş. Sayfayı yenileyin.");
+            throw invalid("Bu taksitli satış silinmiş. Sayfayı yenileyin.");
         }
         if (!plan.getVersion().equals(request.version())) {
             throw new WarehouseManagementException(ErrorCode.LEDGER_STALE, PLAN_CHANGED);
@@ -269,7 +272,7 @@ public class InstalmentService {
     }
 
     private void requireManage(LedgerEntry plan) {
-        access.require(plan.getRegister().getBranch().getId(), LedgerLevel.MANAGE);
+        access.require(plan.ownerBranch().getId(), LedgerLevel.MANAGE);
     }
 
     private static void requirePaidKept(List<InstalmentDto> current, List<InstalmentRequest> requested) {

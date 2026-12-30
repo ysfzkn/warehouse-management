@@ -206,7 +206,7 @@ class SettlementConcurrencyTest extends LedgerTestBase {
         assertThat(outcomes).filteredOn(SettlementDto.class::isInstance).hasSize(1);
         assertThat(outcomes).filteredOn(ErrorCode.class::isInstance).containsExactly(ErrorCode.INVALID_VALUE);
         assertThat(historyRepository.findAll())
-                .filteredOn(change -> change.getChangedBy().equals(ADMIN)).hasSize(1);
+                .filteredOn(change -> change.getAction().equals("CANCEL")).hasSize(1);
     }
 
     @Test

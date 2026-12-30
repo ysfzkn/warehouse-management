@@ -16,6 +16,7 @@ import com.warehouse.service.ledger.SettlementService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -31,7 +32,6 @@ import static com.warehouse.enums.ledger.LedgerPaymentMethod.INSTALMENT;
 import static com.warehouse.enums.ledger.LedgerPaymentMethod.TRANSFER;
 import static com.warehouse.exception.ErrorCode.INVALID_VALUE;
 import static com.warehouse.exception.ErrorCode.LEDGER_ALREADY_SETTLED;
-import static com.warehouse.exception.ErrorCode.LEDGER_DAY_LOCKED;
 import static com.warehouse.exception.ErrorCode.LEDGER_STALE;
 import static com.warehouse.exception.ErrorCode.REQUIRED_FIELD_MISSING;
 import static com.warehouse.exception.ErrorCode.RESOURCE_NOT_FOUND;
@@ -47,6 +47,8 @@ import static org.mockito.Mockito.when;
  */
 class InstalmentServiceTest extends InstalmentTestBase {
 
+    @Autowired
+    private CashBalanceService cashBalanceService;
     @Autowired
     private LedgerQueryService queryService;
     @Autowired
@@ -285,16 +287,19 @@ class InstalmentServiceTest extends InstalmentTestBase {
         assertRejected(() -> cancel(sale), LEDGER_ALREADY_SETTLED);
     }
 
-    /** Peşinat sonradan başka kasaya alınmış olabilir; oradaki kapalı gün de korunur. */
+    /** Peşinat sonradan başka kasaya alınmış olabilir; oradaki kapalı günün sayımı korunur. */
     @Test
-    void aDownPaymentInAClosedRegisterKeepsTheSale() {
+    void cancellingTheSaleRecalculatesTheClosedRegisterOfItsDownPayment() {
         LedgerEntryDto sale = create(saleWithDownPayment());
         LedgerEntryDto down = detail(sale).collections().get(0);
         entryService.update(down.id(), collection(sale, "2000").plan(null).register(subeKasa.getId())
                 .version(down.version()).build());
-        close(subeKasa, "3000");
+        BigDecimal counted = cashBalanceService.balance(subeKasa.getId(), TODAY);
+        close(subeKasa, counted.toPlainString());
 
-        assertRejected(() -> cancel(sale), LEDGER_DAY_LOCKED);
+        cancel(sale);
+
+        assertThat(cashBalanceService.balance(subeKasa.getId(), TODAY)).isEqualByComparingTo(counted);
     }
 
     // --- Vade değişikliği ---

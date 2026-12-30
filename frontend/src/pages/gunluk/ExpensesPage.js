@@ -17,7 +17,7 @@ import { useNewEntryWindow } from '../../hooks/useNewEntryWindow';
 import { useRefocus } from '../../hooks/useRefocus';
 import { isReversedRange, monthName, monthToDate } from '../../utils/date';
 import { ledgerApi } from '../../utils/ledgerApi';
-import { allRegisters, writableRegisters } from '../../utils/ledgerRegisters';
+import { allRegisters, writableStores } from '../../utils/ledgerRegisters';
 import { OUT_TONE, outgoingTRY } from '../../utils/ledgerTones';
 
 const askSummary = (query) => ledgerApi.expenseSummary(query);
@@ -127,10 +127,8 @@ function ExpensesScreen() {
     show: (Modal, props) => show(Modal, { ...props, shownDate: period.to }),
     isOpen,
   });
-  // Yöneten kişi, bugün kapalı kasaya pencerede geçmiş bir gün seçerek de yazabilir.
-  const canAdd = writableRegisters({ me, setup, date: today, branchId }).some(
-    ({ id, level }) => level === 'MANAGE' || !lockedIds.includes(id)
-  );
+  // Kasaların günü kapandıysa da kartla ve hesaptan ödenen gider girilir.
+  const canAdd = writableStores({ me, setup, date: today, branchId }).length > 0;
 
   const month = monthName(period, today);
   const title = month ? `${month} giderleri` : 'Seçilen dönemin giderleri';

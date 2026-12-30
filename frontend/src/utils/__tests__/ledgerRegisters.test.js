@@ -22,5 +22,7 @@ test.each([
   const registers = [{ id: 11, name: 'Ana Kasa', openingDate: '2026-12-01', active: true }];
   const setup = { branches: [{ id: 1, name: 'Merkez', active: true, level: 'MANAGE', registers }] };
   const me = { admin: false, today: '2026-12-28' };
-  expect(whyCannotAdd({ me, setup, date }).text).toBe(`${text} Kayıt eklemek için önce günü açmak gerekir.`);
+  expect(whyCannotAdd({ me, setup, date }).text).toBe(
+    `${text} Kart ve havale girebilirsiniz; nakit için önce günü açmak gerekir.`
+  );
 });

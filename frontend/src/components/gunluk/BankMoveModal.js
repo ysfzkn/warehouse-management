@@ -6,7 +6,7 @@ import { amountProblem, amountText, parseAmount } from '../../utils/ledgerAmount
 import { ledgerApi } from '../../utils/ledgerApi';
 import { itemName } from '../../utils/ledgerItems';
 import { formatTRY } from '../../utils/money';
-import { AmountField, BankField, DateField, DescriptionField, RegisterField } from './EntryFields';
+import { AmountField, BankField, DateField, DescriptionField, PlaceField } from './EntryFields';
 import EntryWindow, { titleOf } from './EntryWindow';
 import LedgerField from './LedgerField';
 import '../../pages/gunluk/gunluk-banka.css';
@@ -18,9 +18,9 @@ const KINDS = {
     addTitle: 'Hesaba gelen para',
     editTitle: 'Hesaba gelen parayı düzelt',
     lockedTitle: 'Hesaba gelen para kaydı',
-    cancelTitle: 'Hesaba gelen parayı iptal et',
+    cancelTitle: 'Hesaba gelen parayı sil',
     bankLabel: 'Hangi hesaba geldi',
-    note: 'Hesaba eklenir, satış sayılmaz. Kasadaki nakit değişmez.',
+    note: 'Hesaba eklenir, satış sayılmaz.',
     reasonProblem: 'Paranın neden geldiğini yazın, örneğin ortaktan gelen para.',
     cancelled: 'hesaptan düşer.',
     added: 'Hesaba gelen para kaydedildi.',
@@ -29,9 +29,9 @@ const KINDS = {
     addTitle: 'Hesaptan ödeme',
     editTitle: 'Hesaptan ödemeyi düzelt',
     lockedTitle: 'Hesaptan ödeme kaydı',
-    cancelTitle: 'Hesaptan ödemeyi iptal et',
+    cancelTitle: 'Hesaptan ödemeyi sil',
     bankLabel: 'Hangi hesaptan ödendi',
-    note: 'Hesaptan düşer, gider sayılmaz. Kasadaki nakit değişmez.',
+    note: 'Hesaptan düşer, gider sayılmaz.',
     reasonProblem: 'Ödemenin ne için olduğunu yazın, örneğin kredi kartı borcu.',
     cancelled: 'hesaba geri eklenir.',
     added: 'Hesaptan ödeme kaydedildi.',
@@ -46,7 +46,7 @@ const readBankMove = (reasonProblem) => (form) => ({
   },
 });
 
-/** Satış, tahsilat ya da gider olmayan para: BANK_IN ve BANK_OUT. Yetki için bir kasaya bağlıdır. */
+/** Satış, tahsilat ya da gider olmayan para: BANK_IN ve BANK_OUT. Kasası yoktur, mağazası yetki içindir. */
 function InOutWindow({ type, preset, ...props }) {
   const kind = KINDS[type];
   const entryWindow = useRegisterEntry({
@@ -70,7 +70,7 @@ function InOutWindow({ type, preset, ...props }) {
       <BankField entryWindow={entryWindow} label={kind.bankLabel} />
       {!locked && <p className="gunluk-note">{kind.note}</p>}
       <DescriptionField entryWindow={entryWindow} label="Açıklama" />
-      <RegisterField entryWindow={entryWindow} label="Mağaza ve kasa" branchId={props.branchId} />
+      <PlaceField entryWindow={entryWindow} branchId={props.branchId} />
       <DateField entryWindow={entryWindow} />
     </EntryWindow>
   );
@@ -183,7 +183,7 @@ function TransferWindow({ entry, date, preset, shownDate, onSaved, onClose, onRe
     <EntryWindow
       entryWindow={entryWindow}
       title={titleOf(TRANSFER, entryWindow)}
-      cancelTitle="Virmanı iptal et"
+      cancelTitle="Virmanı sil"
       cancelNote={current && `${formatTRY(current.amount)} ilk hesaba geri döner.`}
     >
       <AmountField entryWindow={entryWindow} />

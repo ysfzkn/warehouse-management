@@ -1,0 +1,71 @@
+.gunluk .gunluk-audit-day {
+  margin: var(--sp-5) 0 var(--sp-1);
+  color: var(--text-secondary);
+  font-size: 15px;
+  font-weight: var(--font-semibold);
+}
+
+.gunluk-audit {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gunluk-audit-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: var(--sp-3);
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--color-gray-100);
+}
+
+.gunluk-audit-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--color-gray-100);
+  color: var(--color-gray-700);
+  font-size: 13px;
+}
+
+.gunluk-audit-add {
+  background: var(--color-success-bg);
+  color: var(--color-success-text);
+}
+
+.gunluk-audit-edit {
+  background: var(--color-primary-50);
+  color: var(--color-primary-700);
+}
+
+.gunluk-audit-remove {
+  background: var(--color-error-bg);
+  color: var(--color-error-text);
+}
+
+/* Basılan yer parmağa göre kalır, satır aralığını açmaz. */
+.gunluk .gunluk-audit-body .gunluk-cell-btn {
+  margin-block: -10px;
+}
+
+.gunluk-audit-body {
+  overflow-wrap: anywhere;
+}
+
+.gunluk-audit-who {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.gunluk-audit-changes {
+  margin-top: var(--sp-1);
+  padding-left: var(--sp-3);
+  border-left: 3px solid var(--color-gray-200);
+}
+
+.gunluk-audit-reason {
+  margin-top: var(--sp-1);
+}

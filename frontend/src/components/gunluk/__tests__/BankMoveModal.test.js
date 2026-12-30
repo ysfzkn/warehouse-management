@@ -178,12 +178,12 @@ describe('virman', () => {
 
   test('sebep yazarak iptal edilir', async () => {
     await show({ entry: TRANSFER });
-    await press('Kaydı iptal et');
-    expect(screen.getByRole('dialog', { name: 'Virmanı iptal et' })).toHaveTextContent(
+    await press('Kaydı sil');
+    expect(screen.getByRole('dialog', { name: 'Virmanı sil' })).toHaveTextContent(
       '₺5.000,00 ilk hesaba geri döner.'
     );
-    write('İptal sebebi', 'Yanlış');
-    await press('İptal et');
+    write('Silme sebebi', 'Yanlış');
+    await press('Sil');
     expect(ledgerApi.cancelEntry).toHaveBeenCalledWith(60, { reason: 'Yanlış', version: 2 });
   });
 
@@ -199,9 +199,10 @@ describe.each([
   ['BANK_IN', 'Hesaba gelen para', 'satış sayılmaz', 'Paranın neden geldiğini yazın', 'hesaptan düşer.'],
   ['BANK_OUT', 'Hesaptan ödeme', 'gider sayılmaz', 'Ödemenin ne için olduğunu yazın', 'hesaba geri eklenir.'],
 ])('%s', (type, title, note, problem, cancelled) => {
-  test('açıklamasız kaydedilmez; bankası ve kasasıyla gider', async () => {
+  test('açıklamasız kaydedilmez; kasa sorulmaz; bankası ve mağazasıyla gider', async () => {
     await show({ type, preset: { method: 'TRANSFER', bankId: 6 } });
     expect(screen.getByRole('dialog', { name: title })).toHaveTextContent(note);
+    expect(screen.queryByLabelText(/kasa|mağaza/i)).not.toBeInTheDocument();
     write('Tutar (₺)', '200');
     await press('Kaydet');
     expect(field('Açıklama')).toHaveAccessibleDescription(expect.stringContaining(problem));
@@ -213,7 +214,7 @@ describe.each([
       type,
       amount: 200,
       date: TODAY,
-      registerId: 11,
+      branchId: 1,
       bankId: 6,
       description: 'Kart borcu',
     });
@@ -225,7 +226,7 @@ describe.each([
         ...TRANSFER,
         type,
         date: '2026-12-20',
-        registerId: 11,
+        branchId: 1,
         counterBankId: null,
         description: 'Borç',
       },
@@ -234,9 +235,9 @@ describe.each([
     await press('Kaydet');
     expect(ledgerApi.updateEntry).toHaveBeenCalledWith(
       60,
-      expect.objectContaining({ type, amount: 300, bankId: 5, registerId: 11, version: 2 })
+      expect.objectContaining({ type, amount: 300, bankId: 5, branchId: 1, version: 2 })
     );
-    await press('Kaydı iptal et');
+    await press('Kaydı sil');
     expect(screen.getByRole('dialog')).toHaveTextContent(`₺5.000,00 ${cancelled}`);
   });
 });

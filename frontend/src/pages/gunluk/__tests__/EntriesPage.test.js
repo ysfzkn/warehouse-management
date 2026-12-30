@@ -222,12 +222,12 @@ describe('liste', () => {
     ledgerApi.entries.mockResolvedValue(
       pageOf([SALE, { ...SALE, id: 9, cancelledAt: `${TODAY}T11:00:00`, editable: false }])
     );
-    await act(async () => void fireEvent.click(field('İptal edilenleri göster')));
+    await act(async () => void fireEvent.click(field('Silinenleri göster')));
     expect(lastQuery()).toEqual({ includeCancelled: true, page: 0 });
     expect(address()).toBe(`${PATH}?includeCancelled=true`);
     const [valid, cancelled] = rows();
     expect(within(valid).queryByText('İptal')).not.toBeInTheDocument();
-    expect(within(cancelled).getByText('İptal')).toBeInTheDocument();
+    expect(within(cancelled).getByText('Silindi')).toBeInTheDocument();
     // Toplama girmeyen tutar satış renginde görünmesin.
     expect(within(valid).getAllByRole('cell').at(-1)).toHaveClass('gunluk-sale');
     expect(within(cancelled).getAllByRole('cell').at(-1)).not.toHaveClass('gunluk-sale');
@@ -236,10 +236,10 @@ describe('liste', () => {
     // İptal edilen kart satışı bankada beklemez.
     expect(within(cancelled).queryByText('Bankada bekliyor')).not.toBeInTheDocument();
     expect(
-      within(cancelled).getByRole('button', { name: /₺14\.900,00, iptal edildi, kaydını aç$/ })
+      within(cancelled).getByRole('button', { name: /₺14\.900,00, silindi, kaydını aç$/ })
     ).toBeInTheDocument();
-    expect(screen.getByText('2 hareket (iptaller dahil)')).toBeInTheDocument();
-    expect(screen.getByText('İptal edilen hareketler toplamlara girmez.')).toBeInTheDocument();
+    expect(screen.getByText('2 hareket (silinenler dahil)')).toBeInTheDocument();
+    expect(screen.getByText('Silinen hareketler toplamlara girmez.')).toBeInTheDocument();
   });
 
   test('mağaza seçiliyken banka ödemelerinin neden olmadığı yazar', async () => {
@@ -469,11 +469,11 @@ describe('kayıt pencereleri', () => {
     await show();
     button(SALE_ROW).focus();
     await press(SALE_ROW);
-    await press('Kaydı iptal et');
-    await write('İptal sebebi', 'Yanlış');
+    await press('Kaydı sil');
+    await write('Silme sebebi', 'Yanlış');
     ledgerApi.cancelEntry.mockResolvedValue(SALE);
     ledgerApi.entries.mockResolvedValue(pageOf([RENT]));
-    await press('İptal et');
+    await press('Sil');
     expect(rows()).toHaveLength(1);
     expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
   });

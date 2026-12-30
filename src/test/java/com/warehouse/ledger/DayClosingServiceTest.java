@@ -4,6 +4,7 @@ import com.warehouse.dto.ledger.CancelRequest;
 import com.warehouse.dto.ledger.DayClosingDto;
 import com.warehouse.dto.ledger.DayClosingRequest;
 import com.warehouse.dto.ledger.LedgerEntryDto;
+import com.warehouse.dto.ledger.LedgerHistoryDto;
 import com.warehouse.entity.ledger.Bank;
 import com.warehouse.entity.ledger.Branch;
 import com.warehouse.entity.ledger.CashRegister;
@@ -31,6 +32,8 @@ import static com.warehouse.enums.ledger.LedgerEntryType.CASH_IN;
 import static com.warehouse.enums.ledger.LedgerEntryType.COUNT_SHORTAGE;
 import static com.warehouse.enums.ledger.LedgerEntryType.COUNT_SURPLUS;
 import static com.warehouse.enums.ledger.LedgerEntryType.REGISTER_TRANSFER;
+import static com.warehouse.enums.ledger.LedgerEntryType.SALE;
+import static com.warehouse.enums.ledger.LedgerPaymentMethod.CARD;
 import static com.warehouse.enums.ledger.LedgerLevel.MANAGE;
 import static com.warehouse.enums.ledger.LedgerLevel.RECORD;
 import static com.warehouse.enums.ledger.LedgerLevel.VIEW;
@@ -137,21 +140,94 @@ class DayClosingServiceTest extends LedgerTestBase {
     void closingLocksThatDayAndEarlier() {
         LedgerRequests request = cashIn(TWO_DAYS_AGO);
         LedgerEntryDto earlier = create(request);
-        LedgerRequests sameDayRequest = cashIn(YESTERDAY);
-        LedgerEntryDto sameDay = create(sameDayRequest);
+        LedgerEntryDto sameDay = create(cashIn(YESTERDAY));
         close(kasa, YESTERDAY, "1200", "1200");
 
         assertRejected(() -> create(cashIn(TWO_DAYS_AGO)), LEDGER_DAY_LOCKED);
         assertRejected(() -> create(cashIn(YESTERDAY)), LEDGER_DAY_LOCKED);
+        grant("kayitci", merkez, RECORD);
+        login("kayitci", "FINANCE");
         assertRejected(() -> entryService.update(earlier.id(),
                 request.amount("150").version(earlier.version()).build()), LEDGER_DAY_LOCKED);
-        assertRejected(() -> entryService.cancel(earlier.id(), new CancelRequest("Yanlış", earlier.version())),
-                LEDGER_DAY_LOCKED);
-        assertRejected(() -> entryService.update(sameDay.id(),
-                sameDayRequest.amount("150").version(sameDay.version()).build()), LEDGER_DAY_LOCKED);
         assertRejected(() -> entryService.cancel(sameDay.id(), new CancelRequest("Yanlış", sameDay.version())),
                 LEDGER_DAY_LOCKED);
         assertThat(create(cashIn(TODAY)).editable()).isTrue();
+    }
+
+    /** Sayılan nakit gerçektir: kapalı günün kaydı değişince bakiye değil, gün sonu farkı değişir. */
+    @Test
+    void changingAnEntryOfAClosedDayRecalculatesTheDifference() {
+        LedgerRequests request = cashIn(YESTERDAY);
+        LedgerEntryDto entry = create(request);
+        DayClosingDto closed = close(kasa, YESTERDAY, "1100", "1100");
+        assertThat(entryService.history(entry.id())).isEmpty();
+
+        LedgerEntryDto updated = entryService.update(entry.id(),
+                request.amount("150").version(entry.version()).build());
+
+        assertThat(updated.dayClosed()).isTrue();
+        assertThat(updated.editable()).isTrue();
+        assertClosing(closed, "1150", "1100");
+        assertThat(balance(YESTERDAY)).isEqualByComparingTo("1100");
+        assertThat(validDifferences()).singleElement().satisfies(difference -> {
+            assertThat(difference.getType()).isEqualTo(COUNT_SHORTAGE);
+            assertThat(difference.getAmount()).isEqualByComparingTo("50");
+            assertThat(difference.getEntryDate()).isEqualTo(YESTERDAY);
+        });
+
+        entryService.cancel(entry.id(), new CancelRequest("Yanlış", updated.version()));
+
+        assertClosing(closed, "1000", "1100");
+        assertThat(balance(TODAY)).isEqualByComparingTo("1100");
+        assertThat(validDifferences()).singleElement().satisfies(difference -> {
+            assertThat(difference.getType()).isEqualTo(COUNT_SURPLUS);
+            assertThat(difference.getAmount()).isEqualByComparingTo("100");
+        });
+        assertThat(historyService.list(LedgerHistoryService.CLOSING, closed.id()))
+                .extracting(LedgerHistoryDto::action).containsExactly("CLOSE", "UPDATE", "UPDATE");
+    }
+
+    /** İlk sayım eski değişikliği karşılar; ondan sonraki günlerin farkı aynı kalır. */
+    @Test
+    void laterClosingsKeepTheirDifference() {
+        LedgerRequests request = cashIn(TWO_DAYS_AGO);
+        LedgerEntryDto entry = create(request);
+        DayClosingDto first = close(kasa, TWO_DAYS_AGO, "1100", "1100");
+        DayClosingDto second = close(kasa, YESTERDAY, "1080", "1100");
+
+        entryService.update(entry.id(), request.amount("90").version(entry.version()).build());
+
+        assertClosing(first, "1090", "1100");
+        assertClosing(second, "1100", "1080");
+        assertThat(balance(TODAY)).isEqualByComparingTo("1080");
+    }
+
+    @Test
+    void movingAnEntryBetweenClosedDaysRecalculatesBoth() {
+        LedgerRequests request = cashIn(TWO_DAYS_AGO);
+        LedgerEntryDto entry = create(request);
+        DayClosingDto first = close(kasa, TWO_DAYS_AGO, "1100", "1100");
+        DayClosingDto second = close(kasa, YESTERDAY, "1100", "1100");
+
+        entryService.update(entry.id(), request.on(YESTERDAY).version(entry.version()).build());
+
+        assertClosing(first, "1000", "1100");
+        assertClosing(second, "1200", "1100");
+        assertThat(balance(TODAY)).isEqualByComparingTo("1100");
+    }
+
+    @Test
+    void aCardEntryIsAddedToAClosedDayAndLeavesTheCountAlone() {
+        DayClosingDto closed = close(kasa, TODAY, "1000", "1000");
+
+        LedgerEntryDto sale = create(LedgerRequests.of(SALE).method(CARD).bank(bank.getId()).branch(merkez.getId()));
+
+        assertThat(sale.registerId()).isNull();
+        assertThat(sale.branchId()).isEqualTo(merkez.getId());
+        assertThat(sale.dayClosed()).isFalse();
+        assertThat(sale.editable()).isTrue();
+        assertClosing(closed, "1000", "1000");
+        assertThat(validDifferences()).isEmpty();
     }
 
     @Test
@@ -290,8 +366,8 @@ class DayClosingServiceTest extends LedgerTestBase {
             assertThat(change.before().get("type").asText()).isEqualTo(COUNT_SHORTAGE.name());
             assertThat(change.after()).isNull();
         });
-        assertThat(historyService.list(LedgerHistoryService.CLOSING, latest.id())).singleElement()
-                .satisfies(change -> {
+        assertThat(historyService.list(LedgerHistoryService.CLOSING, latest.id()))
+                .filteredOn(change -> !change.action().equals("CLOSE")).singleElement().satisfies(change -> {
                     assertThat(change.action()).isEqualTo("REOPEN");
                     assertThat(change.reason()).isEqualTo("Yanlış saydım");
                     assertThat(change.before().get("counted").decimalValue()).isEqualByComparingTo("950");
@@ -304,7 +380,8 @@ class DayClosingServiceTest extends LedgerTestBase {
 
         reopen(closed.id());
 
-        assertThat(historyService.list(LedgerHistoryService.CLOSING, closed.id())).hasSize(1);
+        assertThat(historyService.list(LedgerHistoryService.CLOSING, closed.id()))
+                .extracting(LedgerHistoryDto::action).containsExactly("CLOSE", "REOPEN");
     }
 
     @Test
@@ -412,5 +489,16 @@ class DayClosingServiceTest extends LedgerTestBase {
 
     private static LedgerRequests entry(LedgerEntryType type, CashRegister register) {
         return LedgerRequests.of(type).register(register.getId());
+    }
+
+    private void assertClosing(DayClosingDto closed, String expected, String counted) {
+        assertThat(dayClosingRepository.findById(closed.id()).orElseThrow()).satisfies(closing -> {
+            assertThat(closing.getExpected()).isEqualByComparingTo(expected);
+            assertThat(closing.getCounted()).isEqualByComparingTo(counted);
+        });
+    }
+
+    private List<LedgerEntry> validDifferences() {
+        return differences().stream().filter(entry -> entry.getCancelledAt() == null).toList();
     }
 }

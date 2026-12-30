@@ -6,17 +6,27 @@ import LedgerModal from './LedgerModal';
 function CancelFields({ entryWindow: { reason, setReason, tried }, note }) {
   return (
     <>
-      <p>{note} Kayıt silinmez, iptal edildiği geçmişte görünür.</p>
+      <p>{note} Kimin, ne zaman, neden sildiği “İşlem kayıtları”nda durur.</p>
       <LedgerField
-        label="İptal sebebi"
+        label="Silme sebebi"
         value={reason}
         onChange={setReason}
         maxLength={300}
         autoComplete="off"
-        problem={reason.trim() ? '' : 'Kaydı neden iptal ettiğinizi yazın.'}
+        problem={reason.trim() ? '' : 'Kaydı neden sildiğinizi yazın.'}
         showProblem={tried}
       />
     </>
+  );
+}
+
+/** Kapalı günde nakit değişirse ne olacağı. */
+function ClosedDayNote() {
+  return (
+    <p className="gunluk-note" role="status">
+      Bu kasanın o günkü sayımı yapılmış. Sayılan nakit değişmez; olması gereken tutar ve gün sonu farkı
+      yeniden hesaplanır.
+    </p>
   );
 }
 
@@ -30,7 +40,7 @@ function EntryFooter({ entryWindow: { current, locked, askCancel } }) {
         </span>
         {!locked && (
           <button type="button" className="btn btn-outline-secondary" onClick={() => askCancel(true)}>
-            Kaydı iptal et
+            Kaydı sil
           </button>
         )}
       </div>
@@ -57,11 +67,12 @@ export default function EntryWindow({ entryWindow, title, cancelTitle, cancelNot
         title: cancelTitle,
         onClose: () => entryWindow.askCancel(false),
         onSubmit: entryWindow.cancelEntry,
-        submitLabel: 'İptal et',
+        submitLabel: 'Sil',
       }
     : { title, onClose: entryWindow.close, onSubmit: locked ? undefined : entryWindow.submit };
   return (
     <LedgerModal {...step} busy={busy} error={error}>
+      {entryWindow.changesClosedDay && <ClosedDayNote />}
       {cancelling ? (
         <CancelFields entryWindow={entryWindow} note={cancelNote} />
       ) : (

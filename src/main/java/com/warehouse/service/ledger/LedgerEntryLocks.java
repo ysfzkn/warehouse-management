@@ -1,5 +1,6 @@
 package com.warehouse.service.ledger;
 
+import com.warehouse.entity.ledger.Branch;
 import com.warehouse.entity.ledger.CashRegister;
 import com.warehouse.entity.ledger.LedgerEntry;
 import com.warehouse.enums.ledger.LedgerEntryType;
@@ -28,13 +29,15 @@ import java.util.stream.Stream;
 @Transactional(readOnly = true)
 public class LedgerEntryLocks {
 
-    private static final String CANCELLED = "Bu kayıt iptal edilmiş.";
+    private static final String CANCELLED = "Bu kayıt silinmiş.";
     private static final String SETTLED = "Bu satışın parası bankadan yatmış. Önce banka ödemesini geri alın.";
     private static final String COLLECTION_SETTLED =
             "Bu tahsilatın parası bankadan yatmış. Önce banka ödemesini geri alın.";
     private static final String PLAN_HIDDEN =
             "Bu tahsilatın taksit planı, görme yetkiniz olmayan bir mağazada. Yöneticinize başvurun.";
-    private static final String DAY_CLOSED = "Bu kasanın günü kapalı. Önce günü yeniden açın.";
+    private static final String DAY_CLOSED = "Bu kasanın günü kapalı. Kaydı mağazayı yöneten kişi değiştirebilir.";
+    private static final String COUNT_CLOSED =
+            "Bu fark gün sonu sayımından geldi. Değiştirmek için önce günü yeniden açın.";
     private static final String SYSTEM_ENTRY = "Bu kayıt buradan değiştirilemez.";
     private static final String NOT_ALLOWED = "Bu kaydı düzeltme yetkiniz yok.";
     /** Banka ödemesi ve kasa farkı kendi ekranlarından yazılır ve geri alınır. */
@@ -79,9 +82,12 @@ public class LedgerEntryLocks {
             return Optional.of(new Lock(ErrorCode.LEDGER_ALREADY_SETTLED,
                     entry.getType() == LedgerEntryType.INSTALMENT_COLLECTION ? COLLECTION_SETTLED : SETTLED));
         }
-        if (registersOf(entry).stream()
-                .anyMatch(register -> CashBalanceService.isLocked(
-                        facts.lockedThrough().get(register.getId()), entry.getEntryDate()))) {
+        boolean dayClosed = isDayClosed(entry, facts);
+        if (dayClosed && SYSTEM_TYPES.contains(entry.getType())) {
+            return Optional.of(new Lock(ErrorCode.LEDGER_DAY_LOCKED, COUNT_CLOSED));
+        }
+        // Yöneten kişi kapalı günü de düzeltir; gün sonu farkını DayClosingService yeniden hesaplar.
+        if (dayClosed && !managesAll(entry, facts.levels())) {
             return Optional.of(new Lock(ErrorCode.LEDGER_DAY_LOCKED, DAY_CLOSED));
         }
         if (SYSTEM_TYPES.contains(entry.getType())) {
@@ -104,16 +110,22 @@ public class LedgerEntryLocks {
         }
         Collection<Long> branches = entry.getType() == LedgerEntryType.BANK_SETTLEMENT
                 ? facts.settledBranches().getOrDefault(entry.getId(), Set.of())
-                : registersOf(entry).stream().map(register -> register.getBranch().getId()).toList();
+                : branchesOf(entry).stream().map(Branch::getId).toList();
         return !branches.isEmpty()
                 && branches.stream().allMatch(branch -> branch != null
                         && facts.levels().get(branch) == LedgerLevel.MANAGE);
     }
 
+    /** Kaydın dokunduğu kasalardan birinin o günü kapanmış mı. */
+    static boolean isDayClosed(LedgerEntry entry, Facts facts) {
+        return registersOf(entry).stream().anyMatch(register -> CashBalanceService.isLocked(
+                facts.lockedThrough().get(register.getId()), entry.getEntryDate()));
+    }
+
     /** Tahsilat başka mağazanın planından olabilir; plan görünmüyorsa müşterisi de verilmez. */
     static boolean seesPlanOf(LedgerEntry entry, Facts facts) {
         return entry.getPlan() == null
-                || facts.levels().containsKey(entry.getPlan().getRegister().getBranch().getId());
+                || facts.levels().containsKey(entry.getPlan().ownerBranch().getId());
     }
 
     /** Yönetici için gerekmez; ötekilerde yalnızca listede banka ödemesi varsa sorulur. */
@@ -131,8 +143,18 @@ public class LedgerEntryLocks {
                         Collectors.mapping(SettlementBranch::getBranchId, Collectors.toCollection(HashSet::new))));
     }
 
-    /** Kaydın dokunduğu kasalar: hiç, bir ya da aktarımda iki. */
+    /** Kaydın mağazaları: hiç, bir ya da aktarımda iki. */
+    static List<Branch> branchesOf(LedgerEntry entry) {
+        CashRegister counter = entry.getCounterRegister();
+        return Stream.of(Optional.ofNullable(entry.ownerBranch()),
+                Optional.ofNullable(counter).map(CashRegister::getBranch)).flatMap(Optional::stream).toList();
+    }
+
+    /** Kaydın dokunduğu kasalar: hiç, bir ya da aktarımda iki. Kart ve havale kasaya dokunmaz. */
     static List<CashRegister> registersOf(LedgerEntry entry) {
+        if (!entry.usesRegister()) {
+            return List.of();
+        }
         return Stream.of(entry.getRegister(), entry.getCounterRegister()).filter(Objects::nonNull).toList();
     }
 
@@ -145,11 +167,11 @@ public class LedgerEntryLocks {
         if (access.isAdmin()) {
             return true;
         }
-        if (registersOf(entry).isEmpty()) {
+        List<Branch> branches = branchesOf(entry);
+        if (branches.isEmpty()) {
             return false;
         }
-        List<CashRegister> registers = registersOf(entry);
-        if (registers.stream().allMatch(register -> covers(levels, register, LedgerLevel.MANAGE))) {
+        if (managesAll(entry, levels)) {
             return true;
         }
         if (entry.getType() == LedgerEntryType.OPENING_INSTALMENT) {
@@ -159,11 +181,15 @@ public class LedgerEntryLocks {
         return entry.getCreatedBy().equals(CurrentUser.usernameOrSystem())
                 && entry.getCreatedAt().toLocalDate().equals(today)
                 && entry.getEntryDate().equals(today)
-                && registers.stream().allMatch(register -> covers(levels, register, LedgerLevel.RECORD));
+                && branches.stream().allMatch(branch -> covers(levels, branch, LedgerLevel.RECORD));
     }
 
-    private static boolean covers(Map<Long, LedgerLevel> levels, CashRegister register, LedgerLevel required) {
-        LedgerLevel level = levels.get(register.getBranch().getId());
+    private static boolean managesAll(LedgerEntry entry, Map<Long, LedgerLevel> levels) {
+        return branchesOf(entry).stream().allMatch(branch -> covers(levels, branch, LedgerLevel.MANAGE));
+    }
+
+    private static boolean covers(Map<Long, LedgerLevel> levels, Branch branch, LedgerLevel required) {
+        LedgerLevel level = levels.get(branch.getId());
         return level != null && level.covers(required);
     }
 

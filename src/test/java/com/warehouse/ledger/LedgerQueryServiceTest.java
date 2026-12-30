@@ -164,7 +164,8 @@ class LedgerQueryServiceTest extends LedgerTestBase {
         assertThat(ofBranch.sales()).isEqualTo(money("10000"));
         assertThat(ofBranch.expenses()).isEqualTo(money("0"));
         assertThat(ofBranch.settled()).isEqualTo(money("0"));
-        assertThat(totals(LedgerFilters.all().register(kasa.getId()))).isEqualTo(ofBranch);
+        // Kart satışı mağazanındır; kasadan geçmediği için kasanın hareketi sayılmaz.
+        assertThat(totals(LedgerFilters.all().register(kasa.getId())).sales()).isEqualTo(money("0"));
         assertThat(queryService.day(TODAY, merkez.getId()).totals()).isEqualTo(ofBranch);
         assertThat(queryService.day(TODAY, merkez.getId()).transfers()).isEmpty();
         assertThat(queryService.expenseSummary(null, null, merkez.getId()).lines()).isEmpty();
@@ -351,7 +352,7 @@ class LedgerQueryServiceTest extends LedgerTestBase {
                         .register(t.kasa.getId()).type(EXPENSE).method(CASH).category(t.category.getId())
                         .createdBy("admin").q("gider").withCancelled(), "gider"),
                 filter("banka ile hepsi", (t, f) -> f.from(EARLIER).to(TODAY).branch(t.merkez.getId())
-                        .register(t.kasa.getId()).type(SALE).method(CARD).bank(t.bank.getId())
+                        .type(SALE).method(CARD).bank(t.bank.getId())
                         .createdBy("admin").q("satış"), "kart satışı"));
     }
 

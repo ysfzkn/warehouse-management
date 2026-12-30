@@ -31,6 +31,7 @@ final class LedgerRequests {
     private String customerPhone;
     private BigDecimal expectedCommission;
     private Long planId;
+    private Long branchId;
     private DownPayment downPayment;
     private List<InstalmentRequest> instalments;
 
@@ -108,6 +109,13 @@ final class LedgerRequests {
         return this;
     }
 
+    /** Kart, havale ve hesap hareketinde kasa yerine mağaza. */
+    LedgerRequests branch(Long value) {
+        branchId = value;
+        registerId = null;
+        return this;
+    }
+
     LedgerRequests plan(Long value) {
         planId = value;
         return this;
@@ -133,6 +141,6 @@ final class LedgerRequests {
     LedgerEntryRequest build() {
         return new LedgerEntryRequest(requestId, type, date, amount, method, registerId, counterRegisterId,
                 bankId, categoryId, description, version, counterBankId, customerName, customerPhone,
-                expectedCommission, planId, downPayment, instalments);
+                expectedCommission, planId, downPayment, instalments, branchId);
     }
 }

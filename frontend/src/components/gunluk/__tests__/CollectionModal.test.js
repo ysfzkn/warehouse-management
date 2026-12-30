@@ -372,16 +372,16 @@ describe('kayıtlı tahsilat', () => {
   test('iptal edilmiş planda yalnızca yetki eksikliği söylenmez', async () => {
     ledgerApi.plan.mockRejectedValue(refused(404, 'RESOURCE_001', 'Bulunamadı.'));
     await show({ entry: { ...COLLECTION, editable: false, lockReason: 'İptal edildi.' } });
-    expect(dialog()).toHaveTextContent('taksit planı iptal edilmiş ya da artık görme yetkiniz yok.');
+    expect(dialog()).toHaveTextContent('taksit planı silinmiş ya da artık görme yetkiniz yok.');
   });
 
   test('iptal, planın kalanına ve kasaya etkisini söyler', async () => {
     ledgerApi.cancelEntry.mockResolvedValue({ ...COLLECTION, editable: false });
     await show({ entry: COLLECTION });
-    await press('Kaydı iptal et');
+    await press('Kaydı sil');
     expect(dialog()).toHaveTextContent('₺500,00 planın kalanına geri eklenir ve kasadaki nakitten düşer.');
-    write('İptal sebebi', 'Yanlış müşteri');
-    await press('İptal et');
+    write('Silme sebebi', 'Yanlış müşteri');
+    await press('Sil');
     expect(ledgerApi.cancelEntry).toHaveBeenCalledWith(90, { reason: 'Yanlış müşteri', version: 3 });
   });
 

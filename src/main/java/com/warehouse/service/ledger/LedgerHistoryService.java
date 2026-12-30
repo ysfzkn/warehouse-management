@@ -34,6 +34,7 @@ public class LedgerHistoryService {
     public static final String UPDATE = "UPDATE";
     public static final String REMOVE = "REMOVE";
     public static final String CANCEL = "CANCEL";
+    public static final String CLOSE = "CLOSE";
     public static final String REOPEN = "REOPEN";
 
     private final LedgerHistoryRepository historyRepository;
@@ -83,7 +84,7 @@ public class LedgerHistoryService {
         }
     }
 
-    private JsonNode fromJson(String json) {
+    JsonNode fromJson(String json) {
         if (json == null) {
             return null;
         }

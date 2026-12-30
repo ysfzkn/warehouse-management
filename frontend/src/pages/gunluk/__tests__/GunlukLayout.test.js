@@ -38,6 +38,7 @@ const COMMON = [
   'Giderler /gunluk/giderler',
   'Tüm hareketler /gunluk/hareketler',
 ];
+const AUDIT = 'İşlem kayıtları /gunluk/kayitlar';
 const SETUP = 'Mağazalar ve yetkiler /gunluk/magazalar';
 
 beforeEach(() => {
@@ -46,8 +47,8 @@ beforeEach(() => {
 });
 
 test.each([
-  ['yönetici', { admin: true }, [...COMMON, SETUP]],
-  ['bir mağazayı yöneten', { levels: { 3: 'VIEW', 4: 'MANAGE' } }, [...COMMON, SETUP]],
+  ['yönetici', { admin: true }, [...COMMON, AUDIT, SETUP]],
+  ['bir mağazayı yöneten', { levels: { 3: 'VIEW', 4: 'MANAGE' } }, [...COMMON, AUDIT, SETUP]],
   ['yalnızca kayıt giren', { levels: { 3: 'RECORD' } }, COMMON],
 ])('%s kişinin alt menüsü', async (_, me, expected) => {
   as(me);

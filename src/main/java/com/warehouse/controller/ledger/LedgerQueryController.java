@@ -5,11 +5,14 @@ import com.warehouse.dto.PagedResponse;
 import com.warehouse.dto.ledger.CustomerDto;
 import com.warehouse.dto.ledger.DayViewDto;
 import com.warehouse.dto.ledger.ExpenseSummaryDto;
+import com.warehouse.dto.ledger.LedgerAuditDto;
+import com.warehouse.dto.ledger.LedgerAuditFilter;
 import com.warehouse.dto.ledger.LedgerEntryDto;
 import com.warehouse.dto.ledger.LedgerFilter;
 import com.warehouse.exception.ErrorCode;
 import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.service.ledger.CustomerSuggestionService;
+import com.warehouse.service.ledger.LedgerAuditService;
 import com.warehouse.service.ledger.LedgerQueryService;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -34,10 +37,13 @@ public class LedgerQueryController {
 
     private final LedgerQueryService queryService;
     private final CustomerSuggestionService customerService;
+    private final LedgerAuditService auditService;
 
-    public LedgerQueryController(LedgerQueryService queryService, CustomerSuggestionService customerService) {
+    public LedgerQueryController(LedgerQueryService queryService, CustomerSuggestionService customerService,
+                                 LedgerAuditService auditService) {
         this.queryService = queryService;
         this.customerService = customerService;
+        this.auditService = auditService;
     }
 
     @GetMapping("/day")
@@ -56,6 +62,22 @@ public class LedgerQueryController {
             throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR, BAD_PARAMETER);
         }
         return queryService.entries(filter, page, size);
+    }
+
+    /** İşlem kayıtları: kim, ne zaman, neyi değiştirdi. */
+    @GetMapping("/audit")
+    public PagedResponse<LedgerAuditDto> audit(@ModelAttribute LedgerAuditFilter filter, BindingResult binding,
+                                               @RequestParam(required = false) Integer page,
+                                               @RequestParam(required = false) Integer size) {
+        if (binding.hasErrors()) {
+            throw new WarehouseManagementException(ErrorCode.VALIDATION_ERROR, BAD_PARAMETER);
+        }
+        return auditService.list(filter, page, size);
+    }
+
+    @GetMapping("/audit/people")
+    public List<String> auditPeople() {
+        return auditService.people();
     }
 
     @GetMapping("/entries/creators")

@@ -35,7 +35,7 @@ function MovementRow({ entry, direction, disabled, onOpen }) {
   const incoming = direction === 'IN';
   const [title, detail] = entryTexts(entry, {
     ...registerNames(entry, { setup, branchId: null }),
-    store: storeToName({ setup, branchId: null, registerId: entry.registerId }),
+    store: storeToName({ setup, branchId: null, registerId: entry.registerId, storeId: entry.branchId }),
   });
   return (
     <button

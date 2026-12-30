@@ -112,7 +112,7 @@ export function useEntryWindow({
       show(saved);
       setError(
         `İlk denemeniz ${formatTRY(saved.amount)} olarak kaydedilmiş, aşağıda o kayıt duruyor. Tutar ve plan ` +
-          'burada değiştirilemez, başka ödeme şekli de taksitliye çevrilemez. Yanlışsa kaydı iptal edip yeniden girin.'
+          'burada değiştirilemez, başka ödeme şekli de taksitliye çevrilemez. Yanlışsa kaydı silip yeniden girin.'
       );
       return;
     }
@@ -164,10 +164,10 @@ export function useEntryWindow({
     if (!reason.trim()) return;
     const { id, version } = current;
     const cancelled = await save(() => ledgerApi.cancelEntry(id, { reason: reason.trim(), version }), {
-      onStale: () => loadFresh('. Hâlâ gerekiyorsa yeniden iptal edin.'),
+      onStale: () => loadFresh('. Hâlâ gerekiyorsa yeniden silin.'),
       onRefused: onReload,
     });
-    if (cancelled) finish('Kayıt iptal edildi.');
+    if (cancelled) finish('Kayıt silindi.');
   };
 
   /** Yeniden açılan pencere yeni requestId alır; uyarılmayan kişi aynı kaydı ikinci kez girebilir. */
@@ -180,6 +180,8 @@ export function useEntryWindow({
     /** Düzeltilen kayıt; yeni kayıtta undefined, ilk denemenin kaydedildiği anlaşılınca o kayıt. */
     current,
     form,
+    /** Formun şimdiki hâliyle gönderilecek istek. */
+    body,
     change: (field) => (value) => setForm((old) => ({ ...old, [field]: value })),
     problems,
     tried,

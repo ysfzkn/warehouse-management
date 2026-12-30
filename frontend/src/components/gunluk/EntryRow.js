@@ -23,7 +23,7 @@ export default function EntryRow({
   const { me, setup } = useLedgerSetup();
   const [title, detail] = entryTexts(entry, {
     ...registerNames(entry, { setup, branchId }),
-    store: storeToName({ setup, branchId, registerId: entry.registerId }),
+    store: storeToName({ setup, branchId, registerId: entry.registerId, storeId: entry.branchId }),
   });
   const className = `gunluk-row${withDay ? ' gunluk-row-day' : ''}`;
   const content = (
