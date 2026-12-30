@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { useCustomerSuggestions } from '../../hooks/useCustomerSuggestions';
 import LedgerField from './LedgerField';
 
@@ -31,6 +31,11 @@ function NameField({ entryWindow, required }) {
   const people = useCustomerSuggestions(query);
   const open = people.length > 0;
   const optionId = (index) => `${listId}-${index}`;
+
+  // Kısa ekranda liste kayar; ok tuşlarıyla gelinen öneri görünür kalsın.
+  useEffect(() => {
+    if (active >= 0) document.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [active, listId]);
 
   const close = () => {
     setQuery(null);
@@ -95,14 +100,15 @@ function NameField({ entryWindow, required }) {
           // Klavye, odağın kaldığı ad alanından yönetir (aria-activedescendant).
           // eslint-disable-next-line jsx-a11y/click-events-have-key-events
           <li
-            key={`${person.name} ${person.phone}`}
+            key={`${person.registered} ${person.name} ${person.phone}`}
             id={optionId(index)}
             role="option"
             aria-selected={index === active}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => choose(person)}
           >
-            <b>{person.name}</b> {person.phone && <span className="gunluk-muted">{person.phone}</span>}
+            <b>{person.name}</b> {person.phone && <span className="gunluk-muted">{person.phone}</span>}{' '}
+            {person.registered && <span className="gunluk-combo-tag">Kayıtlı müşteri</span>}
           </li>
         ))}
       </ul>

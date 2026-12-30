@@ -249,7 +249,7 @@ describe('banka kartları', () => {
       expect(ledgerApi.bankMovements.mock.calls).toEqual([[5, { size: 1 }]]);
       expect(card('Ziraat Bankası')).toHaveTextContent('Kayıtlara göre bakiye -₺350,50');
       expect(card('İş Bankası')).not.toHaveTextContent('Kayıtlara göre bakiye');
-      await press('Başlangıç bakiyesi girin, IBAN ekleyin');
+      await press('Başlangıç bakiyesi ekle');
       expect(screen.getByRole('dialog', { name: 'Bankayı düzelt' })).toBeInTheDocument();
       expect(screen.getByLabelText('Banka adı')).toHaveValue('İş Bankası');
     });

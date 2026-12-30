@@ -237,15 +237,15 @@ describe('müşteri', () => {
 
   test('yazınca önerir; klavyeyle seçilen kişinin telefonu da dolar, pencere kaydedilmez', async () => {
     ledgerApi.customers.mockResolvedValue([
-      { name: 'Ali Kaya', phone: '05321112233' },
-      { name: 'Alp Ak', phone: null },
+      { name: 'Ali Kaya', phone: '05321112233', registered: true },
+      { name: 'Alp Ak', phone: null, registered: false },
     ]);
     await show();
     await type('a');
     expect(ledgerApi.customers).not.toHaveBeenCalled();
     await type('al');
     expect(ledgerApi.customers.mock.calls).toEqual([['al']]);
-    expect(names()).toEqual(['Ali Kaya 05321112233', 'Alp Ak ']);
+    expect(names()).toEqual(['Ali Kaya 05321112233 Kayıtlı müşteri', 'Alp Ak  ']);
     const input = field(OPTIONAL);
     expect(input).toHaveAttribute('aria-expanded', 'true');
     fireEvent.keyDown(input, { key: 'ArrowDown' });

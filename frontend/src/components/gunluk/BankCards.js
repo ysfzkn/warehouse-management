@@ -14,10 +14,7 @@ function Balance({ balance }) {
 /** Yöneticiye: kayıtlara göre bakiye ve bankanın eksik bilgileri. */
 function AdminLines({ bank, balance, disabled, onEdit }) {
   const noOpening = bank.openingBalance === null || bank.openingBalance === undefined;
-  const missing = [
-    noOpening && 'Başlangıç bakiyesi girin',
-    !bank.iban && (noOpening ? 'IBAN ekleyin' : 'IBAN girin'),
-  ].filter(Boolean);
+  const missing = [noOpening && 'Başlangıç bakiyesi', !bank.iban && 'IBAN'].filter(Boolean);
   return (
     <>
       {!noOpening && (
@@ -26,14 +23,20 @@ function AdminLines({ bank, balance, disabled, onEdit }) {
         </p>
       )}
       {bank.active && missing.length > 0 && (
-        <button
-          type="button"
-          className="btn btn-link gunluk-row-btn"
-          disabled={disabled}
-          onClick={() => onEdit(bank)}
-        >
-          {missing.join(', ')}
-        </button>
+        <div className="gunluk-account-missing">
+          {missing.map((name) => (
+            <button
+              key={name}
+              type="button"
+              className="btn btn-outline-secondary gunluk-row-btn"
+              aria-label={`${name} ekle`}
+              disabled={disabled}
+              onClick={() => onEdit(bank)}
+            >
+              <span aria-hidden="true">+</span> {name}
+            </button>
+          ))}
+        </div>
       )}
     </>
   );

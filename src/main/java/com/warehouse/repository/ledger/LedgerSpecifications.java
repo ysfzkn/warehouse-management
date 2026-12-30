@@ -1,6 +1,7 @@
 package com.warehouse.repository.ledger;
 
 import com.warehouse.dto.ledger.LedgerFilter;
+import com.warehouse.entity.Customer;
 import com.warehouse.entity.ledger.LedgerEntry;
 import com.warehouse.enums.ledger.LedgerEntryType;
 import com.warehouse.enums.ledger.LedgerPaymentMethod;
@@ -217,16 +218,28 @@ public final class LedgerSpecifications {
      * orada açıklama ve giren kişi de vardır.
      */
     public static Specification<LedgerEntry> customerContaining(String text) {
-        String name = TurkishText.searchPattern(text);
+        return (entry, query, cb) -> cb.and(cb.isNotNull(entry.get(CUSTOMER_NAME)),
+                nameOrPhoneContains(entry.get(CUSTOMER_NAME), entry.get("customerPhone"), text, cb));
+    }
+
+    /** Adı ya da telefonu aranan metni içeren kayıtlı müşteriler. Kimliği silinmiş hesap önerilmez. */
+    public static Specification<Customer> registeredCustomerContaining(String text) {
+        return (customer, query, cb) -> cb.and(cb.isNull(customer.get("anonymizedAt")),
+                nameOrPhoneContains(
+                        cb.concat(cb.concat(customer.get("firstName"), " "), customer.<String>get("lastName")),
+                        customer.get("phone"), text, cb));
+    }
+
+    private static Predicate nameOrPhoneContains(Expression<String> name, Expression<String> phone, String text,
+                                                 CriteriaBuilder cb) {
+        String pattern = TurkishText.searchPattern(text);
         String digits = phoneDigits(text);
-        return (entry, query, cb) -> {
-            Predicate byName = name == null ? cb.disjunction()
-                    : cb.like(cb.lower(cb.function("translate", String.class, entry.get(CUSTOMER_NAME),
-                            cb.literal(TURKISH_LETTERS), cb.literal(PLAIN_LETTERS))), name);
-            Predicate byPhone = digits.length() < MIN_PHONE_DIGITS ? cb.disjunction()
-                    : cb.like(digitsOf(entry.get("customerPhone"), cb), "%" + digits + "%");
-            return cb.and(cb.isNotNull(entry.get(CUSTOMER_NAME)), cb.or(byName, byPhone));
-        };
+        Predicate byName = pattern == null ? cb.disjunction()
+                : cb.like(cb.lower(cb.function("translate", String.class, name,
+                        cb.literal(TURKISH_LETTERS), cb.literal(PLAIN_LETTERS))), pattern);
+        Predicate byPhone = digits.length() < MIN_PHONE_DIGITS ? cb.disjunction()
+                : cb.like(digitsOf(phone, cb), "%" + digits + "%");
+        return cb.or(byName, byPhone);
     }
 
     /** Parası henüz hesaba geçmemiş kart satışları, kartla tahsilatlar ve devreden alacaklar. */

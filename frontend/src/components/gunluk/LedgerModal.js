@@ -7,6 +7,15 @@ const FOCUSABLE = `a[href], button, summary, ${FIELDS}`;
 const enabled = (root, selector) =>
   [...root.querySelectorAll(selector)].filter((element) => !element.matches(':disabled'));
 
+/** Açık listesi olan seçim kutusu. Listeyi sayfaya çizmeyen tarayıcı :open'ı tanımayabilir. */
+const isListOpen = (element) => {
+  try {
+    return !!element?.closest?.('select')?.matches(':open');
+  } catch {
+    return false;
+  }
+};
+
 const focusFirstField = (dialog) => (enabled(dialog, FIELDS)[0] ?? dialog).focus();
 
 /** Açık pencereler, açılış sırasıyla; klavyeye yalnızca sonuncusu tepki verir. */
@@ -81,6 +90,7 @@ export default function LedgerModal({
     const reacts = () => openWindows[openWindows.length - 1] === box && !isBehindAnother();
     const onKeyDown = (event) => {
       if (!['Escape', 'Tab'].includes(event.key) || !reacts()) return;
+      if (isListOpen(event.target)) return; // Tuş önce listeyi kapatır.
       if (event.key === 'Escape') {
         if (!busy) onClose();
         return;

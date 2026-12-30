@@ -62,9 +62,10 @@
   width: 100%;
 }
 
-.gunluk-account-more > .btn-link {
-  padding-inline: 0;
-  text-align: left;
+.gunluk-account-missing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
 }
 
 .gunluk-account-balance {

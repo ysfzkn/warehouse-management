@@ -5,6 +5,8 @@ import com.warehouse.dto.ledger.CheckResultDto;
 import com.warehouse.dto.ledger.CustomerDto;
 import com.warehouse.dto.ledger.DayViewDto.ChecksDto;
 import com.warehouse.dto.ledger.LedgerEntryDto;
+import com.warehouse.entity.Customer;
+import com.warehouse.repository.CustomerRepository;
 import com.warehouse.service.ledger.CustomerSuggestionService;
 import com.warehouse.service.ledger.EntryCheckService;
 import com.warehouse.service.ledger.LedgerQueryService;
@@ -14,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 
 import static com.warehouse.enums.ledger.LedgerEntryType.OPENING_RECEIVABLE;
 import static com.warehouse.enums.ledger.LedgerEntryType.REGISTER_TRANSFER;
@@ -41,6 +44,8 @@ class EntryCheckServiceTest extends InstalmentTestBase {
     private SettlementService settlementService;
     @Autowired
     private CustomerSuggestionService customerService;
+    @Autowired
+    private CustomerRepository customerRepository;
 
     @Test
     void aCheckKeepsTheVersionAndAnEditRemovesIt() {
@@ -147,7 +152,7 @@ class EntryCheckServiceTest extends InstalmentTestBase {
         grant("kayitci", merkez, RECORD);
         login("kayitci", "FINANCE");
 
-        CustomerDto expected = new CustomerDto("Işıl ÇELİK", "+90 (532) 111-22-33");
+        CustomerDto expected = new CustomerDto("Işıl ÇELİK", "+90 (532) 111-22-33", false);
         assertThat(customerService.suggest("isil cel")).containsExactly(expected);
         assertThat(customerService.suggest("IŞIL")).containsExactly(expected);
         assertThat(customerService.suggest("0532 111")).containsExactly(expected);
@@ -164,7 +169,55 @@ class EntryCheckServiceTest extends InstalmentTestBase {
             create(cashSale().customer("Müşteri " + i, null));
         }
 
-        assertThat(customerService.suggest("musteri")).hasSize(8).first().isEqualTo(new CustomerDto("Müşteri 9", null));
+        assertThat(customerService.suggest("musteri")).hasSize(8).first()
+                .isEqualTo(new CustomerDto("Müşteri 9", null, false));
+    }
+
+    @Test
+    void anAdminIsAlsoOfferedRegisteredCustomers() {
+        registered("Işıl", "Kayıtlı", "05321112233");
+        registered("Silinen", "Kayıtlı", null).setAnonymizedAt(TODAY.atStartOfDay());
+        create(cashSale().customer("Işıl Kayıtlı", null));
+        create(cashSale().customer("IŞIL KAYITLI", "+90 532 111 22 33"));
+        create(cashSale().customer("Işıl Kayıtlı", "05550000000"));
+
+        CustomerDto known = new CustomerDto("Işıl Kayıtlı", "05321112233", true);
+        assertThat(customerService.suggest("isil kay")).as("aynı kişi bir kez, adaşı ayrıca")
+                .containsExactly(new CustomerDto("Işıl Kayıtlı", "05550000000", false), known);
+        assertThat(customerService.suggest("0532 111")).containsExactly(known);
+        assertThat(customerService.suggest("silinen")).isEmpty();
+    }
+
+    /** Kayıtlı müşteri listesi panelde yalnızca yöneticiye açıktır; öneri onu başkasına açmaz. */
+    @Test
+    void registeredCustomersAreNotOfferedToOthers() {
+        registered("Gizli", "Müşteri", "05321112233");
+        grant("yoneten", merkez, MANAGE);
+        login("yoneten", "FINANCE");
+
+        assertThat(customerService.suggest("gizli")).isEmpty();
+        assertThat(customerService.suggest("0532 111")).isEmpty();
+    }
+
+    @Test
+    void registeredCustomersLeaveRoomForWrittenNames() {
+        for (int i = 0; i < 9; i++) {
+            registered("Ortak", "Kayıtlı" + i, null);
+            create(cashSale().customer("Ortak Yazılan" + i, null));
+        }
+
+        assertThat(customerService.suggest("ortak")).extracting(CustomerDto::registered)
+                .containsExactly(false, false, false, false, true, true, true, true);
+    }
+
+    private Customer registered(String firstName, String lastName, String phone) {
+        Customer customer = new Customer();
+        customer.setFirstName(firstName);
+        customer.setLastName(lastName);
+        customer.setPhone(phone);
+        customer.setEmail(UUID.randomUUID() + "@example.com");
+        customer.setPasswordHash("x");
+        return customerRepository.save(customer);
     }
 
     private LedgerRequests cashSale() {

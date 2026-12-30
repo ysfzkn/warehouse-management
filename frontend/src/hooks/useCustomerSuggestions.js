@@ -6,7 +6,7 @@ const MIN_LETTERS = 2;
 const NONE = [];
 
 /**
- * Daha önce yazılmış müşteriler: [{ name, phone }]. Yazmaya kısa ara verilince bir kez sorulur;
+ * Daha önce yazılmış ve (yöneticiye) sistemde kayıtlı müşteriler: [{ name, phone, registered }]. Yazmaya kısa ara verilince bir kez sorulur;
  * query null ise sorulmaz. Yalnızca o anki metnin önerileri döner. Öneri kolaylıktır: gelmezse
  * kişi adı kendisi yazar, hata gösterilmez.
  */
