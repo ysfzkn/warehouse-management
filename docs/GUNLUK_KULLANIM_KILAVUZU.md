@@ -9,7 +9,7 @@ Kurulumu yönetici, **Mağazalar ve yetkiler** ekranında bu sırayla yapar.
 1. **Mağaza:** "Mağaza ekle"ye basın, adını yazın, kaydedin.
 2. **Kasa:** Mağazanın kartında "Kasa ekle"ye basın.
    - **Açılış nakdi:** Açılış günü kasada bulunan para. Kasa boşsa boş bırakın.
-   - **Açılış tarihi:** Bu tarihten önceye kayıt girilemez.
+   - **Açılış tarihi:** Bu tarihten önceye nakit kayıt ve taksitli satış girilemez.
    - Yönetici bu ikisini, o kasada ilk kez gün kapatılana kadar düzeltebilir.
 3. **Banka:** "Bankalar" listesine bakın. Ziraat Bankası ve İş Bankası hazır gelir. Başka bankanız varsa "Banka ekle"ye basın. "Düzenle" ile şunları da yazabilirsiniz:
    - **IBAN:** Havaleyle satışta ekrana gelir, kopyalayıp müşteriye gönderirsiniz.
@@ -110,9 +110,9 @@ Bu işlemler için ödemenin içindeki bütün satışların mağazalarında "Y�
 
 Fark varsa "Kasa farkı" olarak ayrıca yazılır, satışa ya da gidere eklenmez. Ertesi gün saydığınız tutardan başlar.
 
-Kapanan güne o kasadan yeni nakit kayıt girilmez; kart ve havale girilir. Kapalı gündeki eski bir kaydı mağazayı yöneten kişi günü açmadan düzeltebilir ya da silebilir: saydığınız para değişmez, olması gereken tutar ve kasa farkı yeniden hesaplanır.
+Kapanan güne ve öncesine o kasadan yeni nakit kayıt ve taksitli satış girilmez; kart ve havale girilir. Kapalı gündeki eski bir kaydı mağazayı yöneten kişi günü açmadan düzeltebilir ya da silebilir: saydığınız para değişmez, olması gereken tutar ve kasa farkı yeniden hesaplanır.
 
-Yeni nakit kayıt eklemek ya da yeniden saymak için "Günü aç"a basıp sebebini yazın. Yalnızca en son kapanan gün açılabilir. Açınca kasa farkı da kalkar; sonra yeniden sayıp kapatın.
+Yeni nakit kayıt ya da taksitli satış eklemek ya da yeniden saymak için "Günü aç"a basıp sebebini yazın. Yalnızca en son kapanan gün açılabilir. Açınca kasa farkı da kalkar; sonra yeniden sayıp kapatın.
 
 Günü kapatmak ve açmak için "Yönetir" yetkisi gerekir. Her gün kapatmak zorunlu değildir.
 
@@ -140,4 +140,4 @@ Günü kapatmak ve açmak için "Yönetir" yetkisi gerekir. Her gün kapatmak zo
 
 **Bankadaki toplam paramı görebilir miyim?** Yönetici görebilir. Önce bankanın "Düzenle" penceresinde başlangıç bakiyesini ve tarihini yazın.
 
-**Taksitli satış neden kasadaki parayı artırmadı?** Kasaya yalnızca aldığınız peşinat ve nakit taksitler girer.
+**Taksitli satış neden kasadaki parayı artırmadı?** Kasaya yalnızca nakit aldığınız peşinat ve nakit taksitler girer.

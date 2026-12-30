@@ -116,7 +116,7 @@ export default function RegisterModal({ branch, register, onSaved, onClose }) {
         value={form.openingDate}
         onChange={change('openingDate')}
         disabled={openingLocked}
-        hint="Bu tarihten önceye kayıt girilemez."
+        hint="Bu tarihten önceye nakit kayıt ve taksitli satış girilemez."
         problem={problems.openingDate}
         showProblem={tried}
       />

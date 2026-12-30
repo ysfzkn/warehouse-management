@@ -94,7 +94,10 @@ export default function CloseDayModal({ register, date, onSaved, onClose, onRelo
       <p className="gunluk-note" role="status">
         {resultOf(expected, counted)}
       </p>
-      <p className="gunluk-muted">Kapanınca bu kasanın o günkü ve daha önceki kayıtları kilitlenir.</p>
+      <p className="gunluk-muted">
+        Kapanınca bu güne ve öncesine bu kasadan yeni nakit kayıt ve taksitli satış girilmez. Kart ve havale
+        girilir.
+      </p>
     </LedgerModal>
   );
 }
