@@ -80,9 +80,17 @@ const STALE = 'Kayıt siz bakarken değiştirildi. Sayfayı yenileyip tekrar den
 const stale = () => refused(409, 'LEDGER_004', STALE);
 
 beforeEach(() => {
-  ['me', 'setup', 'day', 'grants', 'saveBranch', 'saveRegister', 'saveBank', 'saveCategory'].forEach((name) =>
-    jest.spyOn(ledgerApi, name).mockResolvedValue({})
-  );
+  [
+    'me',
+    'setup',
+    'day',
+    'grants',
+    'saveBranch',
+    'saveRegister',
+    'moveRegister',
+    'saveBank',
+    'saveCategory',
+  ].forEach((name) => jest.spyOn(ledgerApi, name).mockResolvedValue({}));
   as({ admin: true });
   ledgerApi.setup.mockResolvedValue(SETUP);
   ledgerApi.day.mockResolvedValue(
@@ -98,7 +106,10 @@ describe('yönetici', () => {
       within(region(name))
         .getAllByRole('listitem')
         .map((li) => li.textContent);
-    expect(lines('Merkez')).toEqual(['Ana KasaBugünkü nakit: ₺12.000,00Düzenle', 'Eski Kasa (pasif)Düzenle']);
+    expect(lines('Merkez')).toEqual([
+      'Ana KasaBugünkü nakit: ₺12.000,00TaşıDüzenle',
+      'Eski Kasa (pasif)Düzenle',
+    ]);
     expect(lines('Bankalar')).toEqual([
       'Ziraat BankasıTR33 0006 1005 1978 6457 8413 26Devreden alacak ekleDüzenle',
       'Eski Banka (pasif)Düzenle',
@@ -444,6 +455,77 @@ describe('kasalardaki bugünkü nakit', () => {
     ledgerApi.setup.mockResolvedValue({ ...SETUP, branches: [{ ...MERKEZ, registers: [] }] });
     await show();
     expect(ledgerApi.day).not.toHaveBeenCalled();
+  });
+});
+
+describe('kasayı taşıma', () => {
+  const choose = (name) => fireEvent.click(screen.getByRole('radio', { name }));
+  const open = async () => {
+    await show();
+    await press('Taşı: Ana Kasa');
+  };
+
+  test('eski kayıtların yeri hazır seçili gelmez, seçilmeden taşınmaz', async () => {
+    await open();
+    expect(field('Hangi mağazaya')).toHaveDisplayValue('Çarşı');
+    expect(field('Yeni mağazadaki adı')).toHaveValue('Ana Kasa');
+    expect(screen.getByRole('dialog')).toHaveTextContent('içinde ₺12.000,00 var');
+    await press('Kasayı taşı');
+    expect(screen.getByText('Eski kayıtların nerede görüneceğini seçin.')).toBeInTheDocument();
+    expect(ledgerApi.moveRegister).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['Eski mağazada kalsın', true, 'Eski mağazadaki kasa pasife alınır'],
+    ['Yeni mağazaya geçsin', false, 'İki mağazanın geçmiş günlerdeki toplamları değişir'],
+  ])('%s: sonucu yazılır, seçilen gönderilir, liste yenilenir', async (choice, keepHistory, outcome) => {
+    await open();
+    choose(choice);
+    expect(screen.getByRole('dialog')).toHaveTextContent(outcome);
+    write('Yeni mağazadaki adı', ' Ön Kasa ');
+    const asked = ledgerApi.setup.mock.calls.length;
+    await press('Kasayı taşı');
+    expect(ledgerApi.moveRegister).toHaveBeenCalledWith(12, {
+      branchId: 2,
+      name: 'Ön Kasa',
+      keepHistory,
+      version: 2,
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(ledgerApi.setup.mock.calls.length).toBeGreaterThan(asked);
+  });
+
+  test('gidilen mağazada o adda kasa varsa hemen söylenir', async () => {
+    await open();
+    choose('Eski mağazada kalsın');
+    write('Yeni mağazadaki adı', 'ŞUBE KASASI');
+    expect(screen.getByText(/Yeni mağazada bu adda bir kasa var/)).toBeInTheDocument();
+    await press('Kasayı taşı');
+    expect(ledgerApi.moveRegister).not.toHaveBeenCalled();
+  });
+
+  test('sunucunun reddi pencerede görünür; değişmiş kasa yeni sürümüyle gönderilir', async () => {
+    await open();
+    choose('Eski mağazada kalsın');
+    ledgerApi.moveRegister.mockRejectedValueOnce(refused(400, 'VALIDATION_002', 'Kasanın bugünü kapalı.'));
+    await press('Kasayı taşı');
+    expect(screen.getByRole('alert')).toHaveTextContent('Kasanın bugünü kapalı.');
+    ledgerApi.moveRegister.mockRejectedValueOnce(stale());
+    ledgerApi.setup.mockResolvedValue({
+      ...SETUP,
+      branches: [{ ...MERKEZ, registers: [register(12, 1, 'Ana Kasa', { version: 3 })] }, CARSI],
+    });
+    await press('Kasayı taşı');
+    expect(screen.getByRole('alert')).toHaveTextContent('kontrol edip yeniden taşıyın');
+    await press('Kasayı taşı');
+    expect(ledgerApi.moveRegister).toHaveBeenLastCalledWith(12, expect.objectContaining({ version: 3 }));
+  });
+
+  test('gidecek başka etkin mağaza yoksa ve yönetici olmayanda düğme yoktur', async () => {
+    ledgerApi.setup.mockResolvedValue({ ...SETUP, branches: [MERKEZ, { ...CARSI, active: false }] });
+    await show();
+    noButton('Taşı: Ana Kasa');
+    expect(button('Taşı: Şube Kasası')).toBeInTheDocument();
   });
 });
 

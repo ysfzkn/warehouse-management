@@ -59,6 +59,8 @@ export const ledgerApi = {
 
   saveBranch: save('/branches'),
   saveRegister: save('/registers'),
+  /** { branchId, name, keepHistory, version } */
+  moveRegister: (id, body) => add(`/registers/${id}/move`, body),
   saveBank: save('/banks'),
   saveCategory: save('/categories'),
   grants: () => read('/grants'),

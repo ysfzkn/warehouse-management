@@ -16,6 +16,7 @@ import com.warehouse.entity.ledger.BranchGrant;
 import com.warehouse.entity.ledger.CashRegister;
 import com.warehouse.entity.ledger.ExpenseCategory;
 import com.warehouse.enums.ledger.LedgerLevel;
+import com.warehouse.enums.ledger.LedgerPaymentMethod;
 import com.warehouse.exception.ErrorCode;
 import com.warehouse.exception.WarehouseManagementException;
 import com.warehouse.repository.UserRepository;
@@ -28,6 +29,7 @@ import com.warehouse.repository.ledger.LedgerEntryRepository;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -181,6 +183,21 @@ public class LedgerSetupService {
         return toDto(register, closed);
     }
 
+    /**
+     * Kasayı nakit geçmişiyle öteki mağazaya geçirir; bankadan geçen kayıtlar yerinde kalır. Yetkiyi, kilidi ve sürümü çağıran
+     * ({@link RegisterMoveService}) denetler.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public RegisterDto changeBranch(CashRegister register, Branch target, String name) {
+        String uniqueName = uniqueRegisterName(name, register.getId(), target.getId());
+        entryRepository.detachFromRegister(register, register.getBranch(),
+                Stream.of(LedgerPaymentMethod.values()).filter(LedgerPaymentMethod::isThroughBank).toList());
+        register.setName(uniqueName);
+        register.setBranch(target);
+        registerRepository.saveAndFlush(register);
+        return toDto(register, closingRepository.existsByRegisterId(register.getId()));
+    }
+
     /** Yetki tablosu: yönetici olmayan herkes, yetkisi olsun olmasın. */
     public List<GrantDto> grants() {
         access.requireAdmin();
@@ -251,11 +268,14 @@ public class LedgerSetupService {
 
     /** İsteğin kasaya uygulanmış hâli; bütün denetimler geçmeden entity'ye dokunulmaz. */
     private RegisterSnapshot validated(CashRegister register, RegisterRequest request) {
-        String name = uniqueName(request.name(), register.getId(),
-                registerRepository.findByBranchIdOrderById(register.getBranch().getId()).stream()
-                        .map(other -> new NamedItemDto(other.getId(), other.getName(), other.isActive())));
+        String name = uniqueRegisterName(request.name(), register.getId(), register.getBranch().getId());
         return new RegisterSnapshot(name, openingCash(request.openingCash()),
                 openingDate(request.openingDate()), activeOr(request.active(), register.isActive()));
+    }
+
+    private String uniqueRegisterName(String name, Long selfId, Long branchId) {
+        return uniqueName(name, selfId, registerRepository.findByBranchIdOrderById(branchId).stream()
+                .map(other -> new NamedItemDto(other.getId(), other.getName(), other.isActive())));
     }
 
     /** Yazıldıktan sonra bakılır ki aynı istekle değişen açılış nakdi de hesaba girsin. */

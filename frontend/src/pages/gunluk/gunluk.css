@@ -385,6 +385,11 @@
   font-size: 15px;
 }
 
+.gunluk .gunluk-note-list {
+  padding: 10px 14px 10px 30px;
+  list-style: disc;
+}
+
 .gunluk .gunluk-skeleton {
   height: 160px;
 }

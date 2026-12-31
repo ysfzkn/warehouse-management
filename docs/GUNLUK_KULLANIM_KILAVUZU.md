@@ -11,6 +11,7 @@ Kurulumu yönetici, **Mağazalar ve yetkiler** ekranında bu sırayla yapar.
    - **Açılış nakdi:** Açılış günü kasada bulunan para. Kasa boşsa boş bırakın.
    - **Açılış tarihi:** Bu tarihten önceye nakit kayıt ve taksitli satış girilemez.
    - Yönetici bu ikisini, o kasada ilk kez gün kapatılana kadar düzeltebilir.
+   - **Taşı:** Yönetici kasayı başka mağazaya taşır ve eski kayıtların nerede görüneceğini seçer. "Eski mağazada kalsın" derseniz yeni mağazada kasa açılır, içindeki para bugünün tarihiyle aktarılır, eski kasa pasife alınır. Eski kasadaki bir nakit satışı sonradan azaltacak ya da silecekseniz önce o günkü "Kasalar arası aktarım" kaydının tutarını düşürün. "Yeni mağazaya geçsin" derseniz nakit kayıtlar, taksitli satışlar ve gün kapanışları da geçer, iki mağazanın geçmiş toplamları değişir. Kart ve havale kayıtları iki durumda da eski mağazada kalır.
 3. **Banka:** "Bankalar" listesine bakın. Ziraat Bankası ve İş Bankası hazır gelir. Başka bankanız varsa "Banka ekle"ye basın. "Düzenle" ile şunları da yazabilirsiniz:
    - **IBAN:** Havaleyle satışta ekrana gelir, kopyalayıp müşteriye gönderirsiniz.
    - **Kart kesinti oranı:** Kartla satışta kesinti kendiliğinden hesaplanır.

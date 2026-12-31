@@ -175,6 +175,20 @@ class LedgerConcurrencyTest extends LedgerTestBase {
     }
 
     @Test
+    void waitingEntrySeesTheRegisterMovedToAHiddenStoreMeanwhile() {
+        grant(MANAGER, merkez, LedgerLevel.RECORD);
+
+        Object outcome = LedgerRaces.whileHolding(transactionManager, () -> cashBalanceService.lock(kasa.getId()),
+                this::onLockArrival,
+                () -> LedgerRaces.attempt(MANAGER, "FINANCE", () -> entryService.create(cashOut().build())),
+                () -> cashRegisterRepository.findById(kasa.getId()).orElseThrow().setBranch(sube));
+
+        assertThat(outcome).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+        assertThat(entries()).isEmpty();
+        kasa = cashRegisterRepository.findById(kasa.getId()).orElseThrow();
+    }
+
+    @Test
     void waitingCancelSeesTheCancelCommittedMeanwhile() {
         LedgerEntryDto created = entryService.create(cashOut().build());
 
@@ -363,12 +377,15 @@ class LedgerConcurrencyTest extends LedgerTestBase {
 
     /** Yazan, kasa kilidini istediği anda gelmiş sayılır. */
     private Object whileHolding(Runnable lock, Supplier<Object> writer, Runnable change) {
-        return LedgerRaces.whileHolding(transactionManager, lock,
-                arrived -> doAnswer(invocation -> {
-                    arrived.run();
-                    return invocation.callRealMethod();
-                }).when(cashBalanceService).lock(any(Long[].class)),
+        return LedgerRaces.whileHolding(transactionManager, lock, this::onLockArrival,
                 () -> attempt(USER, "ADMIN", writer), change);
+    }
+
+    private void onLockArrival(Runnable arrived) {
+        doAnswer(invocation -> {
+            arrived.run();
+            return invocation.callRealMethod();
+        }).when(cashBalanceService).lock(any(Long[].class));
     }
 
     /** Kilit her kasayı önce okur; bir iş parçacığının dördüncü okuması iki kilidin arasıdır. */

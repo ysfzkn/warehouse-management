@@ -297,6 +297,9 @@ public class LedgerEntryService {
             instalments.visiblePlan(request.planId());
         }
         cashBalance.lock(register == null ? null : register.getId(), counter == null ? null : counter.getId());
+        // Kilidi beklerken kasa, kişinin yetkisi olmayan bir mağazaya taşınmış olabilir.
+        Stream.of(register, counter).filter(Objects::nonNull)
+                .forEach(locked -> drafts.writableRegister(type, locked.getId()));
         // Kilidi beklerken aynı istek kaydedilmiş olabilir.
         Optional<LedgerEntryDto> saved = replay(request.requestId());
         if (saved.isPresent()) {

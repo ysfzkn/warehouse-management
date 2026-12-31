@@ -1,5 +1,7 @@
 package com.warehouse.repository.ledger;
 
+import com.warehouse.entity.ledger.Branch;
+import com.warehouse.entity.ledger.CashRegister;
 import com.warehouse.entity.ledger.LedgerEntry;
 import com.warehouse.enums.ledger.LedgerEntryType;
 import com.warehouse.enums.ledger.LedgerPaymentMethod;
@@ -12,6 +14,7 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -31,6 +34,17 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long>,
     /** Bu değişimlerin toplamı; kasaya giren aktarım artı, diğerleri türün yönündedir. */
     String CASH_NET = "SUM(CASE WHEN e.counterRegister.id = r.id THEN e.amount "
             + "         WHEN e.type IN :inflows THEN e.amount ELSE -e.amount END)";
+
+    /**
+     * V125 öncesinde kart ve havale kaydı da kasayla yazılıyordu. Kasa mağaza değiştirirken bunların
+     * mağazası kendi satırlarına geçer ki yerlerinde kalsınlar. Sürüm artar: açık bir düzeltme
+     * penceresi satırın eski hâlini geri yazamaz.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query("UPDATE LedgerEntry e SET e.branch = :branch, e.register = NULL, e.version = e.version + 1 "
+            + "WHERE e.register = :register AND e.method IN :throughBank")
+    void detachFromRegister(@Param("register") CashRegister register, @Param("branch") Branch branch,
+                            @Param("throughBank") Collection<LedgerPaymentMethod> throughBank);
 
     /** Ekrana giden adlar aynı sorguda gelir; satır başına sorgu atılmaz. */
     @Override

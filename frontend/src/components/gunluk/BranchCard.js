@@ -22,8 +22,8 @@ function RegisterCash({ register, cash }) {
 }
 
 /** Mağaza ve kasaları. onEdit ve onEditRegister verilmezse (yönetici değilse) yalnızca kasa eklenir.
- * cash: useTodayCash sonucu. */
-export default function BranchCard({ branch, cash, onEdit, onAddRegister, onEditRegister }) {
+ * onMoveRegister, taşınacak başka etkin mağaza varsa verilir. cash: useTodayCash sonucu. */
+export default function BranchCard({ branch, cash, onEdit, onAddRegister, onEditRegister, onMoveRegister }) {
   const titleId = useId();
   return (
     <section className="gunluk-card" aria-labelledby={titleId}>
@@ -39,6 +39,9 @@ export default function BranchCard({ branch, cash, onEdit, onAddRegister, onEdit
             <li key={register.id}>
               <b className={register.active ? undefined : 'gunluk-muted'}>{itemName(register)}</b>
               {register.active && <RegisterCash register={register} cash={cash} />}
+              {onMoveRegister && register.active && (
+                <NamedButton action="Taşı" name={register.name} onClick={() => onMoveRegister(register)} />
+              )}
               {onEditRegister && (
                 <NamedButton action="Düzenle" name={register.name} onClick={() => onEditRegister(register)} />
               )}

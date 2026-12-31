@@ -36,6 +36,7 @@ public class LedgerHistoryService {
     public static final String CANCEL = "CANCEL";
     public static final String CLOSE = "CLOSE";
     public static final String REOPEN = "REOPEN";
+    public static final String MOVE = "MOVE";
 
     private final LedgerHistoryRepository historyRepository;
     private final LedgerClock clock;

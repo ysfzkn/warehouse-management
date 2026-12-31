@@ -5,6 +5,7 @@ import BankModal from '../../components/gunluk/BankModal';
 import BranchCard from '../../components/gunluk/BranchCard';
 import GrantTable from '../../components/gunluk/GrantTable';
 import NamedButton from '../../components/gunluk/NamedButton';
+import MoveRegisterModal from '../../components/gunluk/MoveRegisterModal';
 import NameListEditor from '../../components/gunluk/NameListEditor';
 import NameModal from '../../components/gunluk/NameModal';
 import ReceivableModal from '../../components/gunluk/ReceivableModal';
@@ -37,6 +38,13 @@ export default function SetupPage() {
   const openName = (kind) => (item) => show(NameModal, { kind, item }, refresh);
   const openBank = (item) => show(BankModal, { item }, refresh);
   const openRegister = (branch) => (register) => show(RegisterModal, { branch, register }, refresh);
+  const openMove = (branch) => (register) =>
+    show(
+      MoveRegisterModal,
+      { branch, register, balance: cash.failed ? null : cash.balanceOf(register.id) },
+      refresh
+    );
+  const canMoveFrom = (branch) => me.admin && branches.some(({ id, active }) => active && id !== branch.id);
   // Devreden alacak bu sayfada listelenmez; kayıttan sonra yenilenecek bir şey yoktur.
   const openReceivable = (bank) => show(ReceivableModal, { bankId: bank.id }, () => {});
 
@@ -82,6 +90,7 @@ export default function SetupPage() {
             onAddRegister={() => openRegister(branch)()}
             onEdit={me.admin ? () => openName('branch')(branch) : undefined}
             onEditRegister={me.admin ? openRegister(branch) : undefined}
+            onMoveRegister={canMoveFrom(branch) ? openMove(branch) : undefined}
           />
         ))}
       </div>

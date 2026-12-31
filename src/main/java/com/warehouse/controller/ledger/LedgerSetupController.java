@@ -9,8 +9,10 @@ import com.warehouse.dto.ledger.LedgerSetupDto;
 import com.warehouse.dto.ledger.NamedItemDto;
 import com.warehouse.dto.ledger.NamedItemRequest;
 import com.warehouse.dto.ledger.RegisterDto;
+import com.warehouse.dto.ledger.RegisterMoveRequest;
 import com.warehouse.dto.ledger.RegisterRequest;
 import com.warehouse.service.ledger.LedgerSetupService;
+import com.warehouse.service.ledger.RegisterMoveService;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -32,9 +34,11 @@ import java.util.List;
 public class LedgerSetupController {
 
     private final LedgerSetupService setupService;
+    private final RegisterMoveService registerMoveService;
 
-    public LedgerSetupController(LedgerSetupService setupService) {
+    public LedgerSetupController(LedgerSetupService setupService, RegisterMoveService registerMoveService) {
         this.setupService = setupService;
+        this.registerMoveService = registerMoveService;
     }
 
     @GetMapping("/me")
@@ -65,6 +69,11 @@ public class LedgerSetupController {
     @PutMapping("/registers/{id}")
     public RegisterDto updateRegister(@PathVariable Long id, @RequestBody RegisterRequest request) {
         return setupService.updateRegister(id, request);
+    }
+
+    @PostMapping("/registers/{id}/move")
+    public RegisterDto moveRegister(@PathVariable Long id, @RequestBody RegisterMoveRequest request) {
+        return registerMoveService.move(id, request);
     }
 
     @PostMapping("/categories")
