@@ -88,11 +88,11 @@ Taksitli satışın tutarı sonradan değişmez. Yanlışsa satışı silip yeni
 
 ## 4. Banka hesapları
 
-**Bankalar** ekranında her banka için bekleyen kart parasını, IBAN'ı ve yöneticiyseniz bakiyeyi görürsünüz.
+**Bankalar** ekranında her banka için bekleyen kart parasını, bu ay hesaba gireni, IBAN'ı ve yöneticiyseniz bakiyeyi görürsünüz.
 - **Havale geldi:** Hesaba gelen para. Satış mı, tahsilat mı, başka bir şey mi olduğunu seçin. "Diğer" satış sayılmaz.
 - **Ödeme yap:** Hesaptan çıkan para. Gider mi, başka bir ödeme mi olduğunu seçin. "Diğer" gider sayılmaz, örneğin kredi kartı borcu.
 - **Virman:** Bir bankadan ötekine para geçirmek. Satış ya da gider sayılmaz. Yalnızca yönetici girer ve görür.
-- **Hesap hareketleri:** Seçtiğiniz tarihlerde hesaba giren ve çıkan her şey.
+- **Hesap hareketleri:** Seçtiğiniz tarihlerde hesaba giren ve çıkan her şey. Banka kartındaki "Bu ay hesaba giren" satırına basınca da açılır. Havale ile girdiğiniz tahsilat burada, kartla girdiğiniz ise banka yatırana kadar "Bekleyen kart parası"nda durur.
 
 "Kayıtlara göre bakiye" yalnızca Günlük'e yazdıklarınızdan hesaplanır, bankaya bağlanmaz. Bankanızdaki tutarla farklıysa yazılmamış bir hareket vardır.
 

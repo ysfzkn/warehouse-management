@@ -4,11 +4,11 @@ import { countText } from '../../utils/ledgerSettlements';
 import { formatTRY } from '../../utils/money';
 import { IbanLine } from './PaymentFields';
 
-/** balance: bugünkü bakiye; okunurken undefined, okunamadıysa null. */
-function Balance({ balance }) {
-  if (balance === undefined) return <span className="gunluk-muted">yükleniyor…</span>;
-  if (balance === null) return <span className="gunluk-muted">alınamadı</span>;
-  return <b className="gunluk-num">{formatTRY(balance)}</b>;
+/** amount: okunurken undefined, okunamadıysa null. */
+function ReadAmount({ amount }) {
+  if (amount === undefined) return <span className="gunluk-muted">yükleniyor…</span>;
+  if (amount === null) return <span className="gunluk-muted">alınamadı</span>;
+  return <b className="gunluk-num">{formatTRY(amount)}</b>;
 }
 
 /** Yöneticiye: kayıtlara göre bakiye ve bankanın eksik bilgileri. */
@@ -19,7 +19,7 @@ function AdminLines({ bank, balance, disabled, onEdit }) {
     <>
       {!noOpening && (
         <p className="gunluk-account-balance">
-          <span className="gunluk-muted">Kayıtlara göre bakiye</span> <Balance balance={balance} />
+          <span className="gunluk-muted">Kayıtlara göre bakiye</span> <ReadAmount amount={balance} />
         </p>
       )}
       {bank.active && missing.length > 0 && (
@@ -43,20 +43,23 @@ function AdminLines({ bank, balance, disabled, onEdit }) {
 }
 
 /**
- * Banka kartları: bekleyen kart parası, IBAN ve yöneticiye bakiye. Kartın üst yarısı bankayı seçer.
+ * Banka kartları: bekleyen kart parası, bu ay hesaba giren, IBAN ve yöneticiye bakiye. Kartın üst yarısı
+ * bankayı seçer. Havale kart parası gibi beklemez; hesaba giren satırı olmasa kartta hiç görünmezdi.
  *
  * - waitingIn(bank): { total, expectedNet, entries }
- * - balances: yöneticiye { [bankId]: bakiye }, okunurken null; admin değilse kullanılmaz
+ * - accounts: { [bankId]: { incoming, balance } }, okunurken null; bakiye yalnızca yöneticiye gelir
+ * - onMovements(bank): bankanın hesap hareketlerini açar
  * - onEdit(bank): eksik bilgiyi girmek için bankanın penceresini açar
  */
 export default function BankCards({
   banks,
   waitingIn,
   admin,
-  balances,
+  accounts,
   selectedId,
   disabled,
   onSelect,
+  onMovements,
   onEdit,
 }) {
   return (
@@ -91,14 +94,25 @@ export default function BankCards({
                 </>
               )}
             </button>
-            {(bank.iban || admin) && (
-              <div className="gunluk-account-more">
-                {admin && (
-                  <AdminLines bank={bank} balance={balances?.[bank.id]} disabled={disabled} onEdit={onEdit} />
-                )}
-                <IbanLine bankId={bank.id} />
-              </div>
-            )}
+            <div className="gunluk-account-more">
+              <button
+                type="button"
+                className="gunluk-account-in"
+                disabled={disabled}
+                onClick={() => onMovements(bank)}
+              >
+                <span>Bu ay hesaba giren</span> <ReadAmount amount={accounts?.[bank.id]?.incoming} />
+              </button>
+              {admin && (
+                <AdminLines
+                  bank={bank}
+                  balance={accounts?.[bank.id]?.balance}
+                  disabled={disabled}
+                  onEdit={onEdit}
+                />
+              )}
+              <IbanLine bankId={bank.id} />
+            </div>
           </div>
         );
       })}

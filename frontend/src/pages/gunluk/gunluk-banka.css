@@ -76,6 +76,33 @@
   width: 100%;
 }
 
+/* Kartın kenarından kenarına basılır; satır gibi durur, üstüne gelince düğme olduğu anlaşılır. */
+.gunluk-account-in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 var(--sp-3);
+  width: calc(100% + 2 * var(--sp-2));
+  min-height: 44px;
+  margin: 0 calc(-1 * var(--sp-2));
+  padding: var(--sp-1) var(--sp-2);
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--color-primary-700);
+  text-align: left;
+}
+
+.gunluk-account-in:hover:not(:disabled) {
+  background: var(--color-gray-50);
+}
+
+.gunluk-account-in:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
 /* ── Sekmeler ── */
 .gunluk-tabs {
   display: flex;

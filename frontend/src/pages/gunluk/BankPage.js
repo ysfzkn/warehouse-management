@@ -40,16 +40,16 @@ const TABS = [
 const askPending = () => ledgerApi.pending();
 const askDayView = (query) => ledgerApi.day(query);
 
-/** Bakiyeyi yalnızca hareketler ucu verir. Okunamayan banka null kalır, ötekiler yine görünür. */
-const askBalances = async ({ bankIds }) =>
+/** Dönemde hesaba giren ve bakiye. Okunamayan bankanınki null kalır, ötekiler yine görünür. */
+const askAccounts = async ({ bankIds, ...period }) =>
   Object.fromEntries(
     await Promise.all(
       bankIds.map(async (id) => {
         try {
-          const { metadata } = await ledgerApi.bankMovements(id, { size: 1 });
-          return [id, metadata.totals.balance ?? null];
+          const { totals } = (await ledgerApi.bankMovements(id, { ...period, size: 1 })).metadata;
+          return [id, { incoming: totals.in, balance: totals.balance ?? null }];
         } catch {
-          return [id, null];
+          return [id, { incoming: null, balance: null }];
         }
       })
     )
@@ -152,13 +152,10 @@ function BankScreen({ banks }) {
   const movements = useBankMovements(
     tab !== 'movements' || isReversedRange(period) ? null : { bankId: bank.id, ...period }
   );
-  const withOpening = banks.filter(
-    ({ openingBalance }) => openingBalance !== null && openingBalance !== undefined
-  );
-  const balances = useLedgerRead(
-    askBalances,
-    me.admin && withOpening.length > 0 ? { bankIds: withOpening.map(({ id }) => id) } : null
-  );
+  const accounts = useLedgerRead(askAccounts, {
+    bankIds: banks.map(({ id }) => id),
+    ...monthToDate(me.today),
+  });
   // Yalnızca bugün hangi kasaların kapandığı için; okunamazsa eklemeyi sunucu denetler.
   const day = useLedgerRead(askDayView, { date: me.today });
   const lockedIds = ((!day.stale && day.data?.registers) || [])
@@ -168,13 +165,18 @@ function BankScreen({ banks }) {
   const waitingTitle = useRef(null);
   const movementsTitle = useRef(null);
   const allBox = useRef(null);
+  // Telefonda liste kartların altında, ekranın dışında kalır; odak onu görünür yere getirir.
+  const [movementsAsked, setMovementsAsked] = useState(0);
+  useEffect(() => {
+    if (movementsAsked) movementsTitle.current?.focus();
+  }, [movementsAsked]);
   const refocus = useRefocus(() => allBox.current ?? waitingTitle.current ?? movementsTitle.current);
   const reload = async () => {
     await Promise.all([
       reloadPending(),
       settlements.reload(),
       movements.reload(),
-      balances.reload(),
+      accounts.reload(),
       day.reload(),
     ]);
     refocus();
@@ -199,6 +201,13 @@ function BankScreen({ banks }) {
     if (id === bank.id) return;
     setPickedBank(id);
     setPicked([]);
+  };
+  /** Karttaki tutar bu ayındır; liste de o dönemle açılır. */
+  const openMovements = (item) => {
+    selectBank(item);
+    setPickedPeriod(null);
+    setTab('movements');
+    setMovementsAsked((count) => count + 1);
   };
   const settle = (sales) =>
     askDay('BANK_SETTLEMENT', (fresh) => show(SettlementModal, { bank, sales, date: fresh.me.today }));
@@ -258,10 +267,11 @@ function BankScreen({ banks }) {
             banks={banks}
             waitingIn={waitingIn}
             admin={me.admin}
-            balances={balances.data}
+            accounts={accounts.data}
             selectedId={bank.id}
             disabled={!!opening}
             onSelect={selectBank}
+            onMovements={openMovements}
             onEdit={editBank}
           />
           <BankTabs label={bank.name} tabs={TABS} value={tab} onChange={setTab} disabled={!!opening}>

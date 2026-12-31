@@ -172,7 +172,7 @@ beforeEach(() => {
 });
 
 describe('banka kartları', () => {
-  const cards = () => within(region('Bankalar')).getAllByRole('button', { name: /₺/ });
+  const cards = () => within(region('Bankalar')).getAllByRole('button', { name: /kart parası yok|bekliyor/ });
   const card = (name) => within(region('Bankalar')).getByRole('group', { name });
 
   test('tanımlı bankaların hepsi görünür, bekleyeni olmayan sıfırdır, pasif sondadır', async () => {
@@ -232,6 +232,30 @@ describe('banka kartları', () => {
     expect(writeText).toHaveBeenCalledWith('TR330006100519786457841326');
   });
 
+  // Müşteri havale ile girdiği tahsilatı bu ekranda bulamadı: kartta yalnızca bekleyen kart parası vardı.
+  test('havale ile gelen tahsilat kartta görünür, basınca o bankanın bu ayki hareketleri açılır', async () => {
+    const collection = entry(40, 'INSTALMENT_COLLECTION', {
+      method: 'TRANSFER',
+      amount: 2500,
+      customerName: 'Nur Aksoy',
+      bankId: 6,
+      bankName: 'İş Bankası',
+    });
+    ledgerApi.bankMovements.mockImplementation(async (id) =>
+      id === 6 ? movementsOf([{ entry: collection, direction: 'IN' }], { in: 2500 }) : movementsOf([])
+    );
+    await show();
+    expect(card('İş Bankası')).toHaveTextContent('Bu ay hesaba giren ₺2.500,00');
+    expect(card('Ziraat Bankası')).toHaveTextContent('Bu ay hesaba giren ₺0,00');
+    await act(
+      async () =>
+        void fireEvent.click(within(card('İş Bankası')).getByRole('button', { name: /^Bu ay hesaba giren/ }))
+    );
+    expect(ledgerApi.bankMovements).toHaveBeenLastCalledWith(6, { from: '2026-12-01', to: TODAY, page: 0 });
+    expect(region('İş Bankası, hesap hareketleri')).toHaveTextContent('Nur Aksoy');
+    expect(screen.getByRole('heading', { name: 'İş Bankası, hesap hareketleri' })).toHaveFocus();
+  });
+
   describe('kayıtlara göre bakiye', () => {
     const WITH_OPENING = {
       ...ZIRAAT,
@@ -246,7 +270,7 @@ describe('banka kartları', () => {
       setupOf([WITH_OPENING, NO_OPENING]);
       ledgerApi.bankMovements.mockResolvedValue(movementsOf([], { balance: -350.5 }));
       await show();
-      expect(ledgerApi.bankMovements.mock.calls).toEqual([[5, { size: 1 }]]);
+      expect(card('Ziraat Bankası')).toHaveTextContent('Bu ay hesaba giren ₺0,00');
       expect(card('Ziraat Bankası')).toHaveTextContent('Kayıtlara göre bakiye -₺350,50');
       expect(card('İş Bankası')).not.toHaveTextContent('Kayıtlara göre bakiye');
       await press('Başlangıç bakiyesi ekle');
@@ -262,14 +286,14 @@ describe('banka kartları', () => {
         return movementsOf([], { balance: 42 });
       });
       await show();
+      expect(card('Ziraat Bankası')).toHaveTextContent('Bu ay hesaba giren alınamadı');
       expect(card('Ziraat Bankası')).toHaveTextContent('Kayıtlara göre bakiye alınamadı');
       expect(card('İş Bankası')).toHaveTextContent('Kayıtlara göre bakiye ₺42,00');
     });
 
-    test('yönetici olmayana bakiye ve eksik bilgi düğmesi çıkmaz, sorulmaz', async () => {
+    test('yönetici olmayana bakiye ve eksik bilgi düğmesi çıkmaz', async () => {
       setupOf([ZIRAAT, NO_OPENING]);
       await show();
-      expect(ledgerApi.bankMovements).not.toHaveBeenCalled();
       expect(region('Bankalar')).not.toHaveTextContent('akiye');
     });
   });
@@ -747,7 +771,6 @@ describe('hesap hareketleri', () => {
   test('açılınca bu ay istenir; girenler artı ve yeşil, çıkanlar eksi ve kırmızıdır', async () => {
     ledgerApi.bankMovements.mockResolvedValue(movementsOf(CONTENT, { in: 5000.1, out: 3000.2 }));
     await show();
-    expect(ledgerApi.bankMovements).not.toHaveBeenCalled();
     await openTab();
     expect(lastQuery()).toEqual([5, { from: '2026-12-01', to: TODAY, page: 0 }]);
     const [incoming, outgoing] = [/Masa/, /Aralık kirası/].map(button);
@@ -782,8 +805,8 @@ describe('hesap hareketleri', () => {
   });
 
   test('boş dönem ile yüklenemeyen dönem ayrıdır', async () => {
-    ledgerApi.bankMovements.mockRejectedValueOnce(new Error('Network Error'));
     await show();
+    ledgerApi.bankMovements.mockRejectedValueOnce(new Error('Network Error'));
     await openTab();
     expect(within(moves()).getByRole('alert')).toHaveTextContent('Sunucuya ulaşılamadı');
     await act(async () => void fireEvent.click(within(moves()).getByRole('button', { name: /Dene/ })));

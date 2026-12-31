@@ -100,6 +100,18 @@ class BankMovementServiceTest extends InstalmentTestBase {
     }
 
     @Test
+    void aCollectionWithoutAPlanEntersTheAccountOnlyWhenItIsATransfer() {
+        open(bank, "1000", TODAY);
+        create(unplannedCollection("300").method(TRANSFER).bank(bank.getId()).branch(merkez.getId()));
+        create(unplannedCollection("200").method(CARD).bank(bank.getId()).branch(merkez.getId()));
+        create(unplannedCollection("100"));
+
+        assertThat(totals(bank)).isEqualTo(new TotalsDto(money("300"), money("0"), money("1300"), TODAY));
+        assertThat(movements(bank).getContent()).singleElement()
+                .extracting(row -> row.entry().customerName()).isEqualTo("Murat Demir");
+    }
+
+    @Test
     void theDayListsEveryBankMovementUnderTransfers() {
         create(transfer("5"));
         create(bankEntry(true, "6"));
