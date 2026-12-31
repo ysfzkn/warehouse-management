@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import axios from 'axios';
 import ProductForm from './ProductForm';
 import ExpandableText from './ExpandableText';
@@ -11,7 +11,9 @@ import {
 } from '../utils/phone';
 import { toNoteCase, toTitleCaseTr } from '../utils/name';
 import { todayIsoDate } from '../utils/date';
+import { formatCount, waybillTotals } from '../utils/waybill';
 import IrsaliyePicker from './IrsaliyePicker';
+import WaybillSheet from './WaybillSheet';
 
 const INITIAL_VISIBLE_PRODUCTS = 12;
 
@@ -52,6 +54,9 @@ const StockForm = ({
     irsaliyeDate: null,
     perItem: {},
   });
+  const form = useRef(null);
+  const [sheetSearch, setSheetSearch] = useState('');
+  const [rejected, setRejected] = useState(0);
   const [additionNote, setAdditionNote] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -63,7 +68,6 @@ const StockForm = ({
   const [feedback, setFeedback] = useState(null);
   const [showProductModal, setShowProductModal] = useState(false);
   const [localProducts, setLocalProducts] = useState(products || []);
-  const [selectedSearchTerm, setSelectedSearchTerm] = useState('');
   const [warehouseStockQuantities, setWarehouseStockQuantities] = useState({});
 
   useEffect(() => {
@@ -143,17 +147,6 @@ const StockForm = ({
     items.forEach((item) => map.set(String(item.productId), true));
     return map;
   }, [items]);
-
-  const filteredSelectedItems = useMemo(() => {
-    const query = selectedSearchTerm.trim().toLocaleLowerCase('tr-TR');
-    if (!query) return items;
-    return items.filter((item) => {
-      const haystack = [item.name, item.sku, item.brand]
-        .filter(Boolean)
-        .map((text) => text.toLocaleLowerCase('tr-TR'));
-      return haystack.some((text) => text.includes(query));
-    });
-  }, [items, selectedSearchTerm]);
 
   const showToast = (message, type = 'success') => {
     const toast = document.createElement('div');
@@ -265,7 +258,7 @@ const StockForm = ({
         if (prev.some((item) => String(item.productId) === String(fullProduct.id))) {
           return prev;
         }
-        return [newItem, ...prev];
+        return [...prev, newItem];
       });
       setErrors((prev) => ({ ...prev, items: null }));
 
@@ -290,7 +283,7 @@ const StockForm = ({
         if (prev.some((item) => String(item.productId) === String(newProduct.id))) {
           return prev;
         }
-        return [newItem, ...prev];
+        return [...prev, newItem];
       });
       setErrors((prev) => ({ ...prev, items: null }));
 
@@ -361,7 +354,7 @@ const StockForm = ({
       if (prev.some((item) => String(item.productId) === productId)) {
         return prev;
       }
-      return [buildItemFromProduct(product), ...prev];
+      return [...prev, buildItemFromProduct(product)];
     });
     setErrors((prev) => ({ ...prev, items: null }));
   };
@@ -384,7 +377,7 @@ const StockForm = ({
         return prev;
       }
 
-      return [...newItems, ...prev];
+      return [...prev, ...newItems];
     });
     setErrors((prev) => ({ ...prev, items: null }));
   };
@@ -393,6 +386,11 @@ const StockForm = ({
     setItems([]);
     setErrors((prev) => ({ ...prev, perItem: {}, items: null }));
   };
+
+  // Kaydedilemeyince ilk hatalı alana gidilir; uzun dökümde nerede olduğu aranmasın.
+  useEffect(() => {
+    if (rejected) form.current?.querySelector('.is-invalid')?.focus();
+  }, [rejected]);
 
   const handleRemoveItem = (productId) => {
     setItems((prev) => prev.filter((item) => String(item.productId) !== String(productId)));
@@ -472,6 +470,8 @@ const StockForm = ({
 
       if (quantity === null || quantity <= 0) {
         itemErrors.quantity = 'Geçerli bir miktar giriniz';
+      } else if (!Number.isInteger(quantity)) {
+        itemErrors.quantity = 'Tam sayı giriniz';
       }
       if (minStockLevel !== null && minStockLevel < 0) {
         itemErrors.minStockLevel = 'Negatif olamaz';
@@ -482,6 +482,13 @@ const StockForm = ({
       if (consigned !== null && consigned < 0) {
         itemErrors.consignedQuantity = 'Negatif olamaz';
       }
+      // Kapalı duran alanları tarayıcı denetlemez; sunucu küsuratı sessizce atardı.
+      Object.entries({ minStockLevel, reservedQuantity: reserved, consignedQuantity: consigned }).forEach(
+        ([field, value]) => {
+          if (value !== null && value >= 0 && !Number.isInteger(value))
+            itemErrors[field] = 'Tam sayı giriniz';
+        }
+      );
       if (Object.keys(itemErrors).length > 0) {
         nextErrors.perItem[item.productId] = itemErrors;
       }
@@ -525,6 +532,8 @@ const StockForm = ({
     setFeedback(null);
 
     if (!validateForm()) {
+      setSheetSearch('');
+      setRejected((count) => count + 1);
       return;
     }
 
@@ -558,9 +567,11 @@ const StockForm = ({
       } else {
         const response = await axios.post('/api/stocks/bulk', payload);
         const createdCount = Array.isArray(response.data) ? response.data.length : payload.length;
+        const waybill = irsaliyeNo.trim() ? `${irsaliyeNo.trim()} irsaliyesinden ` : '';
+        const message = `${waybill}${formatCount(createdCount)} kalem, ${formatCount(totals.units)} adet stoğa eklendi.`;
         setFeedback({
           type: 'success',
-          message: `${createdCount} stok kaydı işlendi.`,
+          message,
         });
         setItems([]);
         setProductSearchTerm('');
@@ -570,7 +581,7 @@ const StockForm = ({
         setIrsaliyeNo('');
         setIrsaliyeDate('');
         if (onSuccess) {
-          onSuccess({ close: false, message: 'Stok kayıtları işlendi.' });
+          onSuccess({ close: false, message });
         }
       }
     } catch (error) {
@@ -586,10 +597,11 @@ const StockForm = ({
     }
   };
 
-  const getItemError = (productId, field) => errors.perItem?.[productId]?.[field] || null;
+  const totals = waybillTotals(items);
+  const sheet = useRef(null);
 
   return (
-    <form onSubmit={handleSubmit} className="stock-form">
+    <form ref={form} onSubmit={handleSubmit} className="stock-form">
       {feedback && (
         <div className={`alert alert-${feedback.type}`} role="alert">
           {feedback.message}
@@ -724,29 +736,6 @@ const StockForm = ({
             </div>
           </div>
         </div>
-
-        <div className="col-12">
-          <div className="card border-0 shadow-sm">
-            <div className="card-body py-2">
-              <div className="d-flex flex-wrap align-items-center gap-3">
-                <span className="badge bg-primary bg-opacity-10 text-primary px-3 py-2">
-                  <i className="fas fa-boxes me-2"></i>
-                  {items.length} ürün seçildi
-                </span>
-                <span className="badge bg-secondary bg-opacity-10 text-secondary px-3 py-2">
-                  <i className="fas fa-layer-group me-2"></i>
-                  {localProducts.length} ürün içinde arama
-                </span>
-                {feedback && (
-                  <span className="badge bg-success bg-opacity-10 text-success px-3 py-2">
-                    <i className="fas fa-check me-2"></i>
-                    Liste güncellendi
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
 
       <div className="mb-4">
@@ -755,7 +744,7 @@ const StockForm = ({
         </label>
         <textarea
           className={`form-control ${errors.additionNote ? 'is-invalid' : ''}`}
-          rows="3"
+          rows="2"
           maxLength="500"
           value={additionNote}
           onChange={handleAdditionNoteChange}
@@ -835,7 +824,7 @@ const StockForm = ({
       )}
 
       <div className="row g-4">
-        <div className="col-lg-8">
+        <div className="col-lg-7">
           <div className="card border-0 shadow-sm h-100">
             <div className="card-header bg-white border-0 pb-0">
               <h5 className="card-title mb-1">
@@ -843,7 +832,7 @@ const StockForm = ({
                 Ürün Seçimi
               </h5>
               <div className="d-flex flex-column flex-lg-row align-items-lg-center justify-content-lg-between gap-2">
-                <p className="text-muted small mb-0">Kartlara tıklayarak ürünleri listeye ekleyin.</p>
+                <p className="text-muted small mb-0">Ürüne basın, irsaliye dökümüne eklensin.</p>
                 <button
                   type="button"
                   className="btn btn-outline-primary btn-sm"
@@ -883,7 +872,7 @@ const StockForm = ({
               </div>
               <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                 <div className="d-flex small text-muted gap-3">
-                  <span>{products.length} ürün</span>
+                  <span>{localProducts.length} ürün</span>
                   {productSearchTerm && <span>{productOptions.length} sonuç</span>}
                 </div>
                 <div className="d-flex gap-2">
@@ -895,15 +884,6 @@ const StockForm = ({
                   >
                     <i className="fas fa-angle-double-right me-2"></i>
                     Tümünü Ekle
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-outline-secondary btn-sm"
-                    onClick={handleClearSelectedItems}
-                    disabled={items.length === 0}
-                  >
-                    <i className="fas fa-undo me-2"></i>
-                    Seçilileri Temizle
                   </button>
                 </div>
               </div>
@@ -929,15 +909,15 @@ const StockForm = ({
                       <thead className="table-light">
                         <tr>
                           <th style={{ width: '40px' }}></th>
-                          <th style={{ width: '20%' }}>Ürün Adı</th>
-                          <th style={{ width: '12%' }}>Stok Kodu</th>
-                          <th style={{ width: '10%' }}>Marka</th>
-                          <th style={{ width: '15%' }}>Kategori</th>
-                          <th style={{ width: '10%' }}>Renk</th>
-                          <th style={{ width: '120px' }} className="text-center">
+                          <th style={{ width: '22%' }}>Ürün Adı</th>
+                          <th style={{ width: '13%' }}>Stok Kodu</th>
+                          <th style={{ width: '12%' }}>Marka</th>
+                          <th style={{ width: '18%' }}>Kategori</th>
+                          <th style={{ width: '8%' }}>Renk</th>
+                          <th style={{ width: '88px' }} className="text-center">
                             Depodaki Miktar
                           </th>
-                          <th style={{ width: '18%' }}>Açıklama</th>
+                          <th style={{ width: '14%' }}>Açıklama</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1139,187 +1119,47 @@ const StockForm = ({
           </div>
         </div>
 
-        <div className="col-lg-4">
-          <div className="card border-0 shadow-sm h-100">
-            <div className="card-header bg-white border-0 pb-0 d-flex justify-content-between align-items-center">
-              <div>
-                <h5 className="card-title mb-1">
-                  <i className="fas fa-list me-2 text-muted"></i>
-                  Seçilen Ürünler
-                </h5>
-                <p className="text-muted small mb-0">
-                  Her ürün için miktar ve isteğe bağlı not girebilirsiniz.
-                </p>
-              </div>
-              {items.length > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-link text-danger text-decoration-none"
-                  onClick={handleClearSelectedItems}
-                >
-                  <i className="fas fa-trash me-1"></i>
-                  Seçilileri Temizle
-                </button>
-              )}
-            </div>
-            <div className="card-body">
-              {items.length > 0 && (
-                <div className="input-group input-group-sm mb-3">
-                  <span className="input-group-text bg-light">
-                    <i className="fas fa-search text-muted"></i>
-                  </span>
-                  <input
-                    type="text"
-                    className="form-control"
-                    placeholder="Seçili ürünlerde ara..."
-                    value={selectedSearchTerm}
-                    onChange={(e) => setSelectedSearchTerm(e.target.value)}
-                  />
-                  {selectedSearchTerm && (
-                    <button
-                      type="button"
-                      className="btn btn-outline-secondary"
-                      onClick={() => setSelectedSearchTerm('')}
-                    >
-                      Temizle
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {items.length === 0 ? (
-                <div className="alert alert-light border mb-0">
-                  <i className="fas fa-box-open me-2"></i>
-                  Henüz ürün seçmediniz. Sol taraftan ürün ekleyin.
-                </div>
-              ) : filteredSelectedItems.length === 0 ? (
-                <div className="alert alert-warning border mb-0">
-                  <i className="fas fa-search me-2"></i>
-                  Aramanızla eşleşen seçili ürün bulunamadı.
-                </div>
-              ) : (
-                <div className="d-flex flex-column gap-3" style={{ maxHeight: '60vh', overflowY: 'auto' }}>
-                  {filteredSelectedItems.map((item) => (
-                    <div className="card border shadow-sm" key={item.productId}>
-                      <div className="card-body">
-                        <div className="d-flex justify-content-between align-items-start flex-wrap gap-2">
-                          <div>
-                            <div className="fw-semibold">{item.name}</div>
-                            <small className="text-muted">SKU: {item.sku || '—'}</small>
-                            {item.brand && (
-                              <span className="badge bg-light text-dark ms-2">{item.brand}</span>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            className="btn btn-link text-danger text-decoration-none"
-                            onClick={() => handleRemoveItem(item.productId)}
-                          >
-                            <i className="fas fa-times me-1"></i>
-                            Kaldır
-                          </button>
-                        </div>
-                        <div className="row g-3 mt-3">
-                          <div className="col-md-3">
-                            <label className="form-label fw-semibold small text-muted">
-                              Miktar <span className="text-danger">*</span>
-                            </label>
-                            <input
-                              type="number"
-                              min="1"
-                              className={`form-control form-control-sm ${
-                                getItemError(item.productId, 'quantity') ? 'is-invalid' : ''
-                              }`}
-                              value={item.quantity}
-                              onChange={(e) => updateItemField(item.productId, 'quantity', e.target.value)}
-                            />
-                            {getItemError(item.productId, 'quantity') && (
-                              <div className="invalid-feedback">
-                                {getItemError(item.productId, 'quantity')}
-                              </div>
-                            )}
-                          </div>
-                          <div className="col-md-3">
-                            <label className="form-label fw-semibold small text-muted">Min. Stok</label>
-                            <input
-                              type="number"
-                              min="0"
-                              className={`form-control form-control-sm ${
-                                getItemError(item.productId, 'minStockLevel') ? 'is-invalid' : ''
-                              }`}
-                              placeholder="Opsiyonel"
-                              value={item.minStockLevel}
-                              onChange={(e) =>
-                                updateItemField(item.productId, 'minStockLevel', e.target.value)
-                              }
-                            />
-                            {getItemError(item.productId, 'minStockLevel') && (
-                              <div className="invalid-feedback">
-                                {getItemError(item.productId, 'minStockLevel')}
-                              </div>
-                            )}
-                          </div>
-                          <div className="col-md-3">
-                            <label className="form-label fw-semibold small text-muted">Rezerve</label>
-                            <input
-                              type="number"
-                              min="0"
-                              className={`form-control form-control-sm ${
-                                getItemError(item.productId, 'reservedQuantity') ? 'is-invalid' : ''
-                              }`}
-                              placeholder="0"
-                              value={item.reservedQuantity}
-                              onChange={(e) =>
-                                updateItemField(item.productId, 'reservedQuantity', e.target.value)
-                              }
-                            />
-                            {getItemError(item.productId, 'reservedQuantity') && (
-                              <div className="invalid-feedback">
-                                {getItemError(item.productId, 'reservedQuantity')}
-                              </div>
-                            )}
-                          </div>
-                          <div className="col-md-3">
-                            <label className="form-label fw-semibold small text-muted">Emanet</label>
-                            <input
-                              type="number"
-                              min="0"
-                              className={`form-control form-control-sm ${
-                                getItemError(item.productId, 'consignedQuantity') ? 'is-invalid' : ''
-                              }`}
-                              placeholder="0"
-                              value={item.consignedQuantity}
-                              onChange={(e) =>
-                                updateItemField(item.productId, 'consignedQuantity', e.target.value)
-                              }
-                            />
-                            {getItemError(item.productId, 'consignedQuantity') && (
-                              <div className="invalid-feedback">
-                                {getItemError(item.productId, 'consignedQuantity')}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {errors.items && (
-                <div className="text-danger small mt-2">
-                  <i className="fas fa-exclamation-circle me-1"></i>
-                  {errors.items}
-                </div>
-              )}
-            </div>
-          </div>
+        <div className="col-lg-5" ref={sheet}>
+          <WaybillSheet
+            items={items}
+            irsaliyeNo={irsaliyeNo.trim()}
+            irsaliyeDate={irsaliyeDate}
+            warehouseName={selectedWarehouse?.name}
+            errors={errors.perItem}
+            problem={errors.items}
+            search={sheetSearch}
+            onSearch={setSheetSearch}
+            onChange={updateItemField}
+            onRemove={handleRemoveItem}
+            onClear={handleClearSelectedItems}
+          />
         </div>
       </div>
 
-      <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-4">
-        <div className="text-muted small">
-          {items.length > 0 ? `${items.length} ürün kayda hazır` : 'Kayda hazır ürün bulunmuyor'}
+      <div className="waybill-bar">
+        <div className="waybill-bar-sum">
+          {totals.lines > 0 ? (
+            <>
+              <b>{formatCount(totals.lines)}</b> kalem, <b>{formatCount(totals.units)}</b> adet
+              <small>
+                {totals.missing > 0
+                  ? `${formatCount(totals.missing)} ürünün miktarı yazılmadı`
+                  : 'Bütün miktarlar yazıldı'}
+              </small>
+            </>
+          ) : (
+            <span className="text-muted small">{feedback?.message ?? 'Henüz ürün eklenmedi'}</span>
+          )}
         </div>
+        {totals.lines > 0 && (
+          <button
+            type="button"
+            className="btn btn-outline-primary btn-sm d-lg-none"
+            onClick={() => sheet.current.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+          >
+            Dökümü göster
+          </button>
+        )}
         <div className="d-flex gap-2">
           <button type="button" className="btn btn-outline-secondary" onClick={onCancel} disabled={loading}>
             <i className="fas fa-times me-2"></i>

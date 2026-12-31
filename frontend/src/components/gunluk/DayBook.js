@@ -51,10 +51,10 @@ function Summary({ totals }) {
   const { sales, collections = 0, expenses, net } = totals;
   return (
     <section className="gunluk-card gunluk-sum" aria-label="Günün özeti">
-      <Figure label="Satış" tone={SALE_TONE}>
+      <Figure label="Satış" note="Taksitliler dahil" tone={SALE_TONE}>
         {formatTRY(sales)}
       </Figure>
-      <Figure label="Tahsilat" note="Satışa eklenmez" tone={IN_TONE}>
+      <Figure label="Tahsilat" note="Borç ve taksit, satışa eklenmez" tone={IN_TONE}>
         {formatTRY(collections)}
       </Figure>
       <Figure label="Gider" tone={OUT_TONE}>

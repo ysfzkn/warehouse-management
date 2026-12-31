@@ -53,16 +53,17 @@ function Totals({ totals, stale }) {
       <div>
         <span className="gunluk-muted">Toplam alacak</span>
         <strong className="gunluk-num">{formatTRY(totals.receivable)}</strong>
-        <span className="gunluk-muted gunluk-sum-note">{totals.openCount} açık plan</span>
+        <span className="gunluk-muted gunluk-sum-note">{totals.openCount} açık planın kalanı</span>
       </div>
       <div>
         <span className="gunluk-muted">Gecikmiş</span>
         <strong className="gunluk-num">{formatTRY(totals.overdue)}</strong>
-        <span className="gunluk-muted gunluk-sum-note">{totals.overdueCount} planda</span>
+        <span className="gunluk-muted gunluk-sum-note">{totals.overdueCount} planda vadesi geçti</span>
       </div>
       <div>
         <span className="gunluk-muted">Bu ay beklenen</span>
         <strong className="gunluk-num">{formatTRY(totals.dueThisMonth)}</strong>
+        <span className="gunluk-muted gunluk-sum-note">Vadesi bu ay olan taksitler</span>
       </div>
     </section>
   );
@@ -218,6 +219,9 @@ function InstalmentsScreen() {
           )}
         </div>
       </div>
+      <p className="gunluk-muted">
+        Müşteriden aldığınız borç ve taksit ödemeleri. Yeni satış değildir, satış toplamına eklenmez.
+      </p>
       {/* Boş sonucu EmptyState kendisi duyurur. */}
       <p className="visually-hidden" role="status">
         {opening && 'Pencere açılıyor…'}

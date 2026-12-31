@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { formatIsoDateTr } from '../utils/date';
+import './WaybillSheet.css';
 
 /**
  * Waybill number field for the stock entry screens.
@@ -11,6 +12,8 @@ import { formatIsoDateTr } from '../utils/date';
  *
  * - Numbers already in use are offered back. Retyping a twenty-character number sixty times is
  *   how a delivery quietly splits into two under a typo.
+ * - The quantity shown is what those products hold in stock today, not what the waybill delivered:
+ *   a stock row only remembers the latest waybill number typed for it, and earlier stock is in the same row.
  * - Whatever is typed is weighed immediately: if the number is already carrying rows, the operator
  *   is told how many. That is the difference between "yes, this is the delivery I am entering" and
  *   "I have just invented a second one".
@@ -96,7 +99,11 @@ const IrsaliyePicker = ({
   };
 
   return (
-    <div className="position-relative" ref={ref} style={{ zIndex: open ? 1080 : 'auto' }}>
+    <div
+      className={`position-relative${open ? ' irsaliye-picker-open' : ''}`}
+      ref={ref}
+      style={{ zIndex: open ? 1080 : 'auto' }}
+    >
       <div className="input-group">
         <span className="input-group-text bg-white">
           <i className="fas fa-hashtag text-primary"></i>
@@ -128,8 +135,8 @@ const IrsaliyePicker = ({
       {exact && (
         <small className="d-block mt-1 text-primary">
           <i className="fas fa-layer-group me-1"></i>
-          Bu irsaliyede <strong>{exact.stockCount}</strong> ürün, toplam{' '}
-          <strong>{exact.totalQuantity}</strong> adet kayıtlı
+          Bu irsaliye numarasıyla kayıtlı <strong>{exact.stockCount}</strong> ürün var, depodaki stokları
+          toplam <strong>{exact.totalQuantity}</strong> adet
           {exact.irsaliyeDate ? ` · ${formatIsoDateTr(exact.irsaliyeDate)}` : ''}
         </small>
       )}
@@ -168,7 +175,7 @@ const IrsaliyePicker = ({
                   </small>
                 </div>
                 <span className="badge bg-light text-dark border flex-shrink-0">
-                  {row.stockCount} ürün · {row.totalQuantity} adet
+                  {row.stockCount} ürün · stokta {row.totalQuantity}
                 </span>
               </div>
             </button>

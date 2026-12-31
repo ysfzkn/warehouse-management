@@ -172,7 +172,7 @@ beforeEach(() => {
 });
 
 describe('banka kartları', () => {
-  const cards = () => within(region('Bankalar')).getAllByRole('button', { name: /kart parası yok|bekliyor/ });
+  const cards = () => within(region('Bankalar')).getAllByRole('button', { name: /Bekleyen kart parası/ });
   const card = (name) => within(region('Bankalar')).getByRole('group', { name });
 
   test('tanımlı bankaların hepsi görünür, bekleyeni olmayan sıfırdır, pasif sondadır', async () => {
@@ -180,9 +180,9 @@ describe('banka kartları', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Bankalar');
     expect(screen.getByText(/^Bankalarda bekleyen/)).toHaveTextContent('Bankalarda bekleyen ₺24.600,30.');
     expect(cards().map(({ textContent }) => textContent)).toEqual([
-      'Ziraat Bankası ₺24.600,30 2 satış bekliyor',
-      'İş Bankası ₺0,00 Bekleyen kart parası yok',
-      'Eski Banka (pasif) ₺0,00 Bekleyen kart parası yok',
+      'Ziraat Bankası Bekleyen kart parası ₺24.600,30 2 satış bekliyor',
+      'İş Bankası Bekleyen kart parası ₺0,00 Yatmayı bekleyen ödeme yok',
+      'Eski Banka (pasif) Bekleyen kart parası ₺0,00 Yatmayı bekleyen ödeme yok',
     ]);
     expect(cards()[0]).toHaveAttribute('aria-pressed', 'true');
   });
@@ -245,8 +245,12 @@ describe('banka kartları', () => {
       id === 6 ? movementsOf([{ entry: collection, direction: 'IN' }], { in: 2500 }) : movementsOf([])
     );
     await show();
-    expect(card('İş Bankası')).toHaveTextContent('Bu ay hesaba giren ₺2.500,00');
-    expect(card('Ziraat Bankası')).toHaveTextContent('Bu ay hesaba giren ₺0,00');
+    expect(card('İş Bankası')).toHaveTextContent(
+      'Bu ay hesaba giren Havale, virman, yatan nakit ve kart parası ₺2.500,00'
+    );
+    expect(card('Ziraat Bankası')).toHaveTextContent(
+      'Bu ay hesaba giren Havale, virman, yatan nakit ve kart parası ₺0,00'
+    );
     await act(
       async () =>
         void fireEvent.click(within(card('İş Bankası')).getByRole('button', { name: /^Bu ay hesaba giren/ }))
@@ -270,8 +274,12 @@ describe('banka kartları', () => {
       setupOf([WITH_OPENING, NO_OPENING]);
       ledgerApi.bankMovements.mockResolvedValue(movementsOf([], { balance: -350.5 }));
       await show();
-      expect(card('Ziraat Bankası')).toHaveTextContent('Bu ay hesaba giren ₺0,00');
-      expect(card('Ziraat Bankası')).toHaveTextContent('Kayıtlara göre bakiye -₺350,50');
+      expect(card('Ziraat Bankası')).toHaveTextContent(
+        'Bu ay hesaba giren Havale, virman, yatan nakit ve kart parası ₺0,00'
+      );
+      expect(card('Ziraat Bankası')).toHaveTextContent(
+        'Kayıtlara göre bakiye Başlangıç + giren − çıkan -₺350,50'
+      );
       expect(card('İş Bankası')).not.toHaveTextContent('Kayıtlara göre bakiye');
       await press('Başlangıç bakiyesi ekle');
       expect(screen.getByRole('dialog', { name: 'Bankayı düzelt' })).toBeInTheDocument();
@@ -286,9 +294,13 @@ describe('banka kartları', () => {
         return movementsOf([], { balance: 42 });
       });
       await show();
-      expect(card('Ziraat Bankası')).toHaveTextContent('Bu ay hesaba giren alınamadı');
-      expect(card('Ziraat Bankası')).toHaveTextContent('Kayıtlara göre bakiye alınamadı');
-      expect(card('İş Bankası')).toHaveTextContent('Kayıtlara göre bakiye ₺42,00');
+      expect(card('Ziraat Bankası')).toHaveTextContent(
+        'Bu ay hesaba giren Havale, virman, yatan nakit ve kart parası alınamadı'
+      );
+      expect(card('Ziraat Bankası')).toHaveTextContent(
+        'Kayıtlara göre bakiye Başlangıç + giren − çıkan alınamadı'
+      );
+      expect(card('İş Bankası')).toHaveTextContent('Kayıtlara göre bakiye Başlangıç + giren − çıkan ₺42,00');
     });
 
     test('yönetici olmayana bakiye ve eksik bilgi düğmesi çıkmaz', async () => {
@@ -711,7 +723,9 @@ describe('havale, ödeme ve virman', () => {
     ledgerApi.createEntry.mockImplementation(async (body) => ({ ...body, id: 70 }));
     ledgerApi.bankMovements.mockResolvedValue(movementsOf([], { balance: -5000 }));
     await press('Kaydet');
-    expect(region('Bankalar')).toHaveTextContent('Kayıtlara göre bakiye -₺5.000,00');
+    expect(region('Bankalar')).toHaveTextContent(
+      'Kayıtlara göre bakiye Başlangıç + giren − çıkan -₺5.000,00'
+    );
   });
 
   test('iki etkin banka yoksa virman kapalıdır, sebebi yazar', async () => {

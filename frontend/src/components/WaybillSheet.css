@@ -1,0 +1,254 @@
+/* İrsaliye dökümü: kâğıttaki tablo düzeni; numara ve toplam üstte, satırlar altta. */
+.waybill {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--color-primary-200);
+  border-radius: 14px;
+  background: var(--surface-card);
+  overflow: hidden;
+}
+
+.waybill-head {
+  padding: var(--sp-4);
+  border-bottom: 1px solid var(--color-primary-200);
+  background: var(--color-primary-50);
+}
+
+.waybill-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.waybill-title h5 {
+  margin: 0;
+}
+
+.waybill-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px var(--sp-3);
+  margin: var(--sp-2) 0 var(--sp-3);
+  font-size: var(--text-sm);
+}
+
+.waybill-facts dt {
+  color: var(--color-gray-600);
+  font-weight: var(--font-normal);
+}
+
+.waybill-facts dd {
+  margin: 0;
+  font-weight: var(--font-semibold);
+  overflow-wrap: anywhere;
+}
+
+.waybill-totals {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-2);
+}
+
+.waybill-totals > div {
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: 10px;
+  background: var(--surface-card);
+}
+
+.waybill-totals strong {
+  display: block;
+  font-size: var(--text-3xl);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.waybill-totals span {
+  color: var(--color-gray-600);
+  font-size: var(--text-sm);
+}
+
+.waybill-missing {
+  margin: var(--sp-3) 0 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: 10px;
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+  font-size: var(--text-sm);
+}
+
+.waybill-search {
+  padding: var(--sp-3) var(--sp-4) 0;
+}
+
+.waybill-columns,
+.waybill-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 92px 40px;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+}
+
+.waybill-columns {
+  border-bottom: 1px solid var(--color-gray-200);
+  color: var(--color-gray-600);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+}
+
+.waybill-columns > :nth-child(3) {
+  text-align: right;
+}
+
+.waybill-rows {
+  max-height: 52vh;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.waybill-rows > li {
+  border-bottom: 1px solid var(--color-gray-200);
+}
+
+.waybill-rows > li.waybill-waiting {
+  box-shadow: inset 3px 0 0 var(--color-warning);
+}
+
+.waybill-no {
+  color: var(--color-gray-600);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.waybill-name {
+  overflow-wrap: anywhere;
+}
+
+.waybill-name b {
+  display: block;
+  font-weight: var(--font-semibold);
+  line-height: var(--leading-tight);
+}
+
+.waybill-name small {
+  color: var(--color-gray-600);
+}
+
+.waybill-more {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-primary-700);
+  font-size: var(--text-xs);
+  text-align: left;
+}
+
+.waybill-more:focus-visible,
+.waybill-remove:focus-visible {
+  outline: none;
+  border-radius: 6px;
+  box-shadow: var(--focus-ring);
+}
+
+.waybill-row .form-control {
+  min-height: 42px;
+  padding-inline: var(--sp-2);
+  background-image: none;
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-semibold);
+  text-align: right;
+}
+
+.waybill-remove {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  background: none;
+  color: var(--color-gray-600);
+}
+
+.waybill-remove:hover {
+  color: var(--color-error-text);
+}
+
+.waybill-problem {
+  margin: 0;
+  padding: 0 var(--sp-4) var(--sp-2);
+  color: var(--color-error-text);
+  font-size: var(--text-sm);
+}
+
+.waybill-extra {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-2);
+  padding: 0 var(--sp-4) var(--sp-3);
+}
+
+.waybill-extra label {
+  color: var(--color-gray-600);
+  font-size: var(--text-xs);
+}
+
+.waybill-empty {
+  margin: 0;
+  padding: var(--sp-6) var(--sp-4);
+  color: var(--color-gray-600);
+  text-align: center;
+}
+
+.waybill-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--color-gray-50);
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Dar ekranda formlar kendi içinde kaydırılır; öyle kalırsa çubuk pencerenin altına tutunamaz. */
+form.stock-form.stock-form {
+  overflow: visible;
+}
+
+/* Liste uzunken de toplam ve kaydet düğmesi görünür kalır. */
+.waybill-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-4);
+  margin-top: var(--sp-4);
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--color-gray-200);
+  background: var(--surface-card);
+}
+
+.waybill-bar-sum b {
+  font-size: var(--text-xl);
+  font-variant-numeric: tabular-nums;
+}
+
+.waybill-bar-sum small {
+  display: block;
+  color: var(--color-gray-600);
+}
+
+/*
+ * Üstüne gelinen kart hafifçe kalkar (index.css, transform) ve kendi katmanını kurar; içindeki açık
+ * liste orada hapsolur, sonraki kartlar üstüne çizilir. Listesi açık kart bütünüyle öne alınır.
+ */
+.card:has(.irsaliye-picker-open) {
+  z-index: 1080;
+  transform: none;
+}

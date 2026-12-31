@@ -4452,7 +4452,7 @@ const Stock = () => {
       {/* Stock Form Modal */}
       {showForm && (
         <div className="modal show d-block" tabIndex="-1" style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}>
-          <div className="modal-dialog modal-xl" style={{ maxWidth: '1200px' }}>
+          <div className="modal-dialog modal-xl" style={{ maxWidth: 'min(1400px, 96vw)' }}>
             <div className="modal-content">
               <div className="modal-header">
                 <h5 className="modal-title">Yeni Stok / Stok Ekle</h5>

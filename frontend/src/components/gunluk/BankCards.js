@@ -19,7 +19,11 @@ function AdminLines({ bank, balance, disabled, onEdit }) {
     <>
       {!noOpening && (
         <p className="gunluk-account-balance">
-          <span className="gunluk-muted">Kayıtlara göre bakiye</span> <ReadAmount amount={balance} />
+          <span>
+            <span className="gunluk-muted">Kayıtlara göre bakiye</span>{' '}
+            <span className="gunluk-account-hint">Başlangıç + giren − çıkan</span>
+          </span>{' '}
+          <ReadAmount amount={balance} />
         </p>
       )}
       {bank.active && missing.length > 0 && (
@@ -81,9 +85,10 @@ export default function BankCards({
               disabled={disabled}
               onClick={() => onSelect(bank)}
             >
-              <b>{itemName(bank)}</b> <strong className="gunluk-num">{formatTRY(total)}</strong>{' '}
+              <b>{itemName(bank)}</b> <span className="gunluk-muted">Bekleyen kart parası</span>{' '}
+              <strong className="gunluk-num">{formatTRY(total)}</strong>{' '}
               <span className="gunluk-muted">
-                {entries.length > 0 ? `${countText(entries)} bekliyor` : 'Bekleyen kart parası yok'}
+                {entries.length > 0 ? `${countText(entries)} bekliyor` : 'Yatmayı bekleyen ödeme yok'}
               </span>
               {expectedNet < total && (
                 <>
@@ -101,7 +106,11 @@ export default function BankCards({
                 disabled={disabled}
                 onClick={() => onMovements(bank)}
               >
-                <span>Bu ay hesaba giren</span> <ReadAmount amount={accounts?.[bank.id]?.incoming} />
+                <span>
+                  Bu ay hesaba giren{' '}
+                  <span className="gunluk-account-hint">Havale, virman, yatan nakit ve kart parası</span>
+                </span>{' '}
+                <ReadAmount amount={accounts?.[bank.id]?.incoming} />
               </button>
               {admin && (
                 <AdminLines

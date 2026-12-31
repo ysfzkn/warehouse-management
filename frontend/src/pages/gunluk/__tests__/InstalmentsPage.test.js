@@ -155,8 +155,8 @@ describe('liste', () => {
     await show();
     expect(lastPlans()).toEqual({ state: 'OPEN', page: 0 });
     const totals = screen.getByRole('region', { name: 'Taksit toplamları' });
-    expect(totals).toHaveTextContent('Toplam alacak₺50.000,008 açık plan');
-    expect(totals).toHaveTextContent('Gecikmiş₺4.000,003 planda');
+    expect(totals).toHaveTextContent('Toplam alacak₺50.000,008 açık planın kalanı');
+    expect(totals).toHaveTextContent('Gecikmiş₺4.000,003 planda vadesi geçti');
     expect(totals).toHaveTextContent('Bu ay beklenen₺6.000,00');
   });
 
@@ -201,8 +201,8 @@ describe('liste', () => {
     await show();
     const totals = screen.getByRole('region', { name: 'Taksit toplamları' });
     expect(totals).toHaveClass('gunluk-sum', 'taksit-sum');
-    expect(within(totals).getByText('8 açık plan')).toHaveClass('gunluk-sum-note');
-    expect(within(totals).getByText('3 planda')).toHaveClass('gunluk-sum-note');
+    expect(within(totals).getByText('8 açık planın kalanı')).toHaveClass('gunluk-sum-note');
+    expect(within(totals).getByText('3 planda vadesi geçti')).toHaveClass('gunluk-sum-note');
     expect(STYLES).toMatch(
       /@media \(min-width: 761px\) \{\s*\.gunluk-sum\.taksit-sum \{\s*grid-template-columns: repeat\(3,/
     );

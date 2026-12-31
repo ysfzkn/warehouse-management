@@ -103,6 +103,12 @@
   box-shadow: var(--focus-ring);
 }
 
+.gunluk-account-hint {
+  display: block;
+  color: var(--color-gray-600);
+  font-size: 13px;
+}
+
 /* ── Sekmeler ── */
 .gunluk-tabs {
   display: flex;
