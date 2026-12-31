@@ -8,8 +8,8 @@ const KINDS = [
   { type: 'SALE', name: 'Satış', detail: 'Müşteri satışın parasını gönderdi', Modal: EntryModal },
   {
     type: 'INSTALMENT_COLLECTION',
-    name: 'Taksit tahsilatı',
-    detail: 'Taksitli satışın bir ödemesi, satışa yeniden eklenmez',
+    name: 'Tahsilat',
+    detail: 'Müşterinin borcuna ya da taksidine ödediği para, satışa eklenmez',
     Modal: CollectionModal,
   },
   { type: 'BANK_IN', name: 'Diğer', detail: 'Satış sayılmayan para', Modal: BankMoveModal },

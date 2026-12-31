@@ -13,7 +13,7 @@ jest.mock('axios', () => ({ __esModule: true, default: {} }));
 
 const TODAY = '2026-12-30';
 const STYLES = fs.readFileSync(path.join(__dirname, '../gunluk-taksit.css'), 'utf8');
-const PAGES = [{ path: '/gunluk/taksitler', label: 'Taksitler', Page: InstalmentsPage }];
+const PAGES = [{ path: '/gunluk/taksitler', label: 'Tahsilat', Page: InstalmentsPage }];
 const store = (id, name, level = 'MANAGE') => ({
   id,
   name,
@@ -127,6 +127,7 @@ beforeEach(() => {
     'me',
     'setup',
     'day',
+    'entries',
     'plans',
     'plan',
     'reschedulePlan',
@@ -142,6 +143,7 @@ beforeEach(() => {
     categories: [],
   });
   ledgerApi.day.mockResolvedValue({ registers: [] });
+  ledgerApi.entries.mockResolvedValue(pageOf([]));
   ledgerApi.plans.mockResolvedValue(pageOf([ROW]));
   ledgerApi.plan.mockResolvedValue(DETAIL);
   ledgerApi.reschedulePlan.mockResolvedValue(DETAIL);
@@ -212,7 +214,7 @@ describe('liste', () => {
     expect(screen.getByText('Geciken taksit yok')).toBeInTheDocument();
     ledgerApi.plans.mockRejectedValue(refused(500, 'X', 'Sunucu hatası.'));
     await press('Kapanan');
-    expect(screen.getByText('Taksitler yüklenemedi')).toBeInTheDocument();
+    expect(screen.getByText('Taksit planları yüklenemedi')).toBeInTheDocument();
     expect(screen.queryByText('Kapanan plan yok')).not.toBeInTheDocument();
   });
 
@@ -221,20 +223,66 @@ describe('liste', () => {
     ledgerApi.setup.mockResolvedValue({ branches: [store(1, 'Merkez', 'VIEW')], banks: [], categories: [] });
     await show();
     expect(screen.queryByRole('button', { name: /Tahsil et/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Tahsilat ekle' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Devreden taksit ekle' })).not.toBeInTheDocument();
   });
 
   test('"Tahsil et" o planın penceresini açar, kayıttan sonra liste yenilenir', async () => {
     await show();
     await press('Tahsil et: Ayşe Yılmaz');
-    expect(window_('Taksit tahsil et')).toHaveTextContent('Köşe koltuk');
-    await write('Mağaza ve kasa', '11');
+    expect(window_('Tahsilat ekle')).toHaveTextContent('Köşe koltuk');
+    await write('Hangi kasa', '11');
     ledgerApi.plans.mockClear();
     await press('Kaydet');
     expect(ledgerApi.createEntry).toHaveBeenCalledWith(
       expect.objectContaining({ planId: 70, amount: 1000, date: TODAY })
     );
     expect(ledgerApi.plans).toHaveBeenCalled();
+  });
+});
+
+describe('tahsilatlar', () => {
+  const PAID = entry(95, { planId: null, customerName: 'Murat Demir', amount: 5000 });
+  const card = () => screen.getByRole('region', { name: 'Son tahsilatlar' });
+
+  test('son tahsilatlar mağazaya göre istenir, planlı ve plansız ayrılır, tümüne gidilir', async () => {
+    ledgerApi.entries.mockResolvedValue(pageOf([PAID, entry(90)], { totalElements: 12 }));
+    await show('?branchId=1');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Tahsilat');
+    expect(ledgerApi.entries).toHaveBeenLastCalledWith({
+      type: 'INSTALMENT_COLLECTION',
+      branchId: 1,
+      page: 0,
+      size: 5,
+    });
+    const [first, second] = within(card()).getAllByRole('listitem');
+    expect(first).toHaveTextContent('Murat Demir Tahsilat · Nakit, Ana Kasa');
+    expect(second).toHaveTextContent('Ayşe Yılmaz Taksit · Nakit, Ana Kasa');
+    expect(screen.getByRole('link', { name: '12 tahsilatın tümünü göster' })).toHaveAttribute(
+      'href',
+      '/gunluk/hareketler?type=INSTALMENT_COLLECTION&branchId=1'
+    );
+  });
+
+  test('"Tahsilat ekle" planı olmayan ödemeyi kaydeder ve listeyi yeniler', async () => {
+    await show('?branchId=1');
+    expect(card()).toHaveTextContent('Henüz tahsilat yok');
+    await press('Tahsilat ekle');
+    await write('Tutar (₺)', '5000');
+    await write('Müşteri adı soyadı', 'Murat Demir');
+    ledgerApi.entries.mockClear();
+    await press('Kaydet');
+    expect(ledgerApi.createEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ planId: null, amount: 5000, registerId: 11, customerName: 'Murat Demir' })
+    );
+    expect(ledgerApi.entries).toHaveBeenCalled();
+  });
+
+  test('okunamazsa sebebi yazar, taksit planları yine görünür', async () => {
+    ledgerApi.entries.mockRejectedValue(refused(500, 'X', 'Sunucu hatası.'));
+    await show();
+    expect(card()).toHaveTextContent('Tahsilatlar yüklenemedi');
+    expect(planRow()).toHaveTextContent('Köşe koltuk');
   });
 });
 
@@ -293,10 +341,10 @@ describe('plan penceresi', () => {
   test('tahsilat üstte açılır; kayıttan sonra plana dönülür ve plan yenilenir', async () => {
     await show('?plan=70');
     await press('Tahsil et');
-    await write('Mağaza ve kasa', '11');
+    await write('Hangi kasa', '11');
     ledgerApi.plan.mockClear();
     await press('Kaydet');
-    expect(screen.queryByRole('dialog', { name: 'Taksit tahsil et' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Tahsilat ekle' })).not.toBeInTheDocument();
     expect(window_('Ayşe Yılmaz')).toBeInTheDocument();
     expect(ledgerApi.plan).toHaveBeenCalledWith(70);
   });

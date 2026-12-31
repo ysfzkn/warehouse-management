@@ -1,6 +1,8 @@
 import React, { useRef } from 'react';
+import { Link } from 'react-router-dom';
 import EmptyState from '../../components/EmptyState';
 import CollectionModal from '../../components/gunluk/CollectionModal';
+import EntryRow from '../../components/gunluk/EntryRow';
 import LedgerField from '../../components/gunluk/LedgerField';
 import NoRegister from '../../components/gunluk/NoRegister';
 import OpenButton from '../../components/gunluk/OpenButton';
@@ -9,6 +11,7 @@ import PlanList from '../../components/gunluk/PlanList';
 import PlanWindow from '../../components/gunluk/PlanWindow';
 import ReadResults from '../../components/gunluk/ReadResults';
 import StoreSelect from '../../components/gunluk/StoreSelect';
+import { useLedgerRead } from '../../hooks/useLedgerRead';
 import { useLedgerSetup } from '../../hooks/useLedgerSetup';
 import { useLedgerWindow } from '../../hooks/useLedgerWindow';
 import { usePlansAddress } from '../../hooks/usePlansAddress';
@@ -17,6 +20,7 @@ import { usePlansList } from '../../hooks/usePlansList';
 import { useRefocus } from '../../hooks/useRefocus';
 import { useSearchText } from '../../hooks/useSearchText';
 import { useServerDay } from '../../hooks/useServerDay';
+import { ledgerApi } from '../../utils/ledgerApi';
 import { SEARCH_LIMIT } from '../../utils/ledgerFilters';
 import { PLAN_STATES } from '../../utils/ledgerPlans';
 import { allRegisters, writableRegisters, writableStores } from '../../utils/ledgerRegisters';
@@ -24,6 +28,10 @@ import { formatTRY } from '../../utils/money';
 import './gunluk-taksit.css';
 
 const OPENING = 'OPENING_INSTALMENT';
+const COLLECTION = 'INSTALMENT_COLLECTION';
+const RECENT = 5;
+
+const askEntries = (query) => ledgerApi.entries(query);
 
 const EMPTY = {
   OVERDUE: ['Geciken taksit yok', 'Vadesi geçip ödenmeyen taksitler burada görünür.'],
@@ -100,30 +108,84 @@ function NoPlans({ filters: { state, q } }) {
   return <EmptyState compact title={title} description={description} />;
 }
 
+/** Son girilen tahsilatlar; hepsi Tüm hareketler ekranında süzülmüş hâlde durur. */
+function RecentCollections({ read, branchId, opening, onOpen }) {
+  const all = `/gunluk/hareketler?type=${COLLECTION}${branchId ? `&branchId=${branchId}` : ''}`;
+  return (
+    <section className="gunluk-card" aria-label="Son tahsilatlar">
+      <h2>Son tahsilatlar</h2>
+      <ReadResults read={read} problemTitle="Tahsilatlar yüklenemedi">
+        {({ content, totalElements }) =>
+          content.length > 0 ? (
+            <>
+              <ul className="gunluk-rows">
+                {content.map((entry) => (
+                  <li key={entry.id}>
+                    <EntryRow
+                      entry={entry}
+                      branchId={branchId}
+                      disabled={!!opening}
+                      withDay
+                      onOpen={onOpen}
+                    />
+                  </li>
+                ))}
+              </ul>
+              {totalElements > content.length && (
+                <Link to={all}>{totalElements} tahsilatın tümünü göster</Link>
+              )}
+            </>
+          ) : (
+            <EmptyState
+              compact
+              title="Henüz tahsilat yok"
+              description="Müşteriden aldığınız parayı “Tahsilat ekle” ile yazın. Satış toplamına eklenmez."
+            />
+          )
+        }
+      </ReadResults>
+    </section>
+  );
+}
+
 function InstalmentsScreen() {
   const { me, setup } = useLedgerSetup();
   const { today } = me;
   const { filters, change, paging, planId, openPlan, closePlan } = usePlansAddress();
   const { branchId } = filters;
   const list = usePlansList(filters, paging);
+  const recent = useLedgerRead(askEntries, {
+    type: COLLECTION,
+    ...(branchId && { branchId }),
+    page: 0,
+    size: RECENT,
+  });
   const { closedDay, reload: reloadDay } = usePlansClosedDay();
   const heading = useRef(null);
   const refocus = useRefocus(() => heading.current);
   const reload = async () => {
-    await Promise.all([list.reload(), reloadDay()]);
+    await Promise.all([list.reload(), recent.reload(), reloadDay()]);
     refocus();
   };
-  const { show, isOpen, element: openWindow } = useLedgerWindow(reload, { closedDay, shownDate: today });
+  const {
+    show,
+    openEntry,
+    isOpen,
+    element: openWindow,
+  } = useLedgerWindow(reload, { closedDay, shownDate: today });
   const { opening, askDay } = useServerDay({ pageKey: JSON.stringify([filters, planId]), isOpen });
 
   // Müşteri taksidi başka mağazada ödeyebilir; kişinin yazabildiği herhangi bir mağaza yeter.
   const canCollect = writableStores({ me, setup, date: today }).length > 0;
+  const canAdd = writableStores({ me, setup, date: today, branchId }).length > 0;
   const canAddOpening = writableRegisters({ me, setup, date: today, branchId }).some(
     ({ level }) => level === 'MANAGE'
   );
   const collect = (plan) =>
-    askDay(plan.planId, (fresh) =>
-      show(CollectionModal, { type: 'INSTALMENT_COLLECTION', plan, date: fresh.me.today })
+    askDay(plan.planId, (fresh) => show(CollectionModal, { type: COLLECTION, plan, date: fresh.me.today }));
+  const addCollection = () =>
+    askDay(COLLECTION, (fresh) =>
+      show(CollectionModal, { type: COLLECTION, date: fresh.me.today, branchId })
     );
   const addOpening = () =>
     askDay(OPENING, (fresh) =>
@@ -134,10 +196,16 @@ function InstalmentsScreen() {
     <>
       <div className="gunluk-bar">
         <h1 ref={heading} tabIndex={-1}>
-          Taksitler
+          Tahsilat
         </h1>
         <div className="gunluk-bar gunluk-day-tools">
           <StoreSelect value={branchId} disabled={!!opening} onChange={(id) => change({ branchId: id })} />
+          {canAdd && (
+            <OpenButton type={COLLECTION} className="btn-primary" opening={opening} onOpen={addCollection}>
+              <i className="fas fa-plus me-2" aria-hidden="true" />
+              Tahsilat ekle
+            </OpenButton>
+          )}
           {canAddOpening && (
             <OpenButton
               type={OPENING}
@@ -158,10 +226,12 @@ function InstalmentsScreen() {
           !list.stale &&
           `${list.data.totalElements} plan listelendi.`}
       </p>
+      <RecentCollections read={recent} branchId={branchId} opening={opening} onOpen={openEntry} />
       {list.data && <Totals totals={list.data.metadata.totals} stale={list.stale} />}
       <section className="gunluk-card" aria-label="Taksit planları">
+        <h2>Taksit planları</h2>
         <PlanFilters filters={filters} onChange={change} />
-        <ReadResults read={list} problemTitle="Taksitler yüklenemedi">
+        <ReadResults read={list} problemTitle="Taksit planları yüklenemedi">
           {({ content }) =>
             content.length > 0 ? (
               <PlanList
@@ -192,8 +262,8 @@ function InstalmentsScreen() {
   );
 }
 
-/** Taksitler: taksitli satışların ve devreden taksitlerin alacağı, vadeleri ve tahsilatları. */
+/** Tahsilat: müşteriden alınan para; altında taksit planlarının alacağı ve vadeleri. */
 export default function InstalmentsPage() {
   const setupData = useLedgerSetup();
-  return allRegisters(setupData).length > 0 ? <InstalmentsScreen /> : <NoRegister title="Taksitler" />;
+  return allRegisters(setupData).length > 0 ? <InstalmentsScreen /> : <NoRegister title="Tahsilat" />;
 }

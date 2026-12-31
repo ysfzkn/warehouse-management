@@ -6,12 +6,14 @@ import '../../pages/gunluk/gunluk-taksit.css';
 import { formatIsoDateTr } from '../../utils/date';
 import { amountText, parseAmount } from '../../utils/ledgerAmount';
 import { ledgerApi } from '../../utils/ledgerApi';
-import { METHODS } from '../../utils/ledgerMethods';
+import { isUnplanned } from '../../utils/ledgerEntryTexts';
+import { COLLECTION_PLACES } from '../../utils/ledgerMethods';
 import { planTitle } from '../../utils/ledgerPlans';
 import { openRegisters, rememberPlace } from '../../utils/ledgerRegisters';
 import { sumAmounts } from '../../utils/ledgerSettlements';
 import { formatTRY } from '../../utils/money';
 import ChoiceField from './ChoiceField';
+import { customerBody, CustomerFields, customerForm, customerProblem } from './CustomerFields';
 import { AmountField, BankField, DateField, DescriptionField, PlaceField } from './EntryFields';
 import EntryWindow, { titleOf } from './EntryWindow';
 import {
@@ -25,9 +27,20 @@ import PlanPicker from './PlanPicker';
 
 const TYPE = 'INSTALMENT_COLLECTION';
 const TITLES = {
-  addTitle: 'Taksit tahsil et',
+  addTitle: 'Tahsilat ekle',
   editTitle: 'Tahsilatı düzelt',
   lockedTitle: 'Tahsilat kaydı',
+};
+/** Yeni tahsilat neyin parası: plansız müşteri ödemesi ya da açık bir taksit planının ödemesi. */
+const KINDS = [
+  { id: 'CUSTOMER', name: 'Müşteri ödemesi' },
+  { id: 'PLAN', name: 'Taksit ödemesi' },
+];
+/** Plansız tahsilat silinince tutarın düştüğü yer. */
+const TAKEN_FROM = {
+  CASH: 'kasadaki nakitten düşer.',
+  CARD: 'bankada bekleyen paradan düşer.',
+  TRANSFER: 'banka hesabından düşer.',
 };
 const HINTS = {
   CASH: 'Seçtiğiniz kasadaki nakde eklenir.',
@@ -42,36 +55,42 @@ const formOf = (entry) => ({
   method: entry.method,
   bankId: idText(entry.bankId),
   ...commissionForm(entry),
+  ...customerForm(entry),
 });
 
-/** plan: PlanRowDto, henüz bilinmiyorsa null; most: bu kayıtla alınabilecek en fazla tutar. */
-const reader = (planId, plan, most) => (form) => {
-  const amount = parseAmount(form.amount);
-  const needsBank = form.method !== 'CASH';
-  // useRegisterEntry'nin kendi tutar ve tarih denetimi yalnızca buradaki sorun varsa değişir.
-  const problems = {
-    bankId: needsBank && !form.bankId ? 'Bankayı seçin.' : '',
-    commission: commissionProblem(form, amount),
+/** plan: PlanRowDto, henüz bilinmiyorsa null; most: bu kayıtla alınabilecek en fazla tutar. unplanned:
+ * planı yok, müşterisi pencerede yazılır. */
+const reader =
+  ({ planId, plan, most, unplanned }) =>
+  (form) => {
+    const amount = parseAmount(form.amount);
+    const needsBank = form.method !== 'CASH';
+    // useRegisterEntry'nin kendi tutar ve tarih denetimi yalnızca buradaki sorun varsa değişir.
+    const problems = {
+      bankId: needsBank && !form.bankId ? 'Bankayı seçin.' : '',
+      commission: commissionProblem(form, amount),
+    };
+    if (unplanned) problems.customerName = customerProblem(form);
+    if (plan && amount > most) {
+      problems.amount =
+        most > 0
+          ? `Kalandan fazlası alınamaz. En çok ${formatTRY(most)} yazın.`
+          : 'Bu planın tamamı ödenmiş, tahsilat girilemez.';
+    }
+    if (plan && form.date && form.date < plan.date) {
+      problems.date = `Plan ${formatIsoDateTr(plan.date)} tarihli. O günü ya da sonrasını seçin.`;
+    }
+    return {
+      body: {
+        planId,
+        method: form.method,
+        bankId: needsBank ? idValue(form.bankId) : null,
+        expectedCommission: commissionBody(form, amount),
+        ...(unplanned && customerBody(form)),
+      },
+      problems,
+    };
   };
-  if (plan && amount > most) {
-    problems.amount =
-      most > 0
-        ? `Kalandan fazlası alınamaz. En çok ${formatTRY(most)} yazın.`
-        : 'Bu planın tamamı ödenmiş, tahsilat girilemez.';
-  }
-  if (plan && form.date && form.date < plan.date) {
-    problems.date = `Plan ${formatIsoDateTr(plan.date)} tarihli. O günü ya da sonrasını seçin.`;
-  }
-  return {
-    body: {
-      planId,
-      method: form.method,
-      bankId: needsBank ? idValue(form.bankId) : null,
-      expectedCommission: commissionBody(form, amount),
-    },
-    problems,
-  };
-};
 
 function PlanSummary({ plan, onChangePlan }) {
   return (
@@ -135,7 +154,8 @@ const noPlanText = (saved, { data, stale, refreshing }) => {
 };
 
 /**
- * Taksit tahsilatı. plan (PlanRowDto) verilirse o plana; verilmezse önce açık plan aranıp seçilir.
+ * Tahsilat: müşteriden alınan, satışa eklenmeyen para. plan (PlanRowDto) verilirse o planın taksitidir;
+ * verilmezse kişi plansız müşteri ödemesi girer ya da "Taksit ödemesi"yle açık bir plan seçer.
  * entry varsa o tahsilatın düzeltmesi, iptali ve geçmişidir, planı kimliğinden okunur. preset:
  * { method, bankId } yeni kaydın ilk değerleri. Kalanı kapatan kuruşu da sunucu denetler.
  */
@@ -149,7 +169,9 @@ export default function CollectionModal({
 }) {
   const data = useLedgerSetup();
   const [picked, setPicked] = useState(givenPlan ?? null);
+  const [kind, setKind] = useState(givenPlan ? 'PLAN' : 'CUSTOMER');
   const [saved, setSaved] = useState(entry);
+  const unplanned = saved ? isUnplanned(saved) : kind === 'CUSTOMER';
   const detail = usePlansDetail(saved?.planId, saved && `${saved.id} ${saved.version}`);
   const savedPlan = detail.stale ? null : detail.data?.plan;
 
@@ -160,8 +182,9 @@ export default function CollectionModal({
 
   /** Bu arada başkası tahsilat girmiş olabilir; kalan güncellenir, yazılan tutar yerinde kalır. */
   const refreshPicked = async (code) => {
-    const { planId } = picked;
     if (code !== 'LEDGER_001') onReload(); // Kapalı günde useEntryWindow yeniler.
+    if (!picked) return;
+    const { planId } = picked;
     try {
       const { row } = await ledgerApi.plan(planId);
       setPicked((now) => (now?.planId === planId ? row : now));
@@ -181,11 +204,12 @@ export default function CollectionModal({
       method: preset?.method ?? (openRegisters({ ...data, ...windowProps }).length ? 'CASH' : 'CARD'),
       bankId: idText(preset?.bankId),
       ...NO_COMMISSION,
+      ...customerForm(),
     },
     formOf,
-    read: reader(saved?.planId ?? picked?.planId ?? null, plan, most),
+    read: reader({ planId: saved?.planId ?? picked?.planId ?? null, plan, most, unplanned }),
     addedMessage: 'Tahsilat kaydedildi.',
-    mayBeSavedWarning: 'Tahsilat kaydedilmiş olabilir. Yeniden girmeden önce planın tahsilatlarına bakın.',
+    mayBeSavedWarning: 'Tahsilat kaydedilmiş olabilir. Yeniden girmeden önce son tahsilatlara bakın.',
     onSaved: () => {
       if (!entry) rememberPlace(entryWindow);
       onSaved();
@@ -199,12 +223,18 @@ export default function CollectionModal({
 
   const choosePlan = (next) => {
     setPicked(next);
-    change('amount')(next ? nextDueText(next) : '');
+    // Plandan önce yazılan tutar alınan paradır, taksitinkiyle değişmesin.
+    if (!next || !form.amount.trim()) change('amount')(next ? nextDueText(next) : '');
     change('commissionTyped')(false); // Önceki planın tutarı için yazılan net, yeni planda komisyonu şişirirdi.
   };
-  if (!saved && !picked) {
+  // Plan seçilince kalkar; geri dönmek "Başka plan seç"ledir.
+  const kindField = !saved && !picked && (
+    <ChoiceField label="Ne için" options={KINDS} value={kind} onChange={setKind} columns={2} />
+  );
+  if (!saved && !unplanned && !picked) {
     return (
-      <EntryWindow entryWindow={{ ...entryWindow, submit: undefined }} title="Hangi taksit tahsil edilecek?">
+      <EntryWindow entryWindow={{ ...entryWindow, submit: undefined }} title="Hangi taksit ödendi?">
+        {kindField}
         <PlanPicker onPick={choosePlan} />
       </EntryWindow>
     );
@@ -212,7 +242,10 @@ export default function CollectionModal({
 
   const amount = parseAmount(form.amount);
   const all = ['Kalanın tamamı', most];
-  const choices = !saved && plan.nextDueAmount < most ? [['Bu taksit', plan.nextDueAmount], all] : [all];
+  const place = (
+    <PlaceField entryWindow={entryWindow} branchId={windowProps.branchId} registerLabel="Hangi kasa" />
+  );
+  const choices = !saved && plan?.nextDueAmount < most ? [['Bu taksit', plan.nextDueAmount], all] : [all];
   return (
     <EntryWindow
       entryWindow={entryWindow}
@@ -220,14 +253,16 @@ export default function CollectionModal({
       cancelTitle="Tahsilatı sil"
       cancelNote={
         current &&
-        `${formatTRY(current.amount)} planın kalanına geri eklenir` +
-          (current.method === 'CASH' ? ' ve kasadaki nakitten düşer.' : '.')
+        (unplanned
+          ? `${formatTRY(current.amount)} ${TAKEN_FROM[current.method]}`
+          : `${formatTRY(current.amount)} planın kalanına geri eklenir` +
+            (current.method === 'CASH' ? ' ve kasadaki nakitten düşer.' : '.'))
       }
     >
       {plan && (
         <PlanSummary plan={plan} onChangePlan={!saved && !givenPlan ? () => choosePlan(null) : undefined} />
       )}
-      {!plan && detail.error && (
+      {!unplanned && !plan && detail.error && (
         <div className="gunluk-bar gunluk-muted" role="alert">
           Taksit planı okunamadı. {detail.error}
           <button type="button" className="btn btn-outline-secondary" onClick={detail.reload}>
@@ -235,25 +270,28 @@ export default function CollectionModal({
           </button>
         </div>
       )}
-      {!plan && !detail.error && (
+      {!unplanned && !plan && !detail.error && (
         <p className="gunluk-muted" role="status">
           {noPlanText(saved, detail)}
         </p>
       )}
       <AmountField entryWindow={entryWindow} />
+      {kindField}
       {plan && !locked && most > 0 && (
         <>
           <QuickAmounts choices={choices} amount={amount} onPick={change('amount')} />
           <Remaining most={most} amount={amount} />
         </>
       )}
+      {unplanned && <CustomerFields entryWindow={entryWindow} required />}
       <ChoiceField
-        label="Nasıl ödendi"
-        options={Object.entries(METHODS).map(([id, name]) => ({ id, name }))}
+        label="Nereye girdi"
+        options={Object.entries(COLLECTION_PLACES).map(([id, name]) => ({ id, name }))}
         value={form.method}
         onChange={change('method')}
         disabled={locked}
       />
+      {form.method === 'CASH' && place}
       {form.method !== 'CASH' && <BankField entryWindow={entryWindow} label="Hangi banka" />}
       {form.method === 'CARD' && <CommissionField entryWindow={entryWindow} />}
       {form.method === 'TRANSFER' && <IbanLine bankId={form.bankId} />}
@@ -262,7 +300,7 @@ export default function CollectionModal({
           {HINTS[form.method]} Satış toplamına eklenmez.
         </p>
       )}
-      <PlaceField entryWindow={entryWindow} branchId={windowProps.branchId} />
+      {form.method !== 'CASH' && place}
       <DescriptionField entryWindow={entryWindow} />
       <DateField entryWindow={entryWindow} />
     </EntryWindow>

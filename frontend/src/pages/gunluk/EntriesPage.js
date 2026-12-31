@@ -37,7 +37,7 @@ function Totals({ count, totals, filters }) {
         </li>
         {totals.collections > 0 && (
           <li>
-            Taksit tahsilatı <b className={`gunluk-num ${IN_TONE}`}>{formatTRY(totals.collections)}</b>
+            Tahsilat <b className={`gunluk-num ${IN_TONE}`}>{formatTRY(totals.collections)}</b>
           </li>
         )}
         <li>

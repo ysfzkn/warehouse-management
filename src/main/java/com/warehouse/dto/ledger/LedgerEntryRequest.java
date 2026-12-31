@@ -13,7 +13,7 @@ import java.util.UUID;
  *
  * @param requestId istemcinin ürettiği kimlik; aynı kimlikle ikinci gönderim yeni kayıt açmaz
  * @param version   yalnızca düzeltmede kullanılır
- * @param planId      yalnızca taksit tahsilatında: paranın sayılacağı plan
+ * @param planId      yalnızca tahsilatta: taksit ödemesiyse paranın sayılacağı plan
  * @param instalments peşinat dışındaki taksitler, vade sırasıyla; yalnızca plan girilirken
  * @param branchId    kart, havale ve hesap hareketinde mağaza; bunlarda kasa yoktur. Eski ekranın
  *                    gönderdiği kasa da kabul edilir, yalnızca mağazası alınır

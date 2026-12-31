@@ -54,7 +54,7 @@ function Summary({ totals }) {
       <Figure label="Satış" tone={SALE_TONE}>
         {formatTRY(sales)}
       </Figure>
-      <Figure label="Taksit tahsilatı" note="Satışa eklenmez" tone={IN_TONE}>
+      <Figure label="Tahsilat" note="Satışa eklenmez" tone={IN_TONE}>
         {formatTRY(collections)}
       </Figure>
       <Figure label="Gider" tone={OUT_TONE}>
@@ -126,18 +126,18 @@ const COLLECTED_BY = [
   ['TRANSFER', 'transferCollections'],
 ];
 
-/** Günün taksit tahsilatları. Satışları satış gününde yazıldığı için toplama yeniden girmez. */
+/** Günün tahsilatları; satış toplamına girmezler. */
 function Collections({ entries, totals, rowProps }) {
   const titleId = useId();
   const paid = COLLECTED_BY.filter(([, field]) => totals[field] > 0);
   return (
     <section className="gunluk-card gunluk-flush" aria-labelledby={titleId}>
       <div className="gunluk-column-head">
-        <h2 id={titleId}>Taksit tahsilatı</h2>
+        <h2 id={titleId}>Tahsilat</h2>
         <span className="gunluk-tag">{entries.length} kayıt</span>
         <span className={`gunluk-num ${IN_TONE}`}>{formatTRY(totals.collections)}</span>
         <p className="gunluk-muted gunluk-line">
-          Satış toplamına eklenmez, taksitli satışın tamamı satıldığı gün yazılır.
+          Müşteriden alınan taksit ve borç ödemeleri. Satış toplamına eklenmez.
           {paid.length > 1 &&
             ` ${paid.map(([method, field]) => `${METHODS[method]} ${formatTRY(totals[field])}`).join(', ')}.`}
         </p>

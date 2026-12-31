@@ -84,6 +84,12 @@ abstract class InstalmentTestBase extends LedgerTestBase {
                 .method(CASH).amount(amount);
     }
 
+    /** Taksit planı olmayan müşteriden alınan para. */
+    protected LedgerRequests unplannedCollection(String amount) {
+        return LedgerRequests.of(INSTALMENT_COLLECTION).register(kasa.getId()).method(CASH).amount(amount)
+                .customer("Murat Demir", "0532 000 00 12");
+    }
+
     protected LedgerEntryDto create(LedgerRequests request) {
         return entryService.create(request.build());
     }

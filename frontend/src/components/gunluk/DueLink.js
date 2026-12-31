@@ -23,7 +23,7 @@ export default function DueLink({ due, branchId = null }) {
           </span>
         )}
       </span>
-      <span className="gunluk-due-go">Taksitlere git</span>
+      <span className="gunluk-due-go">Tahsilata git</span>
     </Link>
   );
 }

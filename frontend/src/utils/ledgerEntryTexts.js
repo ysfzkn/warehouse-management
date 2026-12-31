@@ -6,7 +6,7 @@ import { formatTRY } from './money';
 
 export const TYPE_NAMES = {
   SALE: 'Satış',
-  INSTALMENT_COLLECTION: 'Taksit tahsilatı',
+  INSTALMENT_COLLECTION: 'Tahsilat',
   EXPENSE: 'Gider',
   BANK_SETTLEMENT: 'Bankadan yatan',
   BANK_DEPOSIT: 'Kasadan bankaya',
@@ -21,6 +21,10 @@ export const TYPE_NAMES = {
   OPENING_RECEIVABLE: 'Devreden banka alacağı',
   OPENING_INSTALMENT: 'Devreden taksit',
 };
+
+/** Taksit planı olmayan tahsilat. Görülmeyen planınkinde de planId boştur ama müşterisi de gelmez. */
+export const isUnplanned = ({ type, planId, customerName }) =>
+  type === 'INSTALMENT_COLLECTION' && !planId && !!customerName;
 
 const joined = (...parts) => parts.filter(Boolean).join(' · ');
 
@@ -64,7 +68,12 @@ const TEXTS = {
   ],
   INSTALMENT_COLLECTION: (entry, names) => [
     entry.customerName || 'Taksit tahsilatı',
-    joined(entry.customerName && 'Taksit', entry.description, paidWith(entry, names), netText(entry)),
+    joined(
+      entry.customerName && (isUnplanned(entry) ? 'Tahsilat' : 'Taksit'),
+      entry.description,
+      paidWith(entry, names),
+      netText(entry)
+    ),
   ],
   OPENING_INSTALMENT: (entry, { store }) => [
     entry.customerName || 'Devreden taksit',

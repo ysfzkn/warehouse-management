@@ -1,6 +1,6 @@
 # Günlük kullanım kılavuzu
 
-Günlük, mağazalarınızın satışlarını, taksitlerini, giderlerini, kasadaki parayı ve banka hesaplarını yazdığınız defterdir. Üst menüdeki **Günlük** düğmesiyle açılır. İçinde şu ekranlar vardır: **Bugün**, **Taksitler**, **Bankalar**, **Giderler**, **Tüm hareketler**, **İşlem kayıtları**, **Mağazalar ve yetkiler**. Son iki ekranı yalnızca yönetici ve bir mağazada "Yönetir" yetkisi olan kişiler görür.
+Günlük, mağazalarınızın satışlarını, tahsilatlarını, giderlerini, kasadaki parayı ve banka hesaplarını yazdığınız defterdir. Üst menüdeki **Günlük** düğmesiyle açılır. İçinde şu ekranlar vardır: **Bugün**, **Tahsilat**, **Bankalar**, **Giderler**, **Tüm hareketler**, **İşlem kayıtları**, **Mağazalar ve yetkiler**. Son iki ekranı yalnızca yönetici ve bir mağazada "Yönetir" yetkisi olan kişiler görür.
 
 ## 1. İlk kurulum
 
@@ -16,7 +16,7 @@ Kurulumu yönetici, **Mağazalar ve yetkiler** ekranında bu sırayla yapar.
    - **Kart kesinti oranı:** Kartla satışta kesinti kendiliğinden hesaplanır.
    - **Başlangıç bakiyesi ve tarihi:** Hesaptaki parayı yazarsanız ekranda "Kayıtlara göre bakiye" görünür. Bakiyeyi yalnızca yönetici görür.
 4. **Devreden alacak:** Günlük'ten önce kartla sattığınız ama parası henüz yatmamış satışlar varsa, bankanın yanındaki "Devreden alacak ekle"ye basın. Tutarı ve satışların yapıldığı günü yazın. Bu tutar satış toplamına eklenmez, yalnızca bankada bekleyen para olarak görünür.
-5. **Devreden taksit:** Günlük'ten önce taksitle sattığınız ve hâlâ alacağınız olan müşteriler varsa **Taksitler** ekranında "Devreden taksit ekle"ye basın. Müşteriyi, kalan tutarı ve vadeleri yazın. Satış toplamına eklenmez.
+5. **Devreden taksit:** Günlük'ten önce taksitle sattığınız ve hâlâ alacağınız olan müşteriler varsa **Tahsilat** ekranında "Devreden taksit ekle"ye basın. Müşteriyi, kalan tutarı ve vadeleri yazın. Satış toplamına eklenmez.
 6. **Yetki:** "Kim neyi yapabilir" tablosunda her kişiye, her mağaza için ayrı yetki seçin. Seçiminiz hemen kaydedilir.
 
 Kişi tabloda yoksa önce kullanıcı ekleyin: üst menüde **Ayarlar**, **Yönetici Ayarları**, **Kullanıcılar**, "Yeni Kullanıcı". Yalnızca Günlük'ü kullanacak kişiye "Günlük Kullanıcısı" yetkisini seçin. Sonra tabloya dönüp mağaza yetkisini verin; vermezseniz kişi hiçbir mağazayı göremez.
@@ -25,7 +25,7 @@ Kişi tabloda yoksa önce kullanıcı ekleyin: üst menüde **Ayarlar**, **Yöne
 |---|---|
 | Erişim yok | Mağazayı hiçbir listede ve toplamda görmez. |
 | Görür | Kayıtlara ve toplamlara bakar, kayıt giremez. |
-| Kayıt girer | Bugüne satış, taksit tahsilatı, gider, havale, ödeme ve kasa hareketi ekler. Kendi girdiği kaydı yalnızca aynı gün, kasa kapanmadan düzeltir ya da siler. |
+| Kayıt girer | Bugüne satış, tahsilat, gider, havale, ödeme ve kasa hareketi ekler. Kendi girdiği kaydı yalnızca aynı gün, kasa kapanmadan düzeltir ya da siler. |
 | Yönetir | Geçmiş günlere de girer, herkesin kaydını düzeltir ve siler, işlem kayıtlarını görür, kayıtları "kontrol edildi" diye işaretler, taksit vadelerini değiştirir, günü kapatır ve açar, bankadan yatan parayı işler, kasa ekler. |
 
 Yönetici her mağazada yetkilidir, bu yüzden tabloda yer almaz. Mağaza, banka, gider türü ve yetkileri yalnızca yönetici düzenler.
@@ -60,18 +60,27 @@ Kasada olandan fazlasını harcayamaz, alamaz ya da yatıramazsınız.
 
 **Başka bir güne bakmak için** tarihin yanındaki oklara basın. "Bugüne dön" sizi bugüne getirir.
 
-## 3. Taksitli satış
+## 3. Tahsilat ve taksitli satış
+
+**Tahsilat**, müşteriden aldığınız ama yeni satış olmayan paradır: eski borcuna ya da taksidine ödediği para. Satış toplamına eklenmez.
+
+1. Bugün ya da **Tahsilat** ekranında "Tahsilat ekle"ye basın.
+2. Ne için olduğunu seçin. **Müşteri ödemesi:** taksit planı yoktur, müşterinin adını yazın. **Taksit ödemesi:** listeden müşterinin planını seçin, yoksa planda borcu görünmeye devam eder.
+3. Tutarı yazın ve paranın nereye girdiğini seçin. **Kasa** ise hangi kasa, **Kredi kartı** ya da **Havale** ise hangi banka olduğunu seçin.
+4. "Kaydet"e basın. Son tahsilatlar **Tahsilat** ekranında üstte durur; üstüne basıp düzeltebilir ya da silebilirsiniz.
+
+### Taksitli satış
 
 1. "Satış ekle"ye basın, tutarı yazın, **Taksitli**'yi seçin.
 2. Peşinat aldıysanız yazın ve nasıl ödendiğini seçin.
 3. Kaç taksit olduğunu ve ilk vadeyi seçin. Taksitler aydan aya kendiliğinden bölünür. Farklı tutar ya da gün için "Planı gör ve düzenle"ye basın.
 4. Müşterinin adını yazıp kaydedin. Telefonunu da yazarsanız sonra WhatsApp'tan hatırlatabilirsiniz.
 
-Satışın tamamı satıldığı gün satışa yazılır. Taksitler geldikçe satışa yeniden eklenmez, "Taksit tahsilatı" olarak ayrı görünür.
+Satışın tamamı satıldığı gün satışa yazılır. Taksitler geldikçe satışa yeniden eklenmez, "Tahsilat" olarak ayrı görünür.
 
-**Taksit tahsil etmek için** Bugün ekranındaki "Taksit tahsil et"e ya da **Taksitler** ekranında müşterinin yanındaki "Tahsil et"e basın. Taksidin bir kısmını ya da kalanın tamamını da alabilirsiniz; para en eski taksitten düşülür.
+**Taksit tahsil etmek için** **Tahsilat** ekranında müşterinin yanındaki "Tahsil et"e basın ya da "Tahsilat ekle"de "Taksit ödemesi"ni seçin. Taksidin bir kısmını ya da kalanın tamamını da alabilirsiniz; para en eski taksitten düşülür.
 
-**Taksitler** ekranında toplam alacağı, gecikenleri ve yaklaşanları görürsünüz. Müşterinin adına basınca planı açılır:
+**Tahsilat** ekranının "Taksit planları" bölümünde toplam alacağı, gecikenleri ve yaklaşanları görürsünüz. Müşterinin adına basınca planı açılır:
 - **Vadeleri değiştir:** Ödenmemiş taksitlerin gününü ve tutarını değiştirir. Toplam aynı kalır. "Yönetir" yetkisi gerekir.
 - **WhatsApp'tan hatırlat:** Mesaj hazır açılır, siz gönderirsiniz. Telefon yazılıysa görünür.
 
@@ -80,7 +89,7 @@ Taksitli satışın tutarı sonradan değişmez. Yanlışsa satışı silip yeni
 ## 4. Banka hesapları
 
 **Bankalar** ekranında her banka için bekleyen kart parasını, IBAN'ı ve yöneticiyseniz bakiyeyi görürsünüz.
-- **Havale geldi:** Hesaba gelen para. Satış mı, taksit tahsilatı mı, başka bir şey mi olduğunu seçin. "Diğer" satış sayılmaz.
+- **Havale geldi:** Hesaba gelen para. Satış mı, tahsilat mı, başka bir şey mi olduğunu seçin. "Diğer" satış sayılmaz.
 - **Ödeme yap:** Hesaptan çıkan para. Gider mi, başka bir ödeme mi olduğunu seçin. "Diğer" gider sayılmaz, örneğin kredi kartı borcu.
 - **Virman:** Bir bankadan ötekine para geçirmek. Satış ya da gider sayılmaz. Yalnızca yönetici girer ve görür.
 - **Hesap hareketleri:** Seçtiğiniz tarihlerde hesaba giren ve çıkan her şey.

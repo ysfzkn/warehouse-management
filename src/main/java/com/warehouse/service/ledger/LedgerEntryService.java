@@ -124,7 +124,10 @@ public class LedgerEntryService {
             throw invalid("Kaydın türü değiştirilemez. Kaydı silip yenisini girin.");
         }
         InstalmentService.requireSamePlanKind(entry, request.method());
-        LedgerEntryDrafts.requireFieldsOf(entry.getType(), request);
+        if (entry.getPlan() == null && request.planId() != null) {
+            throw invalid("Kayıt sonradan taksit planına bağlanamaz. Kaydı silip taksit ödemesi olarak girin.");
+        }
+        LedgerEntryDrafts.requireFieldsOf(entry.getType(), request, entry.getPlan() != null);
         LedgerEntryDrafts.requireNoPlanFields(request);
         CashRegister register = drafts.registerOf(entry.getType(), request);
         Branch branch = drafts.branchOf(entry.getType(), request);
@@ -280,7 +283,7 @@ public class LedgerEntryService {
 
     private LedgerEntryDto insert(LedgerEntryRequest request) {
         LedgerEntryType type = required(request.type(), "Tür");
-        LedgerEntryDrafts.requireFieldsOf(type, request);
+        LedgerEntryDrafts.requireFieldsOf(type, request, request.planId() != null);
         LedgerEntryDrafts.requirePlanFieldsOf(type, request);
 
         if (!LedgerEntryDrafts.hasStore(type)) {

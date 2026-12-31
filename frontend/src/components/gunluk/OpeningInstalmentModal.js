@@ -115,7 +115,7 @@ function SavedPlan({ planId, version }) {
     <p className="gunluk-muted">
       {row && `${row.paidCount}/${row.instalmentCount} taksit ödendi, kalan ${formatTRY(row.remaining)}. `}
       {error && `Taksitler okunamadı. ${error} `}
-      Tutar değiştirilemez; yanlışsa kaydı silip yeniden girin. Vadeler Taksitler ekranındaki planın
+      Tutar değiştirilemez; yanlışsa kaydı silip yeniden girin. Vadeler Tahsilat ekranındaki planın
       penceresinden değiştirilir.
     </p>
   );
@@ -141,7 +141,7 @@ export default function OpeningInstalmentModal({ entry, ...windowProps }) {
     read: reader(allRegisters({ me, setup })),
     addedMessage: 'Devreden taksit eklendi.',
     mayBeSavedWarning:
-      'Devreden taksit kaydedilmiş olabilir. Yeniden girmeden önce Taksitler listesine bakın.',
+      'Devreden taksit kaydedilmiş olabilir. Yeniden girmeden önce Tahsilat ekranındaki planlara bakın.',
   });
   const { current, change, locked } = entryWindow;
   /** Tutar değişince elle düzenlenen taksitler yeniden hesaplanır. */

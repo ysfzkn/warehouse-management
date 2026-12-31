@@ -12,8 +12,8 @@ public enum LedgerEntryType {
     BANK_SETTLEMENT("Banka ödemesi"),
     COUNT_SURPLUS("Kasa fazlası"),
     COUNT_SHORTAGE("Kasa açığı"),
-    /** Satışa eklenmez; satış, planın kendi gününde sayılmıştır. */
-    INSTALMENT_COLLECTION("Taksit tahsilatı"),
+    /** Müşteriden alınan para, satışa eklenmez. Planı varsa taksit ödemesidir, yoksa müşterisi kendisinde yazar. */
+    INSTALMENT_COLLECTION("Tahsilat"),
     OPENING_INSTALMENT("Devreden taksit"),
     BANK_TRANSFER("Virman"),
     BANK_IN("Hesaba giren diğer para"),

@@ -203,7 +203,7 @@ describe('banka kartları', () => {
     });
     ledgerApi.pending.mockResolvedValue([{ ...waiting([sale, collection], 10500), expectedNet: 10300 }]);
     await show();
-    expect(cards()[0]).toHaveTextContent('1 satış ve 1 taksit tahsilatı bekliyor Hesaba geçecek ₺10.300,00');
+    expect(cards()[0]).toHaveTextContent('1 satış ve 1 tahsilat bekliyor Hesaba geçecek ₺10.300,00');
     expect(screen.getByText(/^Bankalarda bekleyen/)).toHaveTextContent('hesaba geçecek ₺10.300,00');
     const rows = within(waitingCard()).getAllByRole('row').slice(1);
     const tail = (row) =>
@@ -214,7 +214,7 @@ describe('banka kartları', () => {
     expect(tail(rows[0])).toEqual(['-₺200,00', '₺9.800,00']);
     // Girilmeyen kesinti sıfırmış gibi gösterilmez.
     expect(tail(rows[1])).toEqual(['—', '₺500,00']);
-    expect(rows[1]).toHaveTextContent('Ayşe Yılmaz, taksit tahsilatı');
+    expect(rows[1]).toHaveTextContent('Ayşe Yılmaz, tahsilat');
   });
 
   test('IBAN kartta görünür ve boşluksuz kopyalanır', async () => {
@@ -627,7 +627,7 @@ describe('havale, ödeme ve virman', () => {
   });
 
   test.each([
-    ['Havale geldi', /^Taksit tahsilatı/, 'Hangi taksit tahsil edilecek?'],
+    ['Havale geldi', /^Tahsilat/, 'Tahsilat ekle'],
     ['Havale geldi', /^Diğer/, 'Hesaba gelen para'],
     ['Ödeme yap', /^Gider/, 'Gider ekle'],
     ['Ödeme yap', /^Diğer/, 'Hesaptan ödeme'],

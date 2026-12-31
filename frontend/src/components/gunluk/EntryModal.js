@@ -40,7 +40,7 @@ const KINDS = {
       CARD: 'Banka ödeyene kadar “Bankada bekliyor” görünür.',
       TRANSFER: 'Seçtiğiniz bankadaki hesaba geçmiş sayılır.',
       INSTALMENT:
-        'Tutarın tamamı satış gününün satışına yazılır. Taksitler geldikçe “Taksit tahsil et” ile girilir.',
+        'Tutarın tamamı satış gününün satışına yazılır. Taksitler geldikçe “Tahsilat ekle” ile girilir.',
     },
     cancelled: {
       CASH: 'satış toplamından ve kasadaki nakitten düşer.',

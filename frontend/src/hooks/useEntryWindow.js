@@ -98,12 +98,12 @@ export function useEntryWindow({
 
   /** Sunucu aynı requestId için ilk kaydı döndürdü; ekrandaki değerler henüz deftere geçmedi. */
   const continueFromFirstAttempt = (saved) => {
-    // Tahsilatın planı düzeltilemez; ekrandaki tutar başka müşterinin kaydına yazılmasın.
-    if (body.planId && saved.planId !== body.planId) {
+    // Tahsilat sonradan plana bağlanamaz, plandan ayrılamaz; ekrandaki tutar başka müşterinin kaydına yazılmasın.
+    if (body.type === 'INSTALMENT_COLLECTION' && (saved.planId ?? null) !== (body.planId ?? null)) {
       show(saved);
       setError(
         `İlk denemeniz ${saved.customerName ?? 'başka bir plan'} için ${formatTRY(saved.amount)} olarak ` +
-          'kaydedilmiş, aşağıda o kayıt duruyor. Son seçtiğiniz planın tahsilatı kaydedilmedi; bu pencereyi ' +
+          'kaydedilmiş, aşağıda o kayıt duruyor. Son yazdığınız tahsilat kaydedilmedi; bu pencereyi ' +
           'kapatıp onu ayrıca girin.'
       );
       return;

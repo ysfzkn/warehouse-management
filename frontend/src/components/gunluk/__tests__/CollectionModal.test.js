@@ -136,10 +136,12 @@ beforeEach(() => {
     'updateEntry',
     'cancelEntry',
     'entryHistory',
+    'customers',
   ].forEach((name) => jest.spyOn(ledgerApi, name));
   ledgerApi.me.mockResolvedValue({ admin: true, hasAccess: true, levels: {}, today: TODAY });
   ledgerApi.setup.mockResolvedValue(SETUP);
   ledgerApi.entryHistory.mockResolvedValue([]);
+  ledgerApi.customers.mockResolvedValue([]);
   ledgerApi.plans.mockResolvedValue(pageOf([PLAN]));
   ledgerApi.plan.mockResolvedValue({ row: PLAN, collections: [COLLECTION], instalments: [] });
   ledgerApi.createEntry.mockImplementation(async (body) => ({ ...COLLECTION, ...body, version: 0 }));
@@ -254,12 +256,144 @@ describe('bu arada başkası tahsilat girdiyse', () => {
   });
 });
 
+const choosePlans = () => act(async () => pick('Taksit ödemesi'));
+
+describe('plansız müşteri ödemesi', () => {
+  test('plan seçilmeden kasaya yazılır; satışa eklenmediği söylenir', async () => {
+    await show();
+    expect(screen.getByRole('dialog', { name: 'Tahsilat ekle' })).toHaveTextContent(
+      'Satış toplamına eklenmez.'
+    );
+    expect(screen.getByRole('radio', { name: 'Müşteri ödemesi' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Kasa' })).toBeChecked();
+    expect(screen.getByLabelText('Hangi kasa')).toHaveValue('11');
+    expect(ledgerApi.plans).not.toHaveBeenCalled();
+    write('Tutar (₺)', '5000');
+    write('Müşteri adı soyadı', 'Murat Demir');
+    await press('Kaydet');
+    expect(sent()).toEqual([
+      expect.objectContaining({
+        type: 'INSTALMENT_COLLECTION',
+        planId: null,
+        method: 'CASH',
+        registerId: 11,
+        amount: 5000,
+        customerName: 'Murat Demir',
+        customerPhone: null,
+      }),
+    ]);
+    expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
+  test('bankaya havaleyle girer, kasa sorulmaz', async () => {
+    await show();
+    write('Tutar (₺)', '750');
+    write('Müşteri adı soyadı', 'Murat Demir');
+    pick('Havale');
+    expect(screen.queryByLabelText('Hangi kasa')).not.toBeInTheDocument();
+    await act(async () => pick('Ziraat Bankası'));
+    await press('Kaydet');
+    expect(sent()).toEqual([expect.objectContaining({ method: 'TRANSFER', bankId: 5, branchId: 1 })]);
+    expect(sent()[0]).not.toHaveProperty('registerId');
+  });
+
+  test('müşterinin adı yazılmadan gönderilmez', async () => {
+    await show();
+    write('Tutar (₺)', '100');
+    await press('Kaydet');
+    expect(sent()).toEqual([]);
+    expect(dialog()).toHaveTextContent('Müşterinin adını soyadını yazın.');
+  });
+
+  test('seçilen planın tutarı müşteri ödemesine taşınmaz', async () => {
+    await show();
+    await choosePlans();
+    await press(/Ayşe Yılmaz/);
+    expect(amount()).toHaveValue('1.500,00');
+    expect(screen.queryByRole('radio', { name: 'Müşteri ödemesi' })).not.toBeInTheDocument();
+    await press('Başka plan seç');
+    await act(async () => pick('Müşteri ödemesi'));
+    expect(amount()).toHaveValue('');
+    expect(dialog()).not.toHaveTextContent('Ayşe Yılmaz');
+  });
+
+  test('plan seçilmeden önce yazılan tutar taksitinkiyle değişmez', async () => {
+    await show();
+    write('Tutar (₺)', '750');
+    await choosePlans();
+    await press(/Ayşe Yılmaz/);
+    expect(amount()).toHaveValue('750');
+    await press('Kaydet');
+    expect(sent()).toEqual([expect.objectContaining({ planId: 70, amount: 750 })]);
+  });
+
+  // Veli'nin tutarı Ayşe'nin taksidine yazılıyor, Veli'nin ödemesi hiç kaydedilmiyordu.
+  test('yanıtı kaybolan taksitten sonra yazılan müşteri ödemesi taksidin üstüne yazılmaz', async () => {
+    await show();
+    await choosePlans();
+    await press(/Ayşe Yılmaz/);
+    ledgerApi.createEntry.mockRejectedValueOnce(lost());
+    await press('Kaydet');
+    await press('Başka plan seç');
+    await act(async () => pick('Müşteri ödemesi'));
+    write('Tutar (₺)', '400');
+    write('Müşteri adı soyadı', 'Veli Ak');
+    ledgerApi.createEntry.mockResolvedValue({ ...COLLECTION, customerName: 'Ayşe Yılmaz', amount: 1500 });
+    await press('Kaydet');
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'İlk denemeniz Ayşe Yılmaz için ₺1.500,00 olarak kaydedilmiş'
+    );
+    expect(amount()).toHaveValue('1.500,00');
+  });
+
+  test('yanıtı kaybolan müşteri ödemesinden sonra seçilen taksit onun üstüne yazılmaz', async () => {
+    await show();
+    write('Tutar (₺)', '400');
+    write('Müşteri adı soyadı', 'Veli Ak');
+    ledgerApi.createEntry.mockRejectedValueOnce(lost());
+    await press('Kaydet');
+    await choosePlans();
+    await press(/Ayşe Yılmaz/);
+    ledgerApi.createEntry.mockResolvedValue({
+      ...COLLECTION,
+      planId: null,
+      customerName: 'Veli Ak',
+      amount: 400,
+    });
+    await press('Kaydet');
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('İlk denemeniz Veli Ak için ₺400,00');
+    expect(screen.getByLabelText('Müşteri adı soyadı')).toHaveValue('Veli Ak');
+  });
+
+  test('kayıtlısı planı sorulmadan açılır, düzeltilir', async () => {
+    await show({ entry: { ...COLLECTION, planId: null, customerName: 'Murat Demir', customerPhone: null } });
+    expect(ledgerApi.plan).not.toHaveBeenCalled();
+    expect(dialog()).not.toHaveTextContent('taksit planı');
+    expect(screen.getByLabelText('Müşteri adı soyadı')).toHaveValue('Murat Demir');
+    write('Tutar (₺)', '450');
+    await press('Kaydet');
+    expect(ledgerApi.updateEntry).toHaveBeenCalledWith(
+      90,
+      expect.objectContaining({ planId: null, amount: 450, customerName: 'Murat Demir', version: 3 })
+    );
+  });
+
+  test('silinince paranın nereden düşeceğini söyler', async () => {
+    await show({ entry: { ...COLLECTION, planId: null, customerName: 'Murat Demir' } });
+    await press('Kaydı sil');
+    expect(dialog()).toHaveTextContent('₺500,00 kasadaki nakitten düşer.');
+  });
+});
+
 describe('plan seçimi', () => {
   // Bora'nın tutarı Ayşe'nin tahsilatına yazılıyor, Bora'nın ödemesi hiç kaydedilmiyordu.
   test('yanıtı kaybolan tahsilattan sonra başka plan seçilirse ilk kaydın üstüne yazılmaz', async () => {
     const bora = { ...PLAN, planId: 71, customerName: 'Bora Ak', nextDueAmount: 800 };
     ledgerApi.plans.mockResolvedValue(pageOf([PLAN, bora]));
     await show();
+    await choosePlans();
     await press(/Ayşe Yılmaz/);
     ledgerApi.createEntry.mockRejectedValueOnce(lost());
     await press('Kaydet');
@@ -282,6 +416,7 @@ describe('plan seçimi', () => {
 
   test('açık planlar aranır, seçilen planla pencere sürer ve odak açan düğmeye döner', async () => {
     await show();
+    await choosePlans();
     expect(ledgerApi.plans).toHaveBeenLastCalledWith({ state: 'OPEN', page: 0, size: 10 });
     expect(screen.queryByRole('button', { name: 'Kaydet' })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Müşteri ara'), { target: { value: 'ayşe' } });
@@ -301,6 +436,7 @@ describe('plan seçimi', () => {
     const bora = { ...PLAN, planId: 71, customerName: 'Bora Ak', nextDueAmount: 800 };
     ledgerApi.plans.mockResolvedValue(pageOf([PLAN, bora]));
     await show();
+    await choosePlans();
     await press(/Ayşe Yılmaz/);
     pick('Kredi kartı');
     await act(async () => pick('Ziraat Bankası'));
@@ -313,6 +449,7 @@ describe('plan seçimi', () => {
 
   test('"Başka plan seç" listeye döner', async () => {
     await show();
+    await choosePlans();
     await press(/Ayşe Yılmaz/);
     await press('Başka plan seç');
     expect(screen.getByLabelText('Müşteri ara')).toBeInTheDocument();
@@ -321,6 +458,7 @@ describe('plan seçimi', () => {
   test('boş ve hatalı liste ayrı görünür', async () => {
     ledgerApi.plans.mockRejectedValueOnce(lost());
     await show();
+    await choosePlans();
     expect(screen.getByText('Taksit planları yüklenemedi')).toBeInTheDocument();
     ledgerApi.plans.mockResolvedValue(pageOf([]));
     await press(/dene/i);
@@ -330,6 +468,7 @@ describe('plan seçimi', () => {
   test('sığmayan planlar olduğunu söyler', async () => {
     ledgerApi.plans.mockResolvedValue(pageOf([PLAN], 35));
     await show();
+    await choosePlans();
     expect(dialog()).toHaveTextContent('35 plandan ilk 1 tanesi görünüyor.');
   });
 });

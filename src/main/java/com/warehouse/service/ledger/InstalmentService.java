@@ -123,7 +123,7 @@ public class InstalmentService {
                 sale.getEntryDate(), requested.amount(), requested.method(), sale.getRegister().getId(), null,
                 requested.bankId(), null, DOWN_PAYMENT_DESCRIPTION, null, null, null, null,
                 requested.expectedCommission(), null, null, null, null);
-        LedgerEntryDrafts.requireFieldsOf(LedgerEntryType.INSTALMENT_COLLECTION, collection);
+        LedgerEntryDrafts.requireFieldsOf(LedgerEntryType.INSTALMENT_COLLECTION, collection, true);
         LedgerEntry downPayment = drafts.draft(LedgerEntryType.INSTALMENT_COLLECTION, collection,
                 drafts.registerOf(LedgerEntryType.INSTALMENT_COLLECTION, collection), null,
                 drafts.branchOf(LedgerEntryType.INSTALMENT_COLLECTION, collection), null);

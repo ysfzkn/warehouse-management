@@ -33,7 +33,7 @@ const menu = async () =>
 
 const COMMON = [
   'Bugün /gunluk',
-  'Taksitler /gunluk/taksitler',
+  'Tahsilat /gunluk/taksitler',
   'Bankalar /gunluk/bankalar',
   'Giderler /gunluk/giderler',
   'Tüm hareketler /gunluk/hareketler',

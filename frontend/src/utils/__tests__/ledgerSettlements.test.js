@@ -36,15 +36,15 @@ test('beklenen: girilmemiş kesinti tam tutar sayılır, girilmiş sıfır giril
 
 test('bekleyen kayıtların adı ve sayısı', () => {
   const collection = { type: 'INSTALMENT_COLLECTION', customerName: 'Ayşe Yılmaz', description: 'Not' };
-  expect(saleTitle(collection)).toBe('Ayşe Yılmaz, taksit tahsilatı');
-  expect(saleTitle({ type: 'INSTALMENT_COLLECTION' })).toBe('Taksit tahsilatı');
+  expect(saleTitle(collection)).toBe('Ayşe Yılmaz, tahsilat');
+  expect(saleTitle({ type: 'INSTALMENT_COLLECTION' })).toBe('Tahsilat');
   expect(saleTitle({ type: 'SALE', description: 'Koltuk', customerName: 'Ali Kaya' })).toBe(
     'Koltuk, Ali Kaya'
   );
   expect(saleTitle({ type: 'SALE' })).toBe('Satış');
   expect(countText([])).toBe('0 satış');
-  expect(countText([{ type: 'SALE' }, collection])).toBe('1 satış ve 1 taksit tahsilatı');
-  expect(countText([collection])).toBe('1 taksit tahsilatı');
+  expect(countText([{ type: 'SALE' }, collection])).toBe('1 satış ve 1 tahsilat');
+  expect(countText([collection])).toBe('1 tahsilat');
 });
 
 test.each([

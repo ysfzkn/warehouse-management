@@ -17,8 +17,12 @@ test.each([
     ['Ali Kaya', 'Taksitli · Merkez'],
   ],
   [
-    { type: 'INSTALMENT_COLLECTION', method: 'CASH', customerName: 'Ali Kaya' },
+    { type: 'INSTALMENT_COLLECTION', method: 'CASH', planId: 7, customerName: 'Ali Kaya' },
     ['Ali Kaya', 'Taksit · Nakit, Ana Kasa'],
+  ],
+  [
+    { type: 'INSTALMENT_COLLECTION', method: 'CASH', planId: null, customerName: 'Ali Kaya' },
+    ['Ali Kaya', 'Tahsilat · Nakit, Ana Kasa'],
   ],
   [{ type: 'OPENING_INSTALMENT', customerName: 'Ali Kaya' }, ['Ali Kaya', 'Devreden taksit · Merkez']],
   [

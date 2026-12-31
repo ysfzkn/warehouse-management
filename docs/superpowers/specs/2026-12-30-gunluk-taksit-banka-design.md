@@ -20,6 +20,9 @@ Durum: uygulanıyor. Tarih: 30 Aralık 2026. Temel tasarım: [2026-12-28-gunluk-
 
 ## Kurallar
 
+### Tahsilat (2026-12-31)
+"Taksitler" ekranının adı **Tahsilat** oldu (adresi aynı: `/gunluk/taksitler`). `INSTALMENT_COLLECTION` artık plansız da girilir: `planId` boşsa müşteri adı zorunludur, satışa eklenmez, kasa ve banka kuralları planlı tahsilatla aynıdır. Kayıt sonradan plana bağlanamaz ya da plandan ayrılamaz.
+
 ### Taksitli satış
 1. `SALE` + `method = INSTALMENT`. **Satışın tamamı satış gününün satış toplamına yazılır.** Kasayı ve bankayı değiştirmez.
 2. Tahsilat ayrı harekettir: `INSTALMENT_COLLECTION`. Satışa eklenmez (yoksa iki kez sayılır); nakitse kasaya girer, havaleyse hesaba geçmiştir, kartsa kart satışı gibi bankada bekler ve banka ödemesine bağlanır.

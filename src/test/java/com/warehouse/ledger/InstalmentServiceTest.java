@@ -503,6 +503,50 @@ class InstalmentServiceTest extends InstalmentTestBase {
         assertThat(detail.collections()).isEmpty();
     }
 
+    /** Müşterinin planı olmayan ödemesi: satışa eklenmez, kasaya ya da bankaya girer. */
+    @Test
+    void aPaymentWithoutAPlanIsCollectedButIsNotASale() {
+        LedgerEntryDto cash = create(unplannedCollection("500"));
+        create(unplannedCollection("300").method(TRANSFER).bank(bank.getId()).branch(merkez.getId()));
+        create(unplannedCollection("200").method(CARD).bank(bank.getId()).commission("4").branch(merkez.getId()));
+
+        assertThat(cash.planId()).isNull();
+        assertThat(cash.customerName()).isEqualTo("Murat Demir");
+        assertThat(cash.editable()).isTrue();
+        DayViewDto day = queryService.day(TODAY, null);
+        assertThat(day.totals().sales()).isEqualTo(money("0"));
+        assertThat(day.totals().collections()).isEqualTo(money("1000"));
+        assertThat(day.collections()).hasSize(3);
+        assertThat(cashBalance.balance(kasa.getId(), TODAY)).isEqualByComparingTo("1500");
+        assertThat(settlementService.pending()).hasSize(1);
+        assertThat(found("murat")).hasSize(3);
+    }
+
+    @Test
+    void aPaymentWithoutAPlanNeedsTheNameOfTheCustomer() {
+        assertRejected(() -> create(unplannedCollection("500").customer("  ", null)), REQUIRED_FIELD_MISSING);
+        LedgerEntryDto saved = create(unplannedCollection("500"));
+        assertRejected(() -> entryService.update(saved.id(), unplannedCollection("500").customer(null, null)
+                .version(saved.version()).build()), REQUIRED_FIELD_MISSING);
+    }
+
+    @Test
+    void aPaymentWithoutAPlanIsCorrectedAndDeletedButNotMovedToAPlan() {
+        LedgerEntryDto plan = create(plannedSale("100").due(FIRST_DUE, "100"));
+        LedgerEntryDto saved = create(unplannedCollection("500"));
+        assertRejected(() -> entryService.update(saved.id(), unplannedCollection("50").plan(plan.id())
+                .version(saved.version()).build()), INVALID_VALUE);
+
+        LedgerEntryDto corrected = entryService.update(saved.id(), unplannedCollection("450")
+                .customer("Murat Demirci", null).version(saved.version()).build());
+        assertThat(corrected.amount()).isEqualTo(money("450"));
+        assertThat(corrected.customerName()).isEqualTo("Murat Demirci");
+        assertThat(detail(plan).row().collected()).isEqualTo(money("0"));
+
+        cancel(corrected);
+        assertThat(cashBalance.balance(kasa.getId(), TODAY)).isEqualByComparingTo("1000");
+    }
+
     private List<Long> found(String q) {
         return new ArrayList<>(queryService.entries(LedgerFilters.all().q(q).build(), 0, 50).getContent())
                 .stream().map(LedgerEntryDto::id).toList();

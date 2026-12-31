@@ -222,7 +222,7 @@ describe('beklenen kesinti girilmişse', () => {
 
   test('taksit tahsilatı satış diye sayılmaz', async () => {
     await show({ sales: [SALES[0], { ...sale(9, 300), type: 'INSTALMENT_COLLECTION' }] });
-    expect(dialog()).toHaveTextContent('1 satış ve 1 taksit tahsilatı, toplam ₺18.700,10');
+    expect(dialog()).toHaveTextContent('1 satış ve 1 tahsilat, toplam ₺18.700,10');
   });
 });
 

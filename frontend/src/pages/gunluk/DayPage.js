@@ -160,8 +160,8 @@ function DayScreen() {
                 opening={opening}
                 onOpen={openNew}
               >
-                <i className="fas fa-calendar-check me-2" aria-hidden="true" />
-                Taksit tahsil et
+                <i className="fas fa-hand-holding-usd me-2" aria-hidden="true" />
+                Tahsilat ekle
               </OpenButton>
             </>
           )}

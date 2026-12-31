@@ -104,8 +104,12 @@ public class LedgerEntryDrafts {
                 entry.getCustomerName(), entry.getCustomerPhone());
     }
 
-    /** Türün istediği alan boş, istemediği alan dolu olamaz. */
-    static void requireFieldsOf(LedgerEntryType type, LedgerEntryRequest request) {
+    /**
+     * Türün istediği alan boş, istemediği alan dolu olamaz.
+     *
+     * @param planned tahsilat bir taksit planına sayılıyor; müşterisi istekten değil plandan okunur
+     */
+    static void requireFieldsOf(LedgerEntryType type, LedgerEntryRequest request, boolean planned) {
         boolean hasMethod = type == LedgerEntryType.SALE || type == LedgerEntryType.EXPENSE
                 || type == LedgerEntryType.INSTALMENT_COLLECTION;
         boolean needsBank = switch (type) {
@@ -128,7 +132,7 @@ public class LedgerEntryDrafts {
         requireField(request.categoryId(), type == LedgerEntryType.EXPENSE, "Gider türü");
         requireField(request.counterRegisterId(), type == LedgerEntryType.REGISTER_TRANSFER, "Hedef kasa");
         requireField(request.counterBankId(), type == LedgerEntryType.BANK_TRANSFER, "Paranın gireceği banka");
-        requireCustomerFields(type, request);
+        requireCustomerFields(type, request, planned);
         if (type == LedgerEntryType.REGISTER_TRANSFER && request.registerId().equals(request.counterRegisterId())) {
             throw invalid("Aktarım aynı kasaya yapılamaz. Farklı bir hedef kasa seçin.");
         }
@@ -159,9 +163,11 @@ public class LedgerEntryDrafts {
         }
     }
 
-    /** Ad planda zorunludur: kimden tahsil edileceği bilinmelidir. */
-    private static void requireCustomerFields(LedgerEntryType type, LedgerEntryRequest request) {
-        if (type == LedgerEntryType.OPENING_INSTALMENT || request.method() == LedgerPaymentMethod.INSTALMENT) {
+    /** Ad planda ve plansız tahsilatta zorunludur: paranın kimden geldiği bilinmelidir. */
+    private static void requireCustomerFields(LedgerEntryType type, LedgerEntryRequest request, boolean planned) {
+        boolean unplannedCollection = type == LedgerEntryType.INSTALMENT_COLLECTION && !planned;
+        if (type == LedgerEntryType.OPENING_INSTALMENT || request.method() == LedgerPaymentMethod.INSTALMENT
+                || unplannedCollection) {
             required(blankToNull(request.customerName()), CUSTOMER_NAME);
         } else if (type != LedgerEntryType.SALE) {
             requireField(blankToNull(request.customerName()), false, CUSTOMER_NAME);
@@ -172,7 +178,9 @@ public class LedgerEntryDrafts {
     /** Taksitler yalnızca plan girilirken gönderilir; peşinat da yalnızca taksitli satışta olur. */
     static void requirePlanFieldsOf(LedgerEntryType type, LedgerEntryRequest request) {
         boolean instalmentSale = type == LedgerEntryType.SALE && request.method() == LedgerPaymentMethod.INSTALMENT;
-        requireField(request.planId(), type == LedgerEntryType.INSTALMENT_COLLECTION, "Taksit planı");
+        if (type != LedgerEntryType.INSTALMENT_COLLECTION) {
+            requireField(request.planId(), false, "Taksit planı");
+        }
         requireField(request.instalments(), instalmentSale || type == LedgerEntryType.OPENING_INSTALMENT,
                 "Taksitler");
         if (!instalmentSale) {

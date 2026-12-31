@@ -945,18 +945,18 @@ describe('taksitler', () => {
   test('tahsilat ayrı kartta ve özette durur, satışa eklenmez', async () => {
     collected();
     await show();
-    const card = region('Taksit tahsilatı');
+    const card = region('Tahsilat');
     expect(card).toHaveTextContent('Ali Kaya');
     expect(card).toHaveTextContent('Satış toplamına eklenmez');
     const summary = region('Günün özeti');
     expect(summary).toHaveTextContent('Satış₺18.100,00');
-    expect(summary).toHaveTextContent('Taksit tahsilatı₺2.000,00');
+    expect(summary).toHaveTextContent('Tahsilat₺2.000,00');
     expect(region('Satış')).not.toHaveTextContent('Ali Kaya');
   });
 
   test('tahsilat yoksa boş kart çizilmez', async () => {
     await show();
-    expect(screen.queryByRole('region', { name: 'Taksit tahsilatı' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Tahsilat' })).not.toBeInTheDocument();
   });
 
   test('satış mavi, tahsilat yeşil, gider kırmızı ve eksilidir', async () => {
@@ -973,31 +973,31 @@ describe('taksitler', () => {
     const dueInstalments = { overdueCount: 2, overdueAmount: 3000, todayCount: 1, todayAmount: 500 };
     ledgerApi.day.mockResolvedValue({ ...DAY, dueInstalments });
     await show();
-    const link = screen.getByRole('link', { name: /Taksitlere git/ });
+    const link = screen.getByRole('link', { name: /Tahsilata git/ });
     expect(link).toHaveTextContent('2 taksitli satışta gecikme var, ₺3.000,00');
     expect(link).toHaveTextContent('1 taksitli satışın vadesi bugün, ₺500,00');
     expect(link).toHaveAttribute('href', expect.stringMatching(/^\/gunluk\/taksitler/));
     await press('Önceki gün');
-    expect(screen.queryByRole('link', { name: /Taksitlere git/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Tahsilata git/ })).not.toBeInTheDocument();
     ledgerApi.day.mockResolvedValue({ ...DAY, dueInstalments: { overdueCount: 0, todayCount: 0 } });
     await press('Bugüne dön');
-    expect(screen.queryByRole('link', { name: /Taksitlere git/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Tahsilata git/ })).not.toBeInTheDocument();
   });
 
   test('mağaza seçiliyken bağlantı o mağazanın taksitlerini açar', async () => {
     const dueInstalments = { overdueCount: 2, overdueAmount: 3000, todayCount: 0, todayAmount: 0 };
     ledgerApi.day.mockResolvedValue({ ...DAY, dueInstalments });
     await show();
-    const link = () => screen.getByRole('link', { name: /Taksitlere git/ });
+    const link = () => screen.getByRole('link', { name: /Tahsilata git/ });
     expect(link()).toHaveAttribute('href', '/gunluk/taksitler?state=DUE');
     await act(async () => write('Mağaza', '2'));
     expect(link()).toHaveAttribute('href', '/gunluk/taksitler?state=DUE&branchId=2');
   });
 
-  test('"Taksit tahsil et" tahsilat penceresini açar', async () => {
+  test('"Tahsilat ekle" tahsilat penceresini açar', async () => {
     ledgerApi.plans.mockResolvedValue({ content: [], totalPages: 0, totalElements: 0, metadata: {} });
     await show();
-    await press('Taksit tahsil et');
+    await press('Tahsilat ekle');
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 

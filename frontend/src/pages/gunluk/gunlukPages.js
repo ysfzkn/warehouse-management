@@ -17,8 +17,8 @@ export const GUNLUK_PAGES = [
   { path: '/gunluk', label: 'Bugün', icon: 'fa-calendar-day', Page: DayPage },
   {
     path: '/gunluk/taksitler',
-    label: 'Taksitler',
-    icon: 'fa-calendar-check',
+    label: 'Tahsilat',
+    icon: 'fa-hand-holding-usd',
     Page: InstalmentsPage,
   },
   { path: '/gunluk/bankalar', label: 'Bankalar', icon: 'fa-university', Page: BankPage },

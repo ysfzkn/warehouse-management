@@ -38,14 +38,11 @@ export const expectedPayout = (sales) =>
 
 const isCollection = ({ type }) => type === 'INSTALMENT_COLLECTION';
 
-/** "3 satış", "2 satış ve 1 taksit tahsilatı"; bekleyenlerin ikisi de kart parasıdır. */
+/** "3 satış", "2 satış ve 1 tahsilat"; bekleyenlerin ikisi de kart parasıdır. */
 export const countText = (sales) => {
   const collections = sales.filter(isCollection).length;
   const others = sales.length - collections;
-  return [
-    (others > 0 || !collections) && `${others} satış`,
-    collections > 0 && `${collections} taksit tahsilatı`,
-  ]
+  return [(others > 0 || !collections) && `${others} satış`, collections > 0 && `${collections} tahsilat`]
     .filter(Boolean)
     .join(' ve ');
 };
@@ -58,12 +55,12 @@ export const canSettle =
 
 const UNNAMED = {
   OPENING_RECEIVABLE: 'Devreden banka alacağı',
-  INSTALMENT_COLLECTION: 'Taksit tahsilatı',
+  INSTALMENT_COLLECTION: 'Tahsilat',
 };
 
-/** Bekleyen satışın listede görünen adı. Taksit tahsilatı müşterisinin adıyla tanınır. */
+/** Bekleyen satışın listede görünen adı. Tahsilat müşterisinin adıyla tanınır. */
 export const saleTitle = (sale) => {
   const { type, description, customerName } = sale;
-  if (isCollection(sale) && customerName) return `${customerName}, taksit tahsilatı`;
+  if (isCollection(sale) && customerName) return `${customerName}, tahsilat`;
   return [description, customerName].filter(Boolean).join(', ') || (UNNAMED[type] ?? 'Satış');
 };

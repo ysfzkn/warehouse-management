@@ -118,7 +118,7 @@ function StoreField({ entryWindow, branchId }) {
 }
 
 /** Kaydın yeri: nakitse mağaza ve kasa, para bankadan geçiyorsa yalnızca mağaza. */
-export function PlaceField({ entryWindow, branchId }) {
+export function PlaceField({ entryWindow, branchId, registerLabel = 'Mağaza ve kasa' }) {
   const data = useLedgerSetup();
   if (!entryWindow.withRegister) return <StoreField entryWindow={entryWindow} branchId={branchId} />;
   const pick = (field) => (registerId) => {
@@ -127,11 +127,7 @@ export function PlaceField({ entryWindow, branchId }) {
     if (register) entryWindow.change('storeId')(String(register.branchId));
   };
   return (
-    <RegisterField
-      entryWindow={{ ...entryWindow, change: pick }}
-      label="Mağaza ve kasa"
-      branchId={branchId}
-    />
+    <RegisterField entryWindow={{ ...entryWindow, change: pick }} label={registerLabel} branchId={branchId} />
   );
 }
 
