@@ -177,8 +177,8 @@ test('rezerve sütununun gizli olduğu genişlikte de döküm miktarın altında
 
   await screen.findAllByText('Çamaşır Makinesi X');
   // Sütun xxl'de açılır; miktarın altındaki satır tam o genişlikte gizlenir.
-  const underQuantity = within(screen.getByRole('table')).getByText(/^Rezerve:/);
+  const underQuantity = within(screen.getByRole('table')).getByText(/^İleri Teslim Satış:/);
   expect(underQuantity).toHaveClass('d-xxl-none');
-  fireEvent.click(within(underQuantity).getByRole('button', { name: /2 adet rezerve/ }));
+  fireEvent.click(within(underQuantity).getByRole('button', { name: /2 adet ileri teslim satış/ }));
   expect(await screen.findByText('Rezerveyi kim tutuyor?')).toBeInTheDocument();
 });

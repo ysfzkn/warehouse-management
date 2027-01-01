@@ -79,7 +79,7 @@ function BreakdownBody({ breakdown, error, onRetry }) {
   }
   const { lines, reserved, unexplained } = breakdown;
   if (lines.length === 0 && unexplained === 0) {
-    return <EmptyState compact icon="fas fa-lock-open" title="Bu üründe rezerve yok" />;
+    return <EmptyState compact icon="fas fa-lock-open" title="Bu üründe ileri teslim satış yok" />;
   }
   return (
     <div className="table-responsive">
@@ -117,7 +117,7 @@ function BreakdownBody({ breakdown, error, onRetry }) {
         <tfoot className="table-light">
           <tr>
             <th scope="row" colSpan="2" className="text-end">
-              Rezerve
+              İleri Teslim Satış
             </th>
             <th className="text-center">{reserved}</th>
           </tr>

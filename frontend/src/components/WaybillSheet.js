@@ -6,7 +6,7 @@ import './WaybillSheet.css';
 const SEARCH_FROM = 8;
 const EXTRAS = [
   { field: 'minStockLevel', label: 'Min. stok', placeholder: 'Yok' },
-  { field: 'reservedQuantity', label: 'Rezerve', placeholder: '0' },
+  { field: 'reservedQuantity', label: 'İleri teslim satış', placeholder: '0' },
   { field: 'consignedQuantity', label: 'Emanet', placeholder: '0' },
 ];
 
@@ -38,7 +38,7 @@ function SheetRow({ item, no, errors = {}, onChange, onRemove, onNext }) {
           <button type="button" className="waybill-more" aria-expanded={open} onClick={() => setOpen(!open)}>
             {written.length > 0
               ? written.map(({ field, label }) => `${label} ${item[field]}`).join(', ')
-              : 'Min. stok, rezerve, emanet'}{' '}
+              : 'Min. stok, ileri teslim satış, emanet'}{' '}
             <i className={`fas fa-chevron-${open ? 'up' : 'down'}`} aria-hidden="true" />
           </button>
         </div>

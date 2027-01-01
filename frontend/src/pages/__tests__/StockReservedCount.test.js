@@ -44,8 +44,8 @@ test('rezerve sayısına basınca döküm açılır, sayfa yenilenmez', async ()
     </MemoryRouter>
   );
 
-  const [reserved] = await screen.findAllByRole('button', { name: /Buzdolabı Y: 2 adet rezerve/ });
-  expect(screen.queryByRole('button', { name: /Fırın X: .*rezerve/ })).not.toBeInTheDocument();
+  const [reserved] = await screen.findAllByRole('button', { name: /Buzdolabı Y: 2 adet ileri teslim satış/ });
+  expect(screen.queryByRole('button', { name: /Fırın X: .*ileri teslim satış/ })).not.toBeInTheDocument();
   const before = axios.get.mock.calls.length;
   fireEvent.click(reserved);
   expect(await screen.findByRole('row', { name: /Sipariş ORD1 Ayşe Yılmaz 2/ })).toBeInTheDocument();

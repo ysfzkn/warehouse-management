@@ -417,7 +417,7 @@ const StockSettingsModal = ({ stock, products = [], warehouses = [], onSuccess, 
                   </div>
                   <div className="col-4">
                     <div className="fs-5 fw-bold text-warning">{stock.reservedQuantity || 0}</div>
-                    <small className="text-muted">Rezerve</small>
+                    <small className="text-muted">İleri Teslim Satış</small>
                   </div>
                   <div className="col-4">
                     <div className="fs-5 fw-bold text-success">
@@ -957,7 +957,7 @@ const StockSettingsModal = ({ stock, products = [], warehouses = [], onSuccess, 
                       <strong>{stock.quantity}</strong>
                     </div>
                     <div className="d-flex justify-content-between mb-1">
-                      <span>Rezerve:</span>
+                      <span>İleri Teslim Satış:</span>
                       <strong className="text-warning">-{stock.reservedQuantity || 0}</strong>
                     </div>
                     <div className="d-flex justify-content-between mb-1">

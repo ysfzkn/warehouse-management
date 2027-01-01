@@ -37,7 +37,7 @@ describe('StockReservationBreakdown', () => {
 
     expect(await screen.findByText('Stok bulunamadı')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Tekrar Dene/ }));
-    expect(await screen.findByText('Bu üründe rezerve yok')).toBeInTheDocument();
+    expect(await screen.findByText('Bu üründe ileri teslim satış yok')).toBeInTheDocument();
   });
 
   test('"Tekrar Dene" düğmesi kaybolunca odak pencerede kalır', async () => {

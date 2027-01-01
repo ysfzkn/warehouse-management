@@ -751,7 +751,7 @@ const StockFiltersBar = ({
             htmlFor="showReserved"
           >
             <i className="fas fa-lock me-1"></i>
-            Rezerve
+            İleri Teslim Satış
           </label>
         </div>
         <div>
@@ -869,7 +869,7 @@ const StockFiltersBar = ({
               }
             : null,
           showReserved
-            ? { icon: 'fas fa-lock', label: 'Rezerve Olanlar', onClear: () => setShowReserved(false) }
+            ? { icon: 'fas fa-lock', label: 'İleri Teslim Satış', onClear: () => setShowReserved(false) }
             : null,
           showConsigned
             ? { icon: 'fas fa-handshake', label: 'Emanet Olanlar', onClear: () => setShowConsigned(false) }
@@ -1008,7 +1008,7 @@ const ReservedCount = ({ stock, onShow, icon = true }) => {
     <button
       type="button"
       className="btn btn-link p-0 fw-bold text-warning-emphasis"
-      aria-label={`${stock.product?.name || 'Ürün'}: ${reserved} adet rezerve, kimin tuttuğunu göster`}
+      aria-label={`${stock.product?.name || 'Ürün'}: ${reserved} adet ileri teslim satış, kimin tuttuğunu göster`}
       onClick={() => onShow(stock)}
     >
       {content}
@@ -3901,7 +3901,7 @@ const Stock = () => {
                         dışında kalıyordu. Bu üçü en az bakılanlar — çoğu depoda hepsi sıfır
                         — ve zaten kaydırmadan görülemiyorlardı. 1400px üstü hiç değişmedi,
                         1155px altı da değişmedi (orada kart görünümü devreye giriyor). */}
-                    <th className="d-none d-xxl-table-cell">Rezerve</th>
+                    <th className="d-none d-xxl-table-cell">İleri Teslim Satış</th>
                     <th className="d-none d-xxl-table-cell">Emanet</th>
                     <th className="d-none d-md-table-cell" style={{ minWidth: '120px' }}>
                       Müşteri
@@ -4036,7 +4036,7 @@ const Stock = () => {
                           {/* Rezerve sütunu xxl altında gizli; dökümü oradan da açılabilsin. */}
                           {stock.reservedQuantity > 0 && (
                             <small className="text-muted text-nowrap d-block d-xxl-none">
-                              Rezerve:{' '}
+                              İleri Teslim Satış:{' '}
                               <ReservedCount stock={stock} onShow={setReservationStock} icon={false} />
                             </small>
                           )}
@@ -4315,18 +4315,18 @@ const Stock = () => {
                         </div>
 
                         <div className="row g-2 mb-3 mobile-stat-grid">
-                          <div className="col-4">
+                          <div className="col-12">
                             <div className="mobile-stat-tile">
                               <div className="label">
                                 <i className="fas fa-lock me-1"></i>
-                                Rezerve
+                                İleri Teslim Satış
                               </div>
                               <div className="value">
                                 <ReservedCount stock={stock} onShow={setReservationStock} icon={false} />
                               </div>
                             </div>
                           </div>
-                          <div className="col-4">
+                          <div className="col-6">
                             <div className="mobile-stat-tile">
                               <div className="label">
                                 <i className="fas fa-handshake me-1"></i>
@@ -4335,7 +4335,7 @@ const Stock = () => {
                               <div className="value text-muted">{stock.consignedQuantity || 0}</div>
                             </div>
                           </div>
-                          <div className="col-4">
+                          <div className="col-6">
                             <div className="mobile-stat-tile">
                               <div className="label">
                                 <i className="fas fa-exclamation-triangle me-1"></i>

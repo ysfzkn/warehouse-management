@@ -64,7 +64,7 @@ public class StockExportServiceImpl implements StockExportService {
     
     private static final String[] COLUMN_HEADERS = {
         "ID", "Ürün Adı", "SKU", "Marka", "Renk", "Kategori", "Alt Kategori",
-        "Depo", "Depo Tipi", "Konum", "Miktar", "Rezerve", "Emanet", 
+        "Depo", "Depo Tipi", "Konum", "Miktar", "İleri Teslim Satış", "Emanet", 
         "Müsait", "Min. Stok", "Müşteri Adı", "Müşteri Telefon", "İrsaliye No", "İrsaliye Tarihi",
         "Not", "Son Güncelleme"
     };
@@ -276,7 +276,7 @@ public class StockExportServiceImpl implements StockExportService {
         }
         
         if (filter.isReservedOnly()) {
-            filterInfo.add("Sadece Rezerve Olanlar");
+            filterInfo.add("Sadece İleri Teslim Satış Olanlar");
         }
         
         if (filter.isConsignedOnly()) {

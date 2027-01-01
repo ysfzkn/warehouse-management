@@ -368,7 +368,9 @@ const StockModal = ({ warehouse, onClose }) => {
                             <div className="row g-2 mb-2">
                               <div className="col-6 d-flex">
                                 <div className="stat-tile w-100 text-center bg-light">
-                                  <div className="small text-muted text-uppercase mb-1">Rezerve</div>
+                                  <div className="small text-muted text-uppercase mb-1">
+                                    İleri Teslim Satış
+                                  </div>
                                   <div className="fw-semibold">{stock.reservedQuantity || 0}</div>
                                 </div>
                               </div>

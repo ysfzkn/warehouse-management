@@ -64,7 +64,7 @@ const Dashboard = () => {
   const fetchDashboardData = useCallback(async (signal, filters = {}) => {
     try {
       setLoading(true);
-      
+
       // Build stats params with filters
       const statsParams = {};
       if (filters.brandId) statsParams.brandId = filters.brandId;
@@ -72,14 +72,14 @@ const Dashboard = () => {
       if (filters.warehouseIds && filters.warehouseIds.length > 0) {
         statsParams.warehouseIds = filters.warehouseIds.join(',');
       }
-      
+
       // Use optimized dashboard endpoints - single API call for all stats
       const [statsRes, warehouseStatsRes, lowStockRes, outOfStockRes, warehousesRes] = await Promise.all([
         axios.get('/api/dashboard/stats', { signal, params: statsParams }),
         axios.get('/api/dashboard/warehouse-stats', { signal }),
         axios.get('/api/dashboard/low-stock-items', { signal }),
         axios.get('/api/dashboard/out-of-stock-items', { signal }),
-        axios.get('/api/warehouses', { signal })
+        axios.get('/api/warehouses', { signal }),
       ]);
 
       const statsData = statsRes.data;
@@ -87,12 +87,12 @@ const Dashboard = () => {
       const lowStockItems = lowStockRes.data || [];
       const outOfStockItems = outOfStockRes.data || [];
       const warehousesData = warehousesRes.data || [];
-      
+
       setWarehouses(warehousesData);
       setWarehouseStats(warehouseStatsData);
       setLowStocks(lowStockItems);
       setOutStocks(outOfStockItems);
-      
+
       // Set stats from optimized backend response
       setStats({
         totalWarehouses: statsData.totalWarehouses || 0,
@@ -109,8 +109,10 @@ const Dashboard = () => {
         totalColors: statsData.totalColors || 0,
       });
 
-      console.log('Dashboard: Optimized data loaded successfully', filters.brandId || filters.colorId || filters.warehouseIds ? '(filtered)' : '(cached)');
-
+      console.log(
+        'Dashboard: Optimized data loaded successfully',
+        filters.brandId || filters.colorId || filters.warehouseIds ? '(filtered)' : '(cached)'
+      );
     } catch (error) {
       // Ignore abort errors
       if (error.name === 'CanceledError' || error.message === 'canceled') {
@@ -130,30 +132,35 @@ const Dashboard = () => {
     const filters = {
       brandId,
       colorId,
-      warehouseIds: selectedWarehouseIds
+      warehouseIds: selectedWarehouseIds,
     };
-    
+
     // Always fetch with current filters (empty filters = cached global stats)
     fetchDashboardData(abortController.signal, filters);
-    
+
     return () => {
       abortController.abort();
     };
   }, [brandId, colorId, selectedWarehouseIds, fetchDashboardData]);
 
-  const filterStockList = useCallback((list) => {
-    const q = normalizeText(searchTerm);
-    return (list || []).filter(item => {
-      const matchesSearch = !q ||
-        normalizeText(item.productName).includes(q) ||
-        normalizeText(item.productSku).includes(q) ||
-        normalizeText(item.warehouseName).includes(q);
-      const matchesBrand = brandId == null || Number(item.brandId) === Number(brandId);
-      const matchesColor = colorId == null || Number(item.colorId) === Number(colorId);
-      const matchesWarehouse = selectedWarehouseIds.length === 0 || selectedWarehouseIds.includes(item.warehouseId);
-      return matchesSearch && matchesBrand && matchesColor && matchesWarehouse;
-    });
-  }, [searchTerm, brandId, colorId, selectedWarehouseIds]);
+  const filterStockList = useCallback(
+    (list) => {
+      const q = normalizeText(searchTerm);
+      return (list || []).filter((item) => {
+        const matchesSearch =
+          !q ||
+          normalizeText(item.productName).includes(q) ||
+          normalizeText(item.productSku).includes(q) ||
+          normalizeText(item.warehouseName).includes(q);
+        const matchesBrand = brandId == null || Number(item.brandId) === Number(brandId);
+        const matchesColor = colorId == null || Number(item.colorId) === Number(colorId);
+        const matchesWarehouse =
+          selectedWarehouseIds.length === 0 || selectedWarehouseIds.includes(item.warehouseId);
+        return matchesSearch && matchesBrand && matchesColor && matchesWarehouse;
+      });
+    },
+    [searchTerm, brandId, colorId, selectedWarehouseIds]
+  );
 
   const filteredLow = useMemo(() => filterStockList(lowStocks), [lowStocks, filterStockList]);
   const filteredOut = useMemo(() => filterStockList(outStocks), [outStocks, filterStockList]);
@@ -161,7 +168,7 @@ const Dashboard = () => {
   // Filtered warehouse stats
   const filteredWarehouseStats = useMemo(() => {
     if (selectedWarehouseIds.length === 0) return warehouseStats;
-    return warehouseStats.filter(w => selectedWarehouseIds.includes(w.id));
+    return warehouseStats.filter((w) => selectedWarehouseIds.includes(w.id));
   }, [warehouseStats, selectedWarehouseIds]);
 
   // Computed stats based on filters (for display purposes)
@@ -172,7 +179,7 @@ const Dashboard = () => {
     if (!searchTerm) {
       return stats;
     }
-    
+
     // When search is active, show counts from filtered lists
     return {
       ...stats,
@@ -191,25 +198,25 @@ const Dashboard = () => {
           stats.totalProducts,
           stats.totalCategories,
           stats.lowStockItems,
-          stats.outOfStockItems
+          stats.outOfStockItems,
         ],
         backgroundColor: [
           'rgba(75, 192, 192, 0.6)',
           'rgba(255, 99, 132, 0.6)',
           'rgba(255, 205, 86, 0.6)',
           'rgba(255, 159, 64, 0.6)',
-          'rgba(201, 203, 207, 0.6)'
+          'rgba(201, 203, 207, 0.6)',
         ],
         borderColor: [
           'rgb(75, 192, 192)',
           'rgb(255, 99, 132)',
           'rgb(255, 205, 86)',
           'rgb(255, 159, 64)',
-          'rgb(201, 203, 207)'
+          'rgb(201, 203, 207)',
         ],
-        borderWidth: 1
-      }
-    ]
+        borderWidth: 1,
+      },
+    ],
   };
 
   const pieChartData = {
@@ -219,21 +226,13 @@ const Dashboard = () => {
         data: [
           Math.max(0, stats.totalProducts - stats.lowStockItems - stats.outOfStockItems),
           stats.lowStockItems,
-          stats.outOfStockItems
+          stats.outOfStockItems,
         ],
-        backgroundColor: [
-          'rgba(75, 192, 192, 0.6)',
-          'rgba(255, 159, 64, 0.6)',
-          'rgba(255, 99, 132, 0.6)'
-        ],
-        borderColor: [
-          'rgb(75, 192, 192)',
-          'rgb(255, 159, 64)',
-          'rgb(255, 99, 132)'
-        ],
-        borderWidth: 1
-      }
-    ]
+        backgroundColor: ['rgba(75, 192, 192, 0.6)', 'rgba(255, 159, 64, 0.6)', 'rgba(255, 99, 132, 0.6)'],
+        borderColor: ['rgb(75, 192, 192)', 'rgb(255, 159, 64)', 'rgb(255, 99, 132)'],
+        borderWidth: 1,
+      },
+    ],
   };
 
   const chartOptions = {
@@ -248,9 +247,13 @@ const Dashboard = () => {
 
   if (loading) {
     return (
-      <div className="d-flex justify-content-center align-items-center" style={{minHeight: '400px'}}>
+      <div className="d-flex justify-content-center align-items-center" style={{ minHeight: '400px' }}>
         <div className="text-center">
-          <div className="spinner-border text-primary" style={{width: '3rem', height: '3rem'}} role="status">
+          <div
+            className="spinner-border text-primary"
+            style={{ width: '3rem', height: '3rem' }}
+            role="status"
+          >
             <span className="visually-hidden">Yükleniyor...</span>
           </div>
           <p className="mt-3 text-muted">Dashboard verileri yükleniyor...</p>
@@ -283,32 +286,27 @@ const Dashboard = () => {
           </p>
         </div>
         <div className="d-flex gap-2">
-          <button className="btn btn-outline-primary" onClick={() => {
-            const filters = {
-              brandId,
-              colorId,
-              warehouseIds: selectedWarehouseIds
-            };
-            fetchDashboardData(new AbortController().signal, filters);
-          }}>
+          <button
+            className="btn btn-outline-primary"
+            onClick={() => {
+              const filters = {
+                brandId,
+                colorId,
+                warehouseIds: selectedWarehouseIds,
+              };
+              fetchDashboardData(new AbortController().signal, filters);
+            }}
+          >
             <i className="fas fa-sync-alt me-2"></i>
             Yenile
           </button>
           <div className="btn-group">
-            <button 
-              className="btn btn-success"
-              onClick={() => navigate('/stock')}
-              title="Stok sayfasına git"
-            >
+            <button className="btn btn-success" onClick={() => navigate('/stock')} title="Stok sayfasına git">
               <i className="fas fa-boxes me-2"></i>
               <span className="d-none d-md-inline">Stok Yönetimi</span>
               <span className="d-inline d-md-none">Stok</span>
             </button>
-            <button 
-              className="btn btn-info"
-              onClick={() => navigate('/products')}
-              title="Ürün sayfasına git"
-            >
+            <button className="btn btn-info" onClick={() => navigate('/products')} title="Ürün sayfasına git">
               <i className="fas fa-box me-2"></i>
               <span className="d-none d-md-inline">Ürünler</span>
               <span className="d-inline d-md-none">Ürün</span>
@@ -320,7 +318,7 @@ const Dashboard = () => {
       {/* Main Stats Cards */}
       <div className="row g-3 mb-4">
         <div className="col-xl-3 col-md-6">
-          <div className="card border-0 shadow-sm h-100" style={{borderLeft: '4px solid #0d6efd'}}>
+          <div className="card border-0 shadow-sm h-100" style={{ borderLeft: '4px solid #0d6efd' }}>
             <div className="card-body">
               <div className="d-flex justify-content-between align-items-start">
                 <div className="flex-grow-1">
@@ -340,12 +338,18 @@ const Dashboard = () => {
         </div>
 
         <div className="col-xl-3 col-md-6">
-          <div className="card border-0 shadow-sm h-100" style={{borderLeft: '4px solid #198754'}}>
+          <div className="card border-0 shadow-sm h-100" style={{ borderLeft: '4px solid #198754' }}>
             <div className="card-body">
               <div className="d-flex justify-content-between align-items-start">
                 <div className="flex-grow-1">
                   <p className="text-muted mb-1 small">Toplam Stok Değeri</p>
-                  <h3 className="mb-0 fw-bold">{computedStats.totalStockValue.toLocaleString('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} ₺</h3>
+                  <h3 className="mb-0 fw-bold">
+                    {computedStats.totalStockValue.toLocaleString('tr-TR', {
+                      minimumFractionDigits: 0,
+                      maximumFractionDigits: 0,
+                    })}{' '}
+                    ₺
+                  </h3>
                   <small className="text-muted">
                     <i className="fas fa-chart-line me-1"></i>
                     Tahmini değer
@@ -360,7 +364,7 @@ const Dashboard = () => {
         </div>
 
         <div className="col-xl-3 col-md-6">
-          <div className="card border-0 shadow-sm h-100" style={{borderLeft: '4px solid #ffc107'}}>
+          <div className="card border-0 shadow-sm h-100" style={{ borderLeft: '4px solid #ffc107' }}>
             <div className="card-body">
               <div className="d-flex justify-content-between align-items-start">
                 <div className="flex-grow-1">
@@ -380,7 +384,7 @@ const Dashboard = () => {
         </div>
 
         <div className="col-xl-3 col-md-6">
-          <div className="card border-0 shadow-sm h-100" style={{borderLeft: '4px solid #dc3545'}}>
+          <div className="card border-0 shadow-sm h-100" style={{ borderLeft: '4px solid #dc3545' }}>
             <div className="card-body">
               <div className="d-flex justify-content-between align-items-start">
                 <div className="flex-grow-1">
@@ -408,7 +412,9 @@ const Dashboard = () => {
               <div className="mb-2">
                 <i className="fas fa-warehouse text-primary fa-2x"></i>
               </div>
-              <h4 className="mb-0 fw-bold">{stats.activeWarehouses}/{stats.totalWarehouses}</h4>
+              <h4 className="mb-0 fw-bold">
+                {stats.activeWarehouses}/{stats.totalWarehouses}
+              </h4>
               <small className="text-muted">Aktif Depo</small>
             </div>
           </div>
@@ -445,7 +451,7 @@ const Dashboard = () => {
                 <i className="fas fa-lock text-warning fa-2x"></i>
               </div>
               <h4 className="mb-0 fw-bold">{computedStats.totalReserved.toLocaleString('tr-TR')}</h4>
-              <small className="text-muted">Rezerve</small>
+              <small className="text-muted">İleri Teslim Satış</small>
             </div>
           </div>
         </div>
@@ -476,7 +482,7 @@ const Dashboard = () => {
       </div>
 
       {/* Advanced Search & Filters */}
-      <div className="card border-0 shadow-sm mb-4" style={{position: 'relative', zIndex: 100}}>
+      <div className="card border-0 shadow-sm mb-4" style={{ position: 'relative', zIndex: 100 }}>
         <div className="card-header bg-white border-bottom">
           <div className="d-flex justify-content-between align-items-center">
             <h5 className="mb-0">
@@ -484,7 +490,7 @@ const Dashboard = () => {
               Gelişmiş Arama ve Filtreleme
             </h5>
             {(searchTerm || brandId || colorId || selectedWarehouseIds.length > 0) && (
-              <button 
+              <button
                 className="btn btn-sm btn-danger"
                 onClick={() => {
                   setSearchTerm('');
@@ -515,15 +521,15 @@ const Dashboard = () => {
                 <span className="input-group-text bg-light">
                   <i className="fas fa-search text-muted"></i>
                 </span>
-                <input 
-                  type="text" 
-                  className="form-control" 
-                  placeholder="Ürün adı, Stok Kodu, depo adı veya lokasyon bilgisi ile arama yapın..." 
-                  value={searchTerm} 
-                  onChange={(e) => setSearchTerm(e.target.value)} 
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="Ürün adı, Stok Kodu, depo adı veya lokasyon bilgisi ile arama yapın..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
                 />
                 {searchTerm && (
-                  <button 
+                  <button
                     className="btn btn-outline-danger"
                     type="button"
                     onClick={() => setSearchTerm('')}
@@ -565,30 +571,34 @@ const Dashboard = () => {
                     data-bs-toggle="dropdown"
                     aria-expanded="false"
                   >
-                    {selectedWarehouseIds.length === 0 
-                      ? 'Tüm depolar...' 
+                    {selectedWarehouseIds.length === 0
+                      ? 'Tüm depolar...'
                       : selectedWarehouseIds.length === 1
                         ? selectedWarehouseOpts[0]?.name || '1 depo seçili'
-                        : `${selectedWarehouseIds.length} depo seçili`
-                    }
+                        : `${selectedWarehouseIds.length} depo seçili`}
                   </button>
                   <ul className="dropdown-menu w-100" style={{ maxHeight: '300px', overflowY: 'auto' }}>
-                    {warehouses.map(warehouse => {
+                    {warehouses.map((warehouse) => {
                       const isSelected = selectedWarehouseIds.includes(warehouse.id);
                       return (
                         <li key={warehouse.id}>
-                          <label className="dropdown-item d-flex align-items-center" style={{ cursor: 'pointer' }}>
+                          <label
+                            className="dropdown-item d-flex align-items-center"
+                            style={{ cursor: 'pointer' }}
+                          >
                             <input
                               type="checkbox"
                               className="form-check-input me-2"
                               checked={isSelected}
                               onChange={(e) => {
                                 if (e.target.checked) {
-                                  setSelectedWarehouseIds(prev => [...prev, warehouse.id]);
-                                  setSelectedWarehouseOpts(prev => [...prev, warehouse]);
+                                  setSelectedWarehouseIds((prev) => [...prev, warehouse.id]);
+                                  setSelectedWarehouseOpts((prev) => [...prev, warehouse]);
                                 } else {
-                                  setSelectedWarehouseIds(prev => prev.filter(id => id !== warehouse.id));
-                                  setSelectedWarehouseOpts(prev => prev.filter(opt => opt.id !== warehouse.id));
+                                  setSelectedWarehouseIds((prev) => prev.filter((id) => id !== warehouse.id));
+                                  setSelectedWarehouseOpts((prev) =>
+                                    prev.filter((opt) => opt.id !== warehouse.id)
+                                  );
                                 }
                               }}
                               onClick={(e) => e.stopPropagation()}
@@ -606,7 +616,7 @@ const Dashboard = () => {
                 {selectedWarehouseIds.length > 0 && (
                   <div className="mt-2 mb-2">
                     <div className="d-flex flex-wrap gap-1">
-                      {selectedWarehouseOpts.map(opt => (
+                      {selectedWarehouseOpts.map((opt) => (
                         <span key={opt.id} className="badge bg-primary">
                           {opt.name}
                           <button
@@ -614,8 +624,8 @@ const Dashboard = () => {
                             className="btn-close btn-close-white ms-1"
                             style={{ fontSize: '0.65rem' }}
                             onClick={() => {
-                              setSelectedWarehouseIds(prev => prev.filter(id => id !== opt.id));
-                              setSelectedWarehouseOpts(prev => prev.filter(o => o.id !== opt.id));
+                              setSelectedWarehouseIds((prev) => prev.filter((id) => id !== opt.id));
+                              setSelectedWarehouseOpts((prev) => prev.filter((o) => o.id !== opt.id));
                             }}
                             aria-label="Kaldır"
                           ></button>
@@ -628,7 +638,11 @@ const Dashboard = () => {
             </div>
             <div className="col-lg-3 col-md-6">
               <SearchableSelect
-                label={<span className="fw-semibold"><i className="fas fa-copyright me-2 text-primary"></i>Marka Filtresi</span>}
+                label={
+                  <span className="fw-semibold">
+                    <i className="fas fa-copyright me-2 text-primary"></i>Marka Filtresi
+                  </span>
+                }
                 value={brandId}
                 onChange={(id, opt) => {
                   const parsed = id != null ? Number(id) : null;
@@ -644,7 +658,11 @@ const Dashboard = () => {
             </div>
             <div className="col-lg-3 col-md-6">
               <SearchableSelect
-                label={<span className="fw-semibold"><i className="fas fa-palette me-2 text-primary"></i>Renk Filtresi</span>}
+                label={
+                  <span className="fw-semibold">
+                    <i className="fas fa-palette me-2 text-primary"></i>Renk Filtresi
+                  </span>
+                }
                 value={colorId}
                 onChange={(id, opt) => {
                   const parsed = id != null ? Number(id) : null;
@@ -671,44 +689,59 @@ const Dashboard = () => {
               </div>
             </div>
           </div>
-          
+
           {/* Active Filters Display */}
           {(searchTerm || brandId || colorId || selectedWarehouseIds.length > 0) && (
             <div className="border-top pt-3">
               <FilterChips
                 chips={[
-                  searchTerm ? { 
-                    icon: 'fas fa-search', 
-                    label: `Arama: "${searchTerm}"`, 
-                    onClear: () => setSearchTerm('') 
-                  } : null,
-                  selectedWarehouseIds.length > 0 ? { 
-                    icon: 'fas fa-warehouse', 
-                    label: selectedWarehouseIds.length === 1 
-                      ? `Depo: ${selectedWarehouseOpts[0]?.name || 'Seçili'}` 
-                      : `Depo: ${selectedWarehouseIds.length} depo seçili`, 
-                    onClear: () => { 
-                      setSelectedWarehouseIds([]); 
-                      setSelectedWarehouseOpts([]); 
-                    } 
-                  } : null,
-                  brandId ? { 
-                    icon: 'fas fa-copyright', 
-                    label: `Marka: ${brandOpt?.name || brandId}`, 
-                    onClear: () => { setBrandId(null); setBrandOpt(null); } 
-                  } : null,
-                  colorId ? { 
-                    icon: 'fas fa-palette', 
-                    label: `Renk: ${colorOpt?.name || colorId}`, 
-                    onClear: () => { setColorId(null); setColorOpt(null); } 
-                  } : null,
+                  searchTerm
+                    ? {
+                        icon: 'fas fa-search',
+                        label: `Arama: "${searchTerm}"`,
+                        onClear: () => setSearchTerm(''),
+                      }
+                    : null,
+                  selectedWarehouseIds.length > 0
+                    ? {
+                        icon: 'fas fa-warehouse',
+                        label:
+                          selectedWarehouseIds.length === 1
+                            ? `Depo: ${selectedWarehouseOpts[0]?.name || 'Seçili'}`
+                            : `Depo: ${selectedWarehouseIds.length} depo seçili`,
+                        onClear: () => {
+                          setSelectedWarehouseIds([]);
+                          setSelectedWarehouseOpts([]);
+                        },
+                      }
+                    : null,
+                  brandId
+                    ? {
+                        icon: 'fas fa-copyright',
+                        label: `Marka: ${brandOpt?.name || brandId}`,
+                        onClear: () => {
+                          setBrandId(null);
+                          setBrandOpt(null);
+                        },
+                      }
+                    : null,
+                  colorId
+                    ? {
+                        icon: 'fas fa-palette',
+                        label: `Renk: ${colorOpt?.name || colorId}`,
+                        onClear: () => {
+                          setColorId(null);
+                          setColorOpt(null);
+                        },
+                      }
+                    : null,
                 ].filter(Boolean)}
-                onClearAll={() => { 
-                  setSearchTerm(''); 
-                  setBrandId(null); 
-                  setColorId(null); 
-                  setBrandOpt(null); 
-                  setColorOpt(null); 
+                onClearAll={() => {
+                  setSearchTerm('');
+                  setBrandId(null);
+                  setColorId(null);
+                  setBrandOpt(null);
+                  setColorOpt(null);
                   setSelectedWarehouseIds([]);
                   setSelectedWarehouseOpts([]);
                 }}
@@ -721,13 +754,15 @@ const Dashboard = () => {
             <div className="alert alert-info d-flex align-items-center mt-3 mb-0" role="alert">
               <i className="fas fa-info-circle fa-lg me-3"></i>
               <div>
-                <strong>{filteredLow.length + filteredOut.length}</strong> kayıt filtreleme sonuçlarında bulundu
+                <strong>{filteredLow.length + filteredOut.length}</strong> kayıt filtreleme sonuçlarında
+                bulundu
                 {selectedWarehouseIds.length > 0 && filteredWarehouseStats.length > 0 && (
                   <span className="ms-2">
-                    ({filteredWarehouseStats.length === 1 
+                    (
+                    {filteredWarehouseStats.length === 1
                       ? `${filteredWarehouseStats[0].name} deposunda`
-                      : `${filteredWarehouseStats.length} depoda`
-                    })
+                      : `${filteredWarehouseStats.length} depoda`}
+                    )
                   </span>
                 )}
               </div>
@@ -737,7 +772,7 @@ const Dashboard = () => {
       </div>
 
       {/* Alert Cards */}
-      <div className="row mb-4" style={{position: 'relative', zIndex: 1}}>
+      <div className="row mb-4" style={{ position: 'relative', zIndex: 1 }}>
         <div className="col-md-6 mb-3">
           <div className="card border-warning">
             <div className="card-body">
@@ -763,27 +798,43 @@ const Dashboard = () => {
                   </thead>
                   <tbody>
                     {filteredLow.slice(0, 10).map((item) => (
-                      <tr key={item.stockId} style={{ cursor: 'pointer' }} onClick={() => {
-                        const params = new URLSearchParams();
-                        params.set('filter', 'low-stock');
-                        if (item.brandId) params.set('brandId', item.brandId);
-                        if (item.colorId) params.set('colorId', item.colorId);
-                        navigate(`/stock?${params.toString()}`);
-                      }}>
-                        <td>{item.productName} <small className="text-muted">({item.productSku})</small></td>
-                        <td style={{ textDecoration: 'underline' }} onClick={(e) => { e.stopPropagation();
-                          if (item.warehouseId) {
-                            const params = new URLSearchParams();
-                            params.set('warehouseId', item.warehouseId);
-                            navigate(`/stock?${params.toString()}`);
-                          }
-                        }}>{item.warehouseName}</td>
+                      <tr
+                        key={item.stockId}
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => {
+                          const params = new URLSearchParams();
+                          params.set('filter', 'low-stock');
+                          if (item.brandId) params.set('brandId', item.brandId);
+                          if (item.colorId) params.set('colorId', item.colorId);
+                          navigate(`/stock?${params.toString()}`);
+                        }}
+                      >
+                        <td>
+                          {item.productName} <small className="text-muted">({item.productSku})</small>
+                        </td>
+                        <td
+                          style={{ textDecoration: 'underline' }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (item.warehouseId) {
+                              const params = new URLSearchParams();
+                              params.set('warehouseId', item.warehouseId);
+                              navigate(`/stock?${params.toString()}`);
+                            }
+                          }}
+                        >
+                          {item.warehouseName}
+                        </td>
                         <td>{item.quantity}</td>
                         <td>{item.minStockLevel}</td>
                       </tr>
                     ))}
                     {filteredLow.length === 0 && (
-                      <tr><td colSpan={4} className="text-muted">Kayıt bulunamadı</td></tr>
+                      <tr>
+                        <td colSpan={4} className="text-muted">
+                          Kayıt bulunamadı
+                        </td>
+                      </tr>
                     )}
                   </tbody>
                 </table>
@@ -816,26 +867,42 @@ const Dashboard = () => {
                   </thead>
                   <tbody>
                     {filteredOut.slice(0, 10).map((item) => (
-                      <tr key={item.stockId} style={{ cursor: 'pointer' }} onClick={() => {
-                        const params = new URLSearchParams();
-                        params.set('filter', 'out-of-stock');
-                        if (item.brandId) params.set('brandId', item.brandId);
-                        if (item.colorId) params.set('colorId', item.colorId);
-                        navigate(`/stock?${params.toString()}`);
-                      }}>
-                        <td>{item.productName} <small className="text-muted">({item.productSku})</small></td>
-                        <td style={{ textDecoration: 'underline' }} onClick={(e) => { e.stopPropagation();
-                          if (item.warehouseId) {
-                            const params = new URLSearchParams();
-                            params.set('warehouseId', item.warehouseId);
-                            navigate(`/stock?${params.toString()}`);
-                          }
-                        }}>{item.warehouseName}</td>
+                      <tr
+                        key={item.stockId}
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => {
+                          const params = new URLSearchParams();
+                          params.set('filter', 'out-of-stock');
+                          if (item.brandId) params.set('brandId', item.brandId);
+                          if (item.colorId) params.set('colorId', item.colorId);
+                          navigate(`/stock?${params.toString()}`);
+                        }}
+                      >
+                        <td>
+                          {item.productName} <small className="text-muted">({item.productSku})</small>
+                        </td>
+                        <td
+                          style={{ textDecoration: 'underline' }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (item.warehouseId) {
+                              const params = new URLSearchParams();
+                              params.set('warehouseId', item.warehouseId);
+                              navigate(`/stock?${params.toString()}`);
+                            }
+                          }}
+                        >
+                          {item.warehouseName}
+                        </td>
                         <td>{item.quantity}</td>
                       </tr>
                     ))}
                     {filteredOut.length === 0 && (
-                      <tr><td colSpan={3} className="text-muted">Kayıt bulunamadı</td></tr>
+                      <tr>
+                        <td colSpan={3} className="text-muted">
+                          Kayıt bulunamadı
+                        </td>
+                      </tr>
                     )}
                   </tbody>
                 </table>
@@ -847,7 +914,7 @@ const Dashboard = () => {
 
       {/* Warehouse Performance Table */}
       {filteredWarehouseStats.length > 0 && (
-        <div className="card border-0 shadow-sm mb-4" style={{position: 'relative', zIndex: 1}}>
+        <div className="card border-0 shadow-sm mb-4" style={{ position: 'relative', zIndex: 1 }}>
           <div className="card-header bg-white border-bottom">
             <div className="d-flex justify-content-between align-items-center">
               <h5 className="mb-0">
@@ -876,7 +943,7 @@ const Dashboard = () => {
                     </th>
                     <th className="text-center">
                       <i className="fas fa-lock me-2 text-warning"></i>
-                      Rezerve
+                      İleri Teslim Satış
                     </th>
                     <th className="text-center">
                       <i className="fas fa-handshake me-2 text-info"></i>
@@ -895,18 +962,31 @@ const Dashboard = () => {
                 </thead>
                 <tbody>
                   {filteredWarehouseStats.map((wh, index) => (
-                    <tr key={wh.id} style={{cursor: 'pointer'}} onClick={() => {
-                      if (selectedWarehouseIds.includes(wh.id)) {
-                        setSelectedWarehouseIds(prev => prev.filter(id => id !== wh.id));
-                        setSelectedWarehouseOpts(prev => prev.filter(opt => opt.id !== wh.id));
-                      } else {
-                        setSelectedWarehouseIds(prev => [...prev, wh.id]);
-                        setSelectedWarehouseOpts(prev => [...prev, { id: wh.id, name: wh.name }]);
-                      }
-                    }}>
+                    <tr
+                      key={wh.id}
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => {
+                        if (selectedWarehouseIds.includes(wh.id)) {
+                          setSelectedWarehouseIds((prev) => prev.filter((id) => id !== wh.id));
+                          setSelectedWarehouseOpts((prev) => prev.filter((opt) => opt.id !== wh.id));
+                        } else {
+                          setSelectedWarehouseIds((prev) => [...prev, wh.id]);
+                          setSelectedWarehouseOpts((prev) => [...prev, { id: wh.id, name: wh.name }]);
+                        }
+                      }}
+                    >
                       <td className="ps-4 fw-semibold">
                         <div className="d-flex align-items-center">
-                          <div className="bg-primary bg-opacity-10 rounded-circle p-2 me-2" style={{width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center'}}>
+                          <div
+                            className="bg-primary bg-opacity-10 rounded-circle p-2 me-2"
+                            style={{
+                              width: '36px',
+                              height: '36px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
                             <span className="fw-bold text-primary">{index + 1}</span>
                           </div>
                           {wh.name}
@@ -919,7 +999,10 @@ const Dashboard = () => {
                         </small>
                       </td>
                       <td className="text-center">
-                        <span className="badge rounded-pill px-3" style={{backgroundColor: '#0d6efd', color: '#fff'}}>
+                        <span
+                          className="badge rounded-pill px-3"
+                          style={{ backgroundColor: '#0d6efd', color: '#fff' }}
+                        >
                           {wh.totalQuantity.toLocaleString('tr-TR')}
                         </span>
                       </td>
@@ -929,20 +1012,25 @@ const Dashboard = () => {
                         </span>
                       </td>
                       <td className="text-center">
-                        <span className="badge rounded-pill" style={{backgroundColor: '#6c757d', color: '#fff'}}>
+                        <span
+                          className="badge rounded-pill"
+                          style={{ backgroundColor: '#6c757d', color: '#fff' }}
+                        >
                           {wh.consigned.toLocaleString('tr-TR')}
                         </span>
                       </td>
                       <td className="text-center">
-                        <span className="badge bg-success rounded-pill">
-                          {wh.productCount}
-                        </span>
+                        <span className="badge bg-success rounded-pill">{wh.productCount}</span>
                       </td>
-                      <td className="text-end pe-4 fw-bold" style={{color: '#1a1a1a'}}>
-                        {wh.totalValue.toLocaleString('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} ₺
+                      <td className="text-end pe-4 fw-bold" style={{ color: '#1a1a1a' }}>
+                        {wh.totalValue.toLocaleString('tr-TR', {
+                          minimumFractionDigits: 0,
+                          maximumFractionDigits: 0,
+                        })}{' '}
+                        ₺
                       </td>
                       <td className="text-center">
-                        <button 
+                        <button
                           className="btn btn-sm btn-outline-primary"
                           onClick={(e) => {
                             e.stopPropagation();
@@ -962,20 +1050,27 @@ const Dashboard = () => {
                       <i className="fas fa-calculator me-2 text-primary"></i>
                       TOPLAM
                     </td>
-                    <td className="text-center" style={{color: '#0d6efd'}}>
-                      {filteredWarehouseStats.reduce((sum, w) => sum + w.totalQuantity, 0).toLocaleString('tr-TR')}
+                    <td className="text-center" style={{ color: '#0d6efd' }}>
+                      {filteredWarehouseStats
+                        .reduce((sum, w) => sum + w.totalQuantity, 0)
+                        .toLocaleString('tr-TR')}
                     </td>
                     <td className="text-center text-warning">
                       {filteredWarehouseStats.reduce((sum, w) => sum + w.reserved, 0).toLocaleString('tr-TR')}
                     </td>
-                    <td className="text-center" style={{color: '#6c757d'}}>
-                      {filteredWarehouseStats.reduce((sum, w) => sum + w.consigned, 0).toLocaleString('tr-TR')}
+                    <td className="text-center" style={{ color: '#6c757d' }}>
+                      {filteredWarehouseStats
+                        .reduce((sum, w) => sum + w.consigned, 0)
+                        .toLocaleString('tr-TR')}
                     </td>
                     <td className="text-center text-success">
                       {filteredWarehouseStats.reduce((sum, w) => sum + w.productCount, 0)}
                     </td>
-                    <td className="text-end pe-4" style={{color: '#1a1a1a'}}>
-                      {filteredWarehouseStats.reduce((sum, w) => sum + w.totalValue, 0).toLocaleString('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} ₺
+                    <td className="text-end pe-4" style={{ color: '#1a1a1a' }}>
+                      {filteredWarehouseStats
+                        .reduce((sum, w) => sum + w.totalValue, 0)
+                        .toLocaleString('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}{' '}
+                      ₺
                     </td>
                     <td></td>
                   </tr>
@@ -999,7 +1094,7 @@ const Dashboard = () => {
       )}
 
       {/* Charts */}
-      <div className="row mb-4" style={{position: 'relative', zIndex: 1}}>
+      <div className="row mb-4" style={{ position: 'relative', zIndex: 1 }}>
         <div className="col-lg-8 mb-4">
           <div className="card border-0 shadow-sm h-100">
             <div className="card-header bg-white border-bottom">
@@ -1033,19 +1128,28 @@ const Dashboard = () => {
               <div className="row text-center g-2">
                 <div className="col-4">
                   <div className="d-flex align-items-center justify-content-center">
-                    <div className="bg-success rounded-circle me-2" style={{width: '12px', height: '12px'}}></div>
+                    <div
+                      className="bg-success rounded-circle me-2"
+                      style={{ width: '12px', height: '12px' }}
+                    ></div>
                     <small className="text-muted">Normal</small>
                   </div>
                 </div>
                 <div className="col-4">
                   <div className="d-flex align-items-center justify-content-center">
-                    <div className="bg-warning rounded-circle me-2" style={{width: '12px', height: '12px'}}></div>
+                    <div
+                      className="bg-warning rounded-circle me-2"
+                      style={{ width: '12px', height: '12px' }}
+                    ></div>
                     <small className="text-muted">Düşük</small>
                   </div>
                 </div>
                 <div className="col-4">
                   <div className="d-flex align-items-center justify-content-center">
-                    <div className="bg-danger rounded-circle me-2" style={{width: '12px', height: '12px'}}></div>
+                    <div
+                      className="bg-danger rounded-circle me-2"
+                      style={{ width: '12px', height: '12px' }}
+                    ></div>
                     <small className="text-muted">Kritik</small>
                   </div>
                 </div>
@@ -1056,57 +1160,75 @@ const Dashboard = () => {
       </div>
 
       {/* Quick Insights */}
-      <div className="row mb-4" style={{position: 'relative', zIndex: 1}}>
+      <div className="row mb-4" style={{ position: 'relative', zIndex: 1 }}>
         <div className="col-12">
-          <div className="card border-0 shadow-lg" style={{
-            background: 'linear-gradient(135deg, #4e54c8 0%, #8f94fb 100%)',
-            borderRadius: '15px'
-          }}>
+          <div
+            className="card border-0 shadow-lg"
+            style={{
+              background: 'linear-gradient(135deg, #4e54c8 0%, #8f94fb 100%)',
+              borderRadius: '15px',
+            }}
+          >
             <div className="card-body text-white p-4">
               <div className="row align-items-center">
                 <div className="col-md-8">
                   <h5 className="mb-3 fw-bold">
-                    <i className="fas fa-lightbulb me-2" style={{color: '#ffd700'}}></i>
+                    <i className="fas fa-lightbulb me-2" style={{ color: '#ffd700' }}></i>
                     Hızlı İçgörüler
                   </h5>
                   <div className="row g-3">
                     <div className="col-md-4">
-                      <div className="p-3 rounded" style={{backgroundColor: 'rgba(255, 255, 255, 0.15)', backdropFilter: 'blur(10px)'}}>
+                      <div
+                        className="p-3 rounded"
+                        style={{ backgroundColor: 'rgba(255, 255, 255, 0.15)', backdropFilter: 'blur(10px)' }}
+                      >
                         <div className="d-flex align-items-center">
-                          <i className="fas fa-exclamation-triangle fa-2x me-3" style={{color: '#ffd700'}}></i>
+                          <i
+                            className="fas fa-exclamation-triangle fa-2x me-3"
+                            style={{ color: '#ffd700' }}
+                          ></i>
                           <div>
                             <div className="h4 mb-0 fw-bold">{computedStats.lowStockItems}</div>
-                            <small style={{color: '#f0f0f0'}}>Düşük stoklu ürün var</small>
+                            <small style={{ color: '#f0f0f0' }}>Düşük stoklu ürün var</small>
                           </div>
                         </div>
                       </div>
                     </div>
                     <div className="col-md-4">
-                      <div className="p-3 rounded" style={{backgroundColor: 'rgba(255, 255, 255, 0.15)', backdropFilter: 'blur(10px)'}}>
+                      <div
+                        className="p-3 rounded"
+                        style={{ backgroundColor: 'rgba(255, 255, 255, 0.15)', backdropFilter: 'blur(10px)' }}
+                      >
                         <div className="d-flex align-items-center">
-                          <i className="fas fa-percentage fa-2x me-3" style={{color: '#4ade80'}}></i>
+                          <i className="fas fa-percentage fa-2x me-3" style={{ color: '#4ade80' }}></i>
                           <div>
                             <div className="h4 mb-0 fw-bold">
-                              {stats.totalProducts > 0 
-                                ? Math.round((computedStats.totalStockQuantity / stats.totalProducts))
+                              {stats.totalProducts > 0
+                                ? Math.round(computedStats.totalStockQuantity / stats.totalProducts)
                                 : 0}
                             </div>
-                            <small style={{color: '#f0f0f0'}}>Ürün başına ort. stok</small>
+                            <small style={{ color: '#f0f0f0' }}>Ürün başına ort. stok</small>
                           </div>
                         </div>
                       </div>
                     </div>
                     <div className="col-md-4">
-                      <div className="p-3 rounded" style={{backgroundColor: 'rgba(255, 255, 255, 0.15)', backdropFilter: 'blur(10px)'}}>
+                      <div
+                        className="p-3 rounded"
+                        style={{ backgroundColor: 'rgba(255, 255, 255, 0.15)', backdropFilter: 'blur(10px)' }}
+                      >
                         <div className="d-flex align-items-center">
-                          <i className="fas fa-chart-line fa-2x me-3" style={{color: '#60a5fa'}}></i>
+                          <i className="fas fa-chart-line fa-2x me-3" style={{ color: '#60a5fa' }}></i>
                           <div>
                             <div className="h4 mb-0 fw-bold">
                               {computedStats.totalReserved > 0 && computedStats.totalStockQuantity > 0
-                                ? Math.round((computedStats.totalReserved / computedStats.totalStockQuantity) * 100)
-                                : 0}%
+                                ? Math.round(
+                                    (computedStats.totalReserved / computedStats.totalStockQuantity) * 100
+                                  )
+                                : 0}
+                              %
                             </div>
-                            <small style={{color: '#f0f0f0'}}>Rezerve ürün oranı</small>
+                            <small style={{ color: '#f0f0f0' }}>İleri teslim satış oranı</small>
                           </div>
                         </div>
                       </div>
@@ -1114,12 +1236,12 @@ const Dashboard = () => {
                   </div>
                 </div>
                 <div className="col-md-4 text-md-end mt-3 mt-md-0">
-                  <button 
+                  <button
                     className="btn btn-light btn-lg fw-bold shadow-sm"
                     onClick={() => navigate('/stock?filter=low-stock')}
                     style={{
                       borderRadius: '10px',
-                      padding: '12px 24px'
+                      padding: '12px 24px',
                     }}
                   >
                     <i className="fas fa-arrow-right me-2"></i>

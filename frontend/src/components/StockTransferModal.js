@@ -1761,7 +1761,7 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
                                                     <th>Stok Kodu</th>
                                                     {isEmanetSource && <th>Müşteri</th>}
                                                     <th className="text-center">Mevcut Stok</th>
-                                                    <th className="text-center">Rezerve</th>
+                                                    <th className="text-center">İleri Teslim Satış</th>
                                                     <th className="text-center">Emanet</th>
                                                     <th className="text-center">Kullanılabilir</th>
                                                   </tr>
@@ -2006,7 +2006,7 @@ const StockTransferModal = ({ stock, order, onSuccess, onClose, lockToCustomerDe
                                                                 style={{ fontSize: '0.65rem' }}
                                                               >
                                                                 <i className="fas fa-lock me-1"></i>
-                                                                Rezerve
+                                                                İleri Teslim Satış
                                                               </div>
                                                               <div
                                                                 className={`fw-semibold ${stockItem.reservedQuantity > 0 ? 'text-warning' : 'text-muted'}`}

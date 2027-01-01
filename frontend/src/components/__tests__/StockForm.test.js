@@ -82,7 +82,7 @@ test('eksik miktar satırında yazar, kaydedilmez; tamamlanınca adetler gönder
   expect(bulk()).toHaveLength(0);
   write(quantity('Çamaşır B'), '5');
   fireEvent.click(within(rows()[1]).getByRole('button', { name: /Min. stok/ }));
-  write(screen.getByLabelText('Rezerve'), '2');
+  write(screen.getByLabelText('İleri teslim satış'), '2');
   axios.post.mockResolvedValue({ data: [{}, {}] });
   await save();
   expect(bulk()[0][1]).toEqual([
